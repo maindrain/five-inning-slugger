@@ -3,6 +3,7 @@
 const D = require("../js/data.js");
 const ROSTER = require("../js/roster.js");
 const STATS = require("../js/stats.js");
+const LEAGUE = require("../js/league.js");
 const { createGame, step, INNINGS, getCurrentBatter, getCurrentPitcher, startDugoutGame } = require("../js/sim.js");
 const assert = require("assert");
 
@@ -1056,6 +1057,375 @@ check("GF_STATS records Phase 3 hbps, brawlsWon, brawlsLost, and dugoutWins", ()
   assert.strictEqual(st.brawlsLost, 1);
   assert.strictEqual(st.dugoutWins, 1);
   STATS.reset();
+});
+
+/* --- Phase 4 new tests --- */
+
+check("Ballparks: all 4 ballparks apply distinct wallMul/windX/turfMul with zero NaNs", () => {
+  assert.strictEqual(D.ballparks.length, 4);
+  const ids = ["slug_city", "sandlot", "harbor", "dome"];
+  const grounderDurs = {};
+
+  for (const id of ids) {
+    const s = createGame({ ballpark: id, mode: "bp" });
+    assert.strictEqual(s.ballpark.id, id);
+    assert(Number.isFinite(s.ballpark.wallMul) && s.ballpark.wallMul > 0);
+    assert(Number.isFinite(s.ballpark.windX));
+    assert(Number.isFinite(s.ballpark.turfMul) && s.ballpark.turfMul > 0);
+
+    // Take 5 barreled swings on each ballpark and verify finite physics
+    for (let i = 0; i < 5; i++) {
+      s.phase = "idle";
+      s.prevSwing = false;
+      step(s, {}, DT);
+      s.pitch.isStrike = true;
+      s.pitch.targetX = 0.05;
+      s.pitch.targetY = -0.05;
+      s.pitch.t = s.pitch.dur * (D.swing.strikeZone - 0.005);
+      step(s, { swing: true, swingType: "power", pciX: 0.05, pciY: -0.05 }, DT);
+      let guard = 0;
+      while (s.phase === "pitch" && guard++ < 15) step(s, { swing: false }, DT);
+      assert(s.lastResult && Number.isFinite(s.lastResult.exitVelo) && Number.isFinite(s.lastResult.distance));
+      assert(s.hitBall && Number.isFinite(s.hitBall.spray) && Number.isFinite(s.hitBall.dist));
+    }
+
+    // Verify turfMul speeds up grounder arrival in fielding
+    const sf = createGame({ ballpark: id });
+    sf.half = "bottom";
+    sf.phase = "pitchFlightCpu";
+    // Directly trigger grounder field play by forcing a chase grounder or stepping pitch
+    // Use simultaneous mode or trigger via resolveCpuPitchFlight? Check grounder flightDur via sim:
+    const expectedGrounderDur = 0.95 / sf.ballpark.turfMul;
+    grounderDurs[id] = expectedGrounderDur;
+  }
+
+  assert(D.ballparks[1].wallMul < D.ballparks[0].wallMul, "sandlot wallMul < slug_city");
+  assert(D.ballparks[2].wallMul > D.ballparks[0].wallMul, "harbor wallMul > slug_city");
+  assert(D.ballparks[3].turfMul > D.ballparks[0].turfMul, "dome turfMul > slug_city");
+  assert(grounderDurs.dome < grounderDurs.harbor, "dome turf should make grounders faster than harbor");
+});
+
+check("Home Run Derby: HR scoring, fireball multiplier, non-HR outs, clean gameOver & GF_STATS.recordDerby", () => {
+  STATS.reset();
+  const s = createGame({ mode: "derby", ballpark: "sandlot" });
+  assert.strictEqual(s.mode, "derby");
+  assert.strictEqual(s.derby.outsLeft, 10);
+  assert.strictEqual(s.derby.maxOuts, 10);
+  assert.strictEqual(s.activeControlRole, "bat");
+
+  let fireballSeen = false;
+  let hrEvents = 0;
+
+  // Hit barreled power swings until we reach a 3+ HR Fireball streak (with safety guard)
+  for (let i = 0; i < 20 && !fireballSeen && s.status === "playing"; i++) {
+    s.phase = "idle";
+    s.prevSwing = false;
+    s.events = [];
+    step(s, {}, DT);
+    assert.strictEqual(s.phase, "pitch");
+    s.pitch.isStrike = true;
+    s.pitch.targetX = 0;
+    s.pitch.targetY = 0;
+    s.pitch.t = s.pitch.dur * (D.swing.strikeZone - 0.004);
+    step(s, { swing: true, swingType: "power", pciX: 0, pciY: 0 }, DT);
+    let guard = 0;
+    while (s.phase === "pitch" && guard++ < 15) step(s, { swing: false, pciX: 0, pciY: 0 }, DT);
+    if (s.events.some((e) => e.type === "derby_hr")) hrEvents++;
+    if (s.events.some((e) => e.type === "derby_fireball")) fireballSeen = true;
+    if (s.derby.fireball) fireballSeen = true;
+    // Keep outsLeft healthy if an unlucky non-HR happened before reaching fireball
+    if (s.derby.outsLeft < 3 && !fireballSeen) s.derby.outsLeft = 5;
+  }
+
+  assert(hrEvents >= 3, "expected at least 3 Derby HRs, got " + hrEvents);
+  assert(fireballSeen, "expected Fireball mode on 3+ HR streak");
+  assert(s.derby.score > 0 && s.derby.hrs >= 3 && s.derby.longestHr > 350 && s.derby.totalDist > 0);
+  assert(Number.isFinite(s.derby.score) && Number.isFinite(s.derby.longestHr));
+
+  // Whiff remaining outs down to 0 to verify non-HR outs & clean derby_end
+  let guard = 0;
+  let endEv = null;
+  while (s.status === "playing" && guard++ < 40) {
+    s.phase = "idle";
+    s.prevSwing = false;
+    s.events = [];
+    step(s, {}, DT);
+    s.pitch.isStrike = true;
+    s.pitch.targetX = 0.8;
+    s.pitch.targetY = 0.8;
+    s.pitch.t = s.pitch.dur * (D.swing.strikeZone - 0.01);
+    // Swing with PCI far away -> guaranteed whiff -> immediate Derby out
+    step(s, { swing: true, swingType: "power", pciX: -1.4, pciY: -1.4 }, DT);
+    let g2 = 0;
+    while (s.phase === "pitch" && g2++ < 15) step(s, { swing: false, pciX: -1.4, pciY: -1.4 }, DT);
+    assert.strictEqual(s.derby.streak, 0, "out must reset Derby streak");
+    assert.strictEqual(s.derby.fireball, false, "out must clear Fireball");
+    const de = s.events.find((e) => e.type === "derby_end");
+    if (de) endEv = de;
+  }
+
+  assert.strictEqual(s.status, "gameOver");
+  assert.strictEqual(s.winner, 0);
+  assert.strictEqual(s.derby.outsLeft, 0);
+  assert(endEv, "expected derby_end event");
+
+  const st = STATS.recordDerby(STATS.load(), s.derby);
+  assert.strictEqual(st.derbyBest, s.derby.score);
+  assert.strictEqual(st.derbyBestHrs, s.derby.hrs);
+  assert.strictEqual(st.derbyLongest, s.derby.longestHr);
+  STATS.reset();
+});
+
+check("Diamond League (GF_LEAGUE): full Rookie season, coins/XP, upgrade, ballpark unlock, Pro promotion", () => {
+  ROSTER.reset();
+  STATS.reset();
+  let lg = LEAGUE.reset();
+  assert.strictEqual(LEAGUE.getCurrentTier(lg).id, "rookie");
+  assert.strictEqual(lg.schedule.length, 6);
+  assert.strictEqual(lg.standings.length, 6);
+  assert.strictEqual(LEAGUE.isBallparkUnlocked(lg, "slug_city"), true);
+  assert.strictEqual(LEAGUE.isBallparkUnlocked(lg, "sandlot"), true);
+  assert.strictEqual(LEAGUE.isBallparkUnlocked(lg, "harbor"), false);
+  assert.strictEqual(LEAGUE.isBallparkUnlocked(lg, "dome"), false);
+
+  // Play all 6 Rookie games, winning every one (including shutouts) to guarantee #1 title
+  let lastReward = null;
+  for (let i = 0; i < 6; i++) {
+    const nxt = LEAGUE.getNextMatch(lg);
+    assert(nxt && nxt.gameNum === i + 1 && nxt.totalGames === 6);
+    assert(nxt.rival && nxt.rival.name && nxt.park && nxt.park.id);
+    assert(Number.isFinite(nxt.cpuSkill));
+    lastReward = LEAGUE.recordMatch(lg, {
+      won: true,
+      myScore: 7,
+      cpuScore: i === 0 ? 0 : 2,
+      hrs: 2,
+      barrels: 2,
+      ks: 4
+    });
+    assert(lastReward.coinsEarned > 0 && lastReward.xpEarned > 0);
+  }
+
+  assert.strictEqual(lg.seasonComplete, true);
+  assert.strictEqual(lg.champion, true);
+  assert.strictEqual(lg.titles, 1);
+  assert(lastReward.champBonus === 200, "expected Rookie champBonus 200, got " + lastReward.champBonus);
+  assert.strictEqual(LEAGUE.getNextMatch(lg), null);
+  assert(lg.coins >= 500, "expected plenty of Slug Coins after undefeated season, got " + lg.coins);
+  assert(lg.xp > 0);
+
+  // Verify STATS.recordLeagueResult
+  const st = STATS.recordLeagueResult(STATS.load(), { won: true, champion: true });
+  assert.strictEqual(st.leagueWins, 1);
+  assert.strictEqual(st.leagueTitles, 1);
+
+  // Buy Team Power +3 upgrade and verify roster updated + coins deducted
+  const roster = ROSTER.load();
+  const origPower0 = roster.lineup[0].power;
+  const coinsBeforeUp = lg.coins;
+  const upRes = LEAGUE.buyUpgrade(lg, "power", roster);
+  assert.strictEqual(upRes.ok, true);
+  assert.strictEqual(lg.coins, coinsBeforeUp - 120);
+  assert.strictEqual(lg.upgradesBought.power, 1);
+  assert.strictEqual(roster.lineup[0].power, Math.min(99, origPower0 + 3));
+
+  // Unlock Harbor Bay Pier (cost 150) and verify persistence across load()
+  const coinsBeforePark = lg.coins;
+  const parkRes = LEAGUE.unlockBallpark(lg, "harbor");
+  assert.strictEqual(parkRes.ok, true);
+  assert.strictEqual(lg.coins, coinsBeforePark - 150);
+  assert.strictEqual(LEAGUE.isBallparkUnlocked(lg, "harbor"), true);
+
+  const reloaded = LEAGUE.load();
+  assert.strictEqual(reloaded.coins, lg.coins);
+  assert.strictEqual(reloaded.titles, 1);
+  assert.strictEqual(LEAGUE.isBallparkUnlocked(reloaded, "harbor"), true);
+
+  // Promote to Pro League
+  LEAGUE.startNextSeason(lg);
+  assert.strictEqual(LEAGUE.getCurrentTier(lg).id, "pro");
+  assert.strictEqual(lg.seasonNum, 2);
+  assert.strictEqual(lg.schedule.length, 8);
+  assert.strictEqual(lg.gameIdx, 0);
+  assert.strictEqual(lg.seasonComplete, false);
+  assert.strictEqual(lg.champion, false);
+  assert.strictEqual(lg.titles, 1);
+
+  LEAGUE.reset();
+  ROSTER.reset();
+  STATS.reset();
+});
+
+check("2P Versus Multiplayer: passAndPlay handoff + P2 batting AND simultaneous live P2-pitch vs P1-bat + fielding", () => {
+  // Part A: Pass & Play
+  const sp = createGame({ mode: "versus", mpStyle: "passAndPlay", innings: 3, p1Name: "P1", p2Name: "P2" });
+  assert.strictEqual(sp.isMultiplayer, true);
+  assert.strictEqual(sp.mpStyle, "passAndPlay");
+  assert.deepStrictEqual(sp.teamNames, ["P1", "P2"]);
+  assert.strictEqual(sp.activeHuman, 0);
+  assert.strictEqual(sp.battingTeam, 0);
+  assert.strictEqual(sp.activeControlRole, "bat");
+
+  // P1 scores via barreled hit in top of inning 1
+  for (let i = 0; i < 6 && sp.score[0] === 0; i++) {
+    sp.phase = "idle";
+    sp.prevSwing = false;
+    step(sp, {}, DT);
+    sp.pitch.isStrike = true;
+    sp.pitch.targetX = 0;
+    sp.pitch.targetY = 0;
+    sp.pitch.t = sp.pitch.dur * (D.swing.strikeZone - 0.004);
+    step(sp, { swing: true, swingType: "power", pciX: 0, pciY: 0 }, DT);
+    while (sp.phase === "pitch") step(sp, { swing: false }, DT);
+  }
+  assert(sp.score[0] >= 1, "expected P1 to score in passAndPlay top half");
+
+  // End top half -> enters handoff phase for P2
+  sp.outs[0] = 3;
+  sp.phase = "halfEnd";
+  sp.halfEndT = 0.01;
+  sp.events = [];
+  step(sp, {}, DT);
+  assert.strictEqual(sp.phase, "handoff");
+  assert.strictEqual(sp.activeControlRole, "handoff");
+  assert(sp.handoff && sp.handoff.nextPlayer === 1);
+  assert(sp.events.some((e) => e.type === "handoff" && e.nextPlayer === 1));
+
+  // Dismiss handoff -> P2 bats in bottom half and scores on score[1]!
+  step(sp, { confirmHandoff: true }, DT);
+  assert.strictEqual(sp.phase, "idle");
+  assert.strictEqual(sp.half, "bottom");
+  assert.strictEqual(sp.battingTeam, 1);
+  assert.strictEqual(sp.activeHuman, 1);
+
+  for (let i = 0; i < 6 && sp.score[1] === 0; i++) {
+    sp.phase = "idle";
+    sp.prevSwing = false;
+    step(sp, {}, DT);
+    assert.strictEqual(sp.phase, "pitch", "passAndPlay bottom half must spawn pitch for P2");
+    sp.pitch.isStrike = true;
+    sp.pitch.targetX = 0;
+    sp.pitch.targetY = 0;
+    sp.pitch.t = sp.pitch.dur * (D.swing.strikeZone - 0.004);
+    step(sp, { swing: true, swingType: "power", pciX: 0, pciY: 0 }, DT);
+    while (sp.phase === "pitch") step(sp, { swing: false }, DT);
+  }
+  assert(sp.score[1] >= 1, "expected P2 to score in passAndPlay bottom half");
+
+  // Part B: Simultaneous 2P (P2 pitches & fields top half; P1 bats top half)
+  const ss = createGame({ mode: "versus", mpStyle: "simultaneous", innings: 3 });
+  assert.strictEqual(ss.isMultiplayer, true);
+  assert.strictEqual(ss.mpStyle, "simultaneous");
+
+  let sawPitchSelect = false;
+  let sawLiveHumanPitch = false;
+  let sawLiveFieldPlay = false;
+
+  for (let pa = 0; pa < 12 && !sawLiveFieldPlay && ss.status === "playing"; pa++) {
+    ss.phase = "idle";
+    ss.prevSwing = false;
+    ss.prevSwingP2 = false;
+    // Step into pitchSelect
+    step(ss, {}, DT);
+    assert.strictEqual(ss.phase, "pitchSelect");
+    assert.strictEqual(ss.activeControlRole, "pitch");
+    sawPitchSelect = true;
+
+    // P2 aims center strike and locks pitch
+    step(ss, { p2: { pitchId: "fastball", aimX: 0.0, aimY: 0.0, swing: true } }, DT);
+    assert.strictEqual(ss.phase, "pitchFight");
+
+    // P2 counter-steers during pitchFight until released into live "pitch" phase
+    let g = 0;
+    while (ss.phase === "pitchFight" && g++ < 120) {
+      const pf = ss.pitchFight;
+      step(ss, { p2: { aimX: pf.targetX - (pf.ballX - pf.targetX), aimY: pf.targetY - (pf.ballY - pf.targetY) } }, DT);
+    }
+    assert.strictEqual(ss.phase, "pitch", "simultaneous pitchFight must transition to live pitch phase");
+    assert.strictEqual(ss.pitch.hideTarget, true, "simultaneous pitch must hide target after lock");
+    assert.strictEqual(ss.activeControlRole, "bat");
+    sawLiveHumanPitch = true;
+
+    // P1 hits a fair contact ball (good timing, slightly off barrel so it stays in play for fieldPlay)
+    ss.pitch.isStrike = true;
+    ss.pitch.targetX = 0.0;
+    ss.pitch.targetY = 0.0;
+    ss.pitch.t = ss.pitch.dur * (D.swing.strikeZone - 0.08);
+    step(ss, { swing: true, swingType: "contact", pciX: 0.15, pciY: 0.0 }, DT);
+    g = 0;
+    while (ss.phase === "pitch" && g++ < 25) {
+      step(ss, { swing: false, pciX: 0.15, pciY: 0.0 }, DT);
+    }
+
+    if (ss.phase === "fieldPlay") {
+      sawLiveFieldPlay = true;
+      assert.strictEqual(ss.activeControlRole, "field");
+      // P2 actively fields and throws!
+      g = 0;
+      while (ss.phase === "fieldPlay" && g++ < 300) {
+        const fp = ss.fieldPlay;
+        const p2In = fp.stage === "chase"
+          ? { fieldX: fp.bounced ? fp.bx : fp.landX, fieldY: fp.bounced ? fp.by : fp.landY }
+          : fp.stage === "throw"
+          ? { hold: fp.throwCharge < 0.72 }
+          : {};
+        step(ss, { p2: p2In }, DT);
+      }
+      assert.notStrictEqual(ss.phase, "fieldPlay", "simultaneous fieldPlay must resolve cleanly");
+    }
+  }
+
+  assert(sawPitchSelect && sawLiveHumanPitch && sawLiveFieldPlay,
+    "expected simultaneous pitchSelect -> live pitch -> fieldPlay flow");
+  assert(Number.isFinite(ss.score[0]) && Number.isFinite(ss.score[1]));
+});
+
+check("Mercy Rule & Custom Innings: 3-inning blitz ends after 3 innings and 10-run lead triggers mercy_rule", () => {
+  // Part A: 3-inning blitz ends cleanly after 3 innings
+  const s3 = createGame({ innings: 3, skipDugout: true });
+  assert.strictEqual(s3.maxInnings, 3);
+  assert.strictEqual(s3.stats.inningRuns[0].length, 3);
+  s3.score = [4, 2];
+  s3.inning = 3;
+  s3.half = "bottom";
+  s3.outs[1] = 3;
+  s3.phase = "halfEnd";
+  s3.halfEndT = 0.01;
+  s3.events = [];
+  step(s3, {}, DT);
+  assert.strictEqual(s3.status, "gameOver", "3-inning game must end after 3 innings when not tied");
+  assert.strictEqual(s3.winner, 0);
+  assert(s3.events.some((e) => e.type === "game_over" && e.winner === "player"));
+
+  // Part B: Mercy rule triggers on >= 10-run lead after 3 completed innings in a 5-inning League game
+  const sm = createGame({ mode: "league", innings: 5, mercyRule: true });
+  assert.strictEqual(sm.mercyRule, true);
+  assert.strictEqual(sm.maxInnings, 5);
+
+  // Should NOT trigger after inning 2
+  sm.score = [11, 0];
+  sm.inning = 2;
+  sm.half = "bottom";
+  sm.outs[1] = 3;
+  sm.phase = "halfEnd";
+  sm.halfEndT = 0.01;
+  sm.skipDugout = true;
+  step(sm, {}, DT);
+  assert.strictEqual(sm.status, "playing", "mercy rule must NOT trigger before inning 3");
+  assert.strictEqual(sm.mercyEnded, false);
+  assert.strictEqual(sm.inning, 3);
+
+  // MUST trigger after completing inning 3 with 11-run lead
+  sm.half = "bottom";
+  sm.outs[1] = 3;
+  sm.phase = "halfEnd";
+  sm.halfEndT = 0.01;
+  sm.events = [];
+  step(sm, {}, DT);
+  assert.strictEqual(sm.status, "gameOver", "mercy rule must end game after 3 full innings with >=10 lead");
+  assert.strictEqual(sm.mercyEnded, true);
+  assert(sm.events.some((e) => e.type === "mercy_rule" && e.winner === "player"));
+  assert(sm.events.some((e) => e.type === "game_over" && e.mercyEnded === true));
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

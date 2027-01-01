@@ -181,6 +181,85 @@
     return YOU;
   }
 
+  // ---------- Phase 4: Ballparks, Rival Colors & Team Labels ----------
+
+  const DEFAULT_BALLPARKS = [
+    {
+      id: "slug_city", name: "SLUG CITY PARK", subtitle: "Classic Dusk Broadcast",
+      wallMul: 1.0, windX: 0.0, windLabel: "CALM", turfMul: 1.0, dims: [330, 405, 330], unlockCost: 0,
+      skyTop: "#0e1530", skyMid: "#1e2e5c", skyBot: "#d96b43", wallColor: "#14532d", accent: "#ffd54f"
+    },
+    {
+      id: "sandlot", name: "SUNSET SANDLOT", subtitle: "Short Porch · Hitter's Haven",
+      wallMul: 0.90, windX: 0.14, windLabel: "OUT 11 MPH", turfMul: 1.05, dims: [312, 390, 308], unlockCost: 0,
+      skyTop: "#2c1230", skyMid: "#8c2d3d", skyBot: "#ff9e44", wallColor: "#7c2d12", accent: "#fb923c"
+    },
+    {
+      id: "harbor", name: "HARBOR BAY PIER", subtitle: "Deep Alleys · Ocean Crosswind",
+      wallMul: 1.08, windX: -0.12, windLabel: "CROSS 14 MPH", turfMul: 0.96, dims: [342, 418, 336], unlockCost: 150,
+      skyTop: "#071a2f", skyMid: "#0d3b66", skyBot: "#38bdf8", wallColor: "#0f3d56", accent: "#38bdf8"
+    },
+    {
+      id: "dome", name: "NEON SKYLINE DOME", subtitle: "Fast Turf · Indoor Cyber Arena",
+      wallMul: 0.97, windX: 0.0, windLabel: "DOME (0 MPH)", turfMul: 1.14, dims: [326, 402, 326], unlockCost: 250,
+      skyTop: "#090418", skyMid: "#1d0f40", skyBot: "#6d28d9", wallColor: "#1e1b4b", accent: "#e879f9"
+    }
+  ];
+
+  function getBallparkList() {
+    const D = getData();
+    return (D && Array.isArray(D.ballparks) && D.ballparks.length) ? D.ballparks : DEFAULT_BALLPARKS;
+  }
+
+  function getBallparkById(id) {
+    const list = getBallparkList();
+    if (id) {
+      const found = list.find(p => p.id === id);
+      if (found) return found;
+    }
+    return list[0] || DEFAULT_BALLPARKS[0];
+  }
+
+  function getBallpark(s, ui) {
+    // Live preview selected park behind Match Setup screen
+    if (ui && ui.screen === "setup" && ui.setup && ui.setup.ballpark) {
+      return getBallparkById(ui.setup.ballpark);
+    }
+    if (s && s.ballpark && typeof s.ballpark === "object" && s.ballpark.id) {
+      return s.ballpark;
+    }
+    if (s && typeof s.ballpark === "string") {
+      return getBallparkById(s.ballpark);
+    }
+    return getBallparkById("slug_city");
+  }
+
+  function getOpponentColors(s, ui) {
+    if (s && s.rivalTeam && Array.isArray(s.rivalTeam.colors) && s.rivalTeam.colors.length >= 3) {
+      const c = s.rivalTeam.colors;
+      return [c[0], c[1] || "#f1f5f9", c[2] || c[0], c[3] || c[0]];
+    }
+    return CPU;
+  }
+
+  function getTeamLabel(s, idx) {
+    if (s && s.isMultiplayer) {
+      const nm = s.teamNames && s.teamNames[idx];
+      return String(nm || (idx === 0 ? "P1" : "P2")).toUpperCase().slice(0, 6);
+    }
+    if (idx === 0) return "YOU";
+    if (s && s.rivalTeam && s.rivalTeam.short) return String(s.rivalTeam.short).toUpperCase().slice(0, 5);
+    return "CPU";
+  }
+
+  function isParkUnlocked(parkId, ui) {
+    const park = getBallparkById(parkId);
+    if (!park || (Number(park.unlockCost) || 0) <= 0) return true;
+    const lg = ui && ui.league ? ui.league : (root.GF_LEAGUE && root.GF_LEAGUE.load ? root.GF_LEAGUE.load() : null);
+    if (!lg || !Array.isArray(lg.unlockedParks)) return false;
+    return lg.unlockedParks.includes(parkId);
+  }
+
   function getBatColors(s, ui, batStyleOverride) {
     const roster = getRoster(s, ui);
     const raw = batStyleOverride
@@ -436,24 +515,29 @@
 
   /** Draws a polished interactive arcade button and registers it for hitButton(). */
   function drawButton(ctx, o) {
-    const { id, x, y, w, h, label, sub, style, active, hover, radius, fontSize } = o;
+    const { id, x, y, w, h, label, sub, style, active, hover, radius, fontSize, disabled } = o;
     buttons.push({ id, x, y, w, h });
     const r = radius !== undefined ? radius : Math.min(12, h / 2);
 
     const palettes = {
       primary:   { top: "#2ecc71", bot: "#1b8a4b", border: "#b9f6ca", glow: "#69f0ae", text: "#ffffff" },
+      gold:      { top: "#ffd54f", bot: "#d97706", border: "#fff9c4", glow: "#ffd54f", text: "#ffffff" },
       secondary: { top: "#00b8d4", bot: "#0277bd", border: "#84ffff", glow: "#00e5ff", text: "#ffffff" },
       power:     { top: "#ff9800", bot: "#d84315", border: "#ffe082", glow: "#ffab40", text: "#ffffff" },
       danger:    { top: "#e53935", bot: "#9a1b24", border: "#ff8a80", glow: "#ff5252", text: "#ffffff" },
       glass:     { top: "rgba(24,36,64,0.92)", bot: "rgba(11,18,36,0.95)", border: "rgba(255,255,255,0.28)", glow: "#64b5f6", text: "#e2e8f0" },
       chipOn:    { top: "#0288d1", bot: "#01579b", border: "#80d8ff", glow: "#00e5ff", text: "#ffffff" },
-      chipOff:   { top: "rgba(16,24,44,0.85)", bot: "rgba(9,14,28,0.90)", border: "rgba(255,255,255,0.20)", glow: "#90caf9", text: "#94a3b8" }
+      chipOff:   { top: "rgba(16,24,44,0.85)", bot: "rgba(9,14,28,0.90)", border: "rgba(255,255,255,0.20)", glow: "#90caf9", text: "#94a3b8" },
+      disabled:  { top: "rgba(22,28,44,0.68)", bot: "rgba(12,16,28,0.78)", border: "rgba(148,163,184,0.22)", glow: "#64748b", text: "#64748b" }
     };
-    const pal = palettes[style || "glass"] || palettes.glass;
+    const effStyle = disabled ? "disabled" : (style || "glass");
+    const pal = palettes[effStyle] || palettes.glass;
+    const isHover = Boolean(hover) && !disabled;
 
     ctx.save();
-    if (hover || active) {
-      FX.glow(ctx, x + w * 0.5, y + h * 0.5, Math.max(w, h) * 0.62, pal.glow, hover ? 0.34 : 0.22);
+    if (disabled) ctx.globalAlpha = 0.72;
+    if (isHover || active) {
+      FX.glow(ctx, x + w * 0.5, y + h * 0.5, Math.max(w, h) * 0.62, pal.glow, isHover ? 0.34 : 0.22);
     }
     // Drop shadow
     FX.box(ctx, x, y + 3, w, h, r);
@@ -461,7 +545,7 @@
     ctx.fill();
 
     // Main pill body
-    const lift = hover ? -1.5 : 0;
+    const lift = isHover ? -1.5 : 0;
     FX.box(ctx, x, y + lift, w, h, r);
     ctx.fillStyle = FX.fade(ctx, x, y + lift, x, y + lift + h, [pal.top, pal.bot]);
     ctx.fill();
@@ -469,119 +553,357 @@
     // Top specular glass highlight
     ctx.save();
     FX.box(ctx, x + 1.5, y + lift + 1.5, w - 3, h * 0.48, Math.max(2, r - 2));
-    ctx.fillStyle = hover ? "rgba(255,255,255,0.26)" : "rgba(255,255,255,0.16)";
+    ctx.fillStyle = isHover ? "rgba(255,255,255,0.26)" : "rgba(255,255,255,0.16)";
     ctx.fill();
     ctx.restore();
 
     // Crisp rim border
     FX.box(ctx, x, y + lift, w, h, r);
-    ctx.strokeStyle = hover ? "#ffffff" : pal.border;
-    ctx.lineWidth = hover ? 2.2 : (active ? 1.8 : 1.2);
+    ctx.strokeStyle = isHover ? "#ffffff" : pal.border;
+    ctx.lineWidth = isHover ? 2.2 : (active ? 1.8 : 1.2);
     ctx.stroke();
 
     // Label
     const fsz = fontSize || (h >= 42 ? 17 : h >= 30 ? 12.5 : 11);
     const ty = sub ? y + lift + h * 0.39 : y + lift + h * 0.52;
     FX.text(ctx, label, x + w * 0.5, ty, {
-      size: fsz, weight: 900, font: FONT, color: pal.text, line: "rgba(6,10,20,0.65)", width: fsz * 0.16, fit: w - 14
+      size: fsz, weight: 900, font: FONT, color: pal.text, line: "rgba(6,10,20,0.68)", width: fsz * 0.16, fit: w - 14
     });
     if (sub) {
       FX.text(ctx, sub, x + w * 0.5, y + lift + h * 0.76, {
-        size: 10.5, weight: 700, font: FONT, color: "rgba(255,255,255,0.82)", fit: w - 16
+        size: 10, weight: 700, font: FONT, color: disabled ? "rgba(148,163,184,0.75)" : "rgba(255,255,255,0.86)", fit: w - 14
       });
     }
     ctx.restore();
   }
 
   // =========================================================================
-  // 1. UPGRADED DUSK-TO-NIGHT BALLPARK (Cached Base + Live Dynamic Layer)
+  // 1. 4 DISTINCT BALLPARKS (Cached Per-Park Base + Live Dynamic Layer)
   // =========================================================================
 
-  function paintPark(g) {
+  function paintPark(g, park) {
+    const pk = park || DEFAULT_BALLPARKS[0];
+    const parkId = pk.id || "slug_city";
+    const dims = Array.isArray(pk.dims) && pk.dims.length >= 3 ? pk.dims : [330, 405, 330];
+    const lfDist = dims[0], cfDist = dims[1], rfDist = dims[2];
+    const lcDist = Math.round((lfDist + cfDist) * 0.52);
+    const rcDist = Math.round((rfDist + cfDist) * 0.52);
     const ox = 320, oy = 150; // 1600 x 900 offscreen layer, 960 x 600 stage centered
     g.translate(ox, oy);
 
-    // Rich multi-stop sunset-into-twilight sky
-    g.fillStyle = FX.fade(g, 0, -oy, 0, 175, [
-      [0.00, "#090d24"],
-      [0.32, "#1c1c49"],
-      [0.58, "#5c2e63"],
-      [0.78, "#bc5a6d"],
-      [0.92, "#eb9657"],
-      [1.00, "#f8cb82"]
-    ]);
-    g.fillRect(-ox, -oy, 1600, 340);
+    // ---- A. SKY / CEILING & HORIZON SILHOUETTE PER BALLPARK ----
+    if (parkId === "sandlot") {
+      // Warm amber/crimson golden-hour sunset sky
+      g.fillStyle = FX.fade(g, 0, -oy, 0, 185, [
+        [0.00, "#2c1230"],
+        [0.34, "#631d3a"],
+        [0.62, "#8c2d3d"],
+        [0.84, "#e06d38"],
+        [1.00, "#ff9e44"]
+      ]);
+      g.fillRect(-ox, -oy, 1600, 350);
 
-    // Soft sunset horizon glow band
-    const sunGrad = g.createRadialGradient(480, 145, 20, 480, 145, 560);
-    sunGrad.addColorStop(0, "rgba(255, 210, 130, 0.28)");
-    sunGrad.addColorStop(0.5, "rgba(240, 120, 95, 0.10)");
-    sunGrad.addColorStop(1, "rgba(0,0,0,0)");
-    g.fillStyle = sunGrad;
-    g.fillRect(-ox, -40, 1600, 220);
+      // Radiant setting sun disc + warm golden halo low behind left-center
+      const sunGrad = g.createRadialGradient(290, 128, 14, 290, 128, 420);
+      sunGrad.addColorStop(0, "rgba(255, 236, 179, 0.72)");
+      sunGrad.addColorStop(0.22, "rgba(255, 168, 76, 0.42)");
+      sunGrad.addColorStop(0.55, "rgba(235, 90, 62, 0.16)");
+      sunGrad.addColorStop(1, "rgba(0,0,0,0)");
+      g.fillStyle = sunGrad;
+      g.fillRect(-ox, -60, 1600, 260);
+      g.fillStyle = "rgba(255, 240, 186, 0.82)";
+      FX.disc(g, 290, 118, 44); g.fill();
 
-    // Faint city skyline silhouettes beyond the bleachers
-    g.fillStyle = "#161933";
-    for (let i = 0; i < 42; i++) {
-      const bx = -ox + i * 39 + FX.rnd(i * 13) * 14;
-      const bw = 20 + FX.rnd(i * 29) * 32;
-      const bh = 28 + FX.rnd(i * 47) * 68;
-      // Keep center clear behind jumbotron
-      if (bx > 330 && bx < 610) continue;
-      g.fillRect(bx, 98 - bh, bw, bh + 20);
-      // Subtle lit skyscraper windows
-      g.fillStyle = "rgba(255, 232, 175, 0.22)";
-      for (let wy = 104 - bh; wy < 82; wy += 9) {
-        for (let wx = bx + 4; wx < bx + bw - 5; wx += 7) {
-          if (FX.rnd(wx * 3.1 + wy * 7.7) > 0.58) g.fillRect(wx, wy, 3, 4);
+      // Neighborhood rooftops, oak trees & vintage water tower silhouettes
+      g.fillStyle = "#2b1224";
+      for (let i = 0; i < 34; i++) {
+        const hx = -ox + i * 48 + FX.rnd(i * 19) * 14;
+        if (hx > 336 && hx < 606) continue;
+        const hw = 30 + FX.rnd(i * 31) * 26;
+        const hh = 24 + FX.rnd(i * 43) * 30;
+        const baseY = 122;
+        if (i % 4 === 0) {
+          // Leafy neighborhood tree silhouette
+          FX.disc(g, hx + hw * 0.5, baseY - hh * 0.8, hw * 0.52, hh * 0.58);
+          g.fill();
+          g.fillRect(hx + hw * 0.42, baseY - hh * 0.4, 6, hh * 0.6);
+        } else {
+          // Pitched-roof house silhouette
+          g.fillRect(hx, baseY - hh, hw, hh + 12);
+          FX.poly(g, [hx - 4, baseY - hh, hx + hw * 0.5, baseY - hh - 16, hx + hw + 4, baseY - hh]);
+          g.fill();
+          // Warm glowing porch/attic windows
+          g.fillStyle = "rgba(255, 214, 122, 0.45)";
+          g.fillRect(hx + 7, baseY - hh + 8, 6, 7);
+          if (hw > 38) g.fillRect(hx + hw - 13, baseY - hh + 8, 6, 7);
+          g.fillStyle = "#2b1224";
         }
       }
+      // Classic wooden water tower silhouette on right horizon
+      g.strokeStyle = "#331426"; g.lineWidth = 2.6;
+      g.beginPath();
+      g.moveTo(776, 120); g.lineTo(784, 72);
+      g.moveTo(812, 120); g.lineTo(804, 72);
+      g.moveTo(794, 120); g.lineTo(794, 72);
+      g.stroke();
+      FX.box(g, 774, 46, 40, 28, 3); g.fillStyle = "#361628"; g.fill();
+      FX.poly(g, [770, 46, 794, 30, 818, 46]); g.fill();
+
+      // Draped string-light cables between rustic wooden sandlot poles
+      g.strokeStyle = "rgba(42, 18, 28, 0.68)";
+      g.lineWidth = 1.6;
+      const poles = [-220, 45, 290, 670, 915, 1180];
+      for (let i = 0; i < poles.length - 1; i++) {
+        if (poles[i] === 290 && poles[i + 1] === 670) continue; // gap for jumbotron
+        const p1 = poles[i], p2 = poles[i + 1];
+        g.beginPath();
+        g.moveTo(p1, 84);
+        g.quadraticCurveTo((p1 + p2) * 0.5, 108, p2, 84);
+        g.stroke();
+        // Warm glowing string-light bulbs
+        for (let b = 1; b <= 9; b++) {
+          const u = b / 10;
+          const bx = FX.lerp(p1, p2, u);
+          const by = 84 + Math.sin(u * Math.PI) * 14;
+          g.fillStyle = "#fff3c4";
+          FX.disc(g, bx, by, 2.5); g.fill();
+        }
+      }
+      for (const px of poles) {
+        g.fillStyle = "#4a2518";
+        g.fillRect(px - 3, 76, 6, 120);
+      }
+
+      // Cozy wooden sandlot bleacher stands
+      g.fillStyle = FX.fade(g, 0, 116, 0, 198, ["#3d1e1c", "#522823"]);
+      g.fillRect(-ox, 116, 1600, 82);
+      g.fillStyle = "rgba(255, 196, 128, 0.14)";
+      for (let by = 122; by < 194; by += 11) {
+        g.fillRect(-ox, by, 1600, 2);
+      }
+
+    } else if (parkId === "harbor") {
+      // Deep ocean twilight sky
+      g.fillStyle = FX.fade(g, 0, -oy, 0, 180, [
+        [0.00, "#071a2f"],
+        [0.40, "#0a294a"],
+        [0.72, "#0d3b66"],
+        [0.90, "#1c6ea4"],
+        [1.00, "#38bdf8"]
+      ]);
+      g.fillRect(-ox, -oy, 1600, 340);
+
+      // Moonlit coastal horizon glow
+      const seaGlow = g.createRadialGradient(780, 138, 12, 780, 138, 460);
+      seaGlow.addColorStop(0, "rgba(125, 211, 252, 0.34)");
+      seaGlow.addColorStop(0.55, "rgba(14, 116, 144, 0.16)");
+      seaGlow.addColorStop(1, "rgba(0,0,0,0)");
+      g.fillStyle = seaGlow;
+      g.fillRect(-ox, -40, 1600, 240);
+
+      // Distant coastal headland & harbor cranes on left
+      g.fillStyle = "#082038";
+      FX.poly(g, [-ox, 128, -140, 96, 80, 112, 260, 102, 370, 128]);
+      g.fill();
+      // Left-field harbor stands
+      g.fillStyle = FX.fade(g, 0, 102, 0, 196, ["#0c2540", "#143757"]);
+      g.fillRect(-ox, 102, 720, 94);
+
+      // Shimmering open Bay Water beyond right-center & right-field wall!
+      g.fillStyle = FX.fade(g, 0, 118, 0, 196, ["#0b3c60", "#082f4e", "#07253e"]);
+      g.fillRect(390, 118, 900, 78);
+      // Shimmering horizontal bay ripples
+      for (let w = 0; w < 64; w++) {
+        const wx = 410 + FX.rnd(w * 23.7) * 840;
+        const wy = 126 + FX.rnd(w * 41.3) * 62;
+        const wl = 14 + FX.rnd(w * 13.1) * 32;
+        g.fillStyle = w % 3 === 0 ? "rgba(125, 211, 252, 0.32)" : "rgba(56, 189, 248, 0.18)";
+        g.fillRect(wx, wy, wl, 1.8);
+      }
+
+      // Weathered timber Pier Pilings & Promenade deck railing along RF bay edge
+      g.fillStyle = "#3f2e24";
+      for (let px = 610; px <= 1220; px += 44) {
+        g.fillRect(px - 4, 166, 8, 32);
+        g.fillStyle = "#5c4333";
+        g.fillRect(px - 5, 164, 10, 4);
+        g.fillStyle = "#3f2e24";
+      }
+      g.strokeStyle = "rgba(148, 163, 184, 0.45)";
+      g.lineWidth = 1.6;
+      g.beginPath(); g.moveTo(604, 174); g.lineTo(1240, 174); g.stroke();
+
+      // Sailboat silhouettes bobbing in the harbor bay
+      for (const [bx, by, sc] of [[660, 152, 0.9], [742, 144, 0.72], [932, 150, 0.85]]) {
+        g.fillStyle = "#e2e8f0";
+        FX.poly(g, [bx, by, bx, by - 26 * sc, bx + 14 * sc, by - 4 * sc]); g.fill();
+        g.fillStyle = "#cbd5e1";
+        FX.poly(g, [bx - 2, by - 2, bx - 2, by - 20 * sc, bx - 10 * sc, by - 4 * sc]); g.fill();
+        g.fillStyle = "#0f172a";
+        FX.poly(g, [bx - 12 * sc, by, bx + 15 * sc, by, bx + 10 * sc, by + 5 * sc, bx - 9 * sc, by + 5 * sc]); g.fill();
+      }
+
+      // Iconic Red-and-White Striped Lighthouse beyond RF wall (x = 838)!
+      const lhx = 838, lhy = 166;
+      // Rocky breakwater pier base
+      g.fillStyle = "#1e293b";
+      FX.poly(g, [lhx - 34, lhy + 2, lhx - 24, lhy - 8, lhx + 24, lhy - 8, lhx + 34, lhy + 2]);
+      g.fill();
+      // Tapered striped lighthouse tower
+      const bands = [
+        [0, 18, "#f8fafc"], [18, 36, "#dc2626"], [36, 54, "#f8fafc"], [54, 72, "#dc2626"], [72, 88, "#f8fafc"]
+      ];
+      for (const [y0, y1, col] of bands) {
+        const w0 = FX.lerp(13, 8, y0 / 88);
+        const w1 = FX.lerp(13, 8, y1 / 88);
+        FX.poly(g, [lhx - w0, lhy - 8 - y0, lhx + w0, lhy - 8 - y0, lhx + w1, lhy - 8 - y1, lhx - w1, lhy - 8 - y1]);
+        g.fillStyle = col; g.fill();
+      }
+      // Gallery deck & glowing lantern room
+      g.fillStyle = "#0f172a";
+      g.fillRect(lhx - 11, lhy - 99, 22, 4);
+      g.fillStyle = "#fef08a";
+      g.fillRect(lhx - 7, lhy - 111, 14, 12);
+      FX.poly(g, [lhx - 9, lhy - 111, lhx, lhy - 122, lhx + 9, lhy - 111]);
+      g.fillStyle = "#dc2626"; g.fill();
+
+    } else if (parkId === "dome") {
+      // Indoor Cyber-Night Arena Dome (#090418 -> #1d0f40 -> #6d28d9)
+      g.fillStyle = FX.fade(g, 0, -oy, 0, 194, [
+        [0.00, "#090418"],
+        [0.36, "#140930"],
+        [0.72, "#1d0f40"],
+        [1.00, "#4c1d95"]
+      ]);
+      g.fillRect(-ox, -oy, 1600, 350);
+
+      // Massive glowing curved dome ceiling ribs arching across the arena!
+      g.save();
+      for (let i = 0; i < 9; i++) {
+        const archY = -126 + i * 26;
+        g.strokeStyle = i % 2 === 0 ? "rgba(109, 40, 217, 0.52)" : "rgba(56, 189, 248, 0.34)";
+        g.lineWidth = i === 0 ? 5 : 2.6;
+        g.beginPath();
+        g.ellipse(480, 228, 760, Math.max(80, 354 - i * 26), 0, Math.PI * 1.04, Math.PI * 1.96);
+        g.stroke();
+      }
+      // Radial structural dome trusses converging toward top apex
+      for (let a = -6; a <= 6; a++) {
+        const topX = 480 + a * 68;
+        const botX = 480 + a * 124;
+        g.strokeStyle = "rgba(168, 85, 247, 0.28)";
+        g.lineWidth = 3;
+        g.beginPath(); g.moveTo(topX, -148); g.lineTo(botX, 114); g.stroke();
+      }
+      // Suspended neon cyan/magenta catwalk ring lights
+      g.strokeStyle = "rgba(0, 229, 255, 0.58)";
+      g.lineWidth = 3.5;
+      g.beginPath();
+      g.ellipse(480, 12, 430, 56, 0, Math.PI * 1.08, Math.PI * 1.92);
+      g.stroke();
+      g.strokeStyle = "rgba(232, 121, 249, 0.52)";
+      g.lineWidth = 2.5;
+      g.beginPath();
+      g.ellipse(480, 48, 560, 74, 0, Math.PI * 1.08, Math.PI * 1.92);
+      g.stroke();
+      g.restore();
+
+      // Indoor cyber upper/lower bowl decks
+      g.fillStyle = FX.fade(g, 0, 56, 0, 112, ["#11092a", "#1c1042"]);
+      g.fillRect(-ox, 56, 1600, 54);
+      g.fillStyle = FX.fade(g, 0, 114, 0, 196, ["#160c36", "#231454"]);
+      g.fillRect(-ox, 114, 1600, 82);
+      // Glowing magenta & cyan LED fascia ribbons!
+      g.fillStyle = "#e879f9";
+      g.fillRect(-ox, 104, 1600, 3.5);
+      g.fillStyle = "#00e5ff";
+      g.fillRect(-ox, 110, 1600, 2.5);
+
+    } else {
+      // SLUG CITY PARK (Classic Dusk Broadcast)
+      g.fillStyle = FX.fade(g, 0, -oy, 0, 175, [
+        [0.00, "#090d24"],
+        [0.32, "#1c1c49"],
+        [0.58, "#5c2e63"],
+        [0.78, "#bc5a6d"],
+        [0.92, "#eb9657"],
+        [1.00, "#f8cb82"]
+      ]);
+      g.fillRect(-ox, -oy, 1600, 340);
+
+      const sunGrad = g.createRadialGradient(480, 145, 20, 480, 145, 560);
+      sunGrad.addColorStop(0, "rgba(255, 210, 130, 0.28)");
+      sunGrad.addColorStop(0.5, "rgba(240, 120, 95, 0.10)");
+      sunGrad.addColorStop(1, "rgba(0,0,0,0)");
+      g.fillStyle = sunGrad;
+      g.fillRect(-ox, -40, 1600, 220);
+
+      // City skyline silhouettes beyond bleachers
       g.fillStyle = "#161933";
+      for (let i = 0; i < 42; i++) {
+        const bx = -ox + i * 39 + FX.rnd(i * 13) * 14;
+        const bw = 20 + FX.rnd(i * 29) * 32;
+        const bh = 28 + FX.rnd(i * 47) * 68;
+        if (bx > 330 && bx < 610) continue;
+        g.fillRect(bx, 98 - bh, bw, bh + 20);
+        g.fillStyle = "rgba(255, 232, 175, 0.22)";
+        for (let wy = 104 - bh; wy < 82; wy += 9) {
+          for (let wx = bx + 4; wx < bx + bw - 5; wx += 7) {
+            if (FX.rnd(wx * 3.1 + wy * 7.7) > 0.58) g.fillRect(wx, wy, 3, 4);
+          }
+        }
+        g.fillStyle = "#161933";
+      }
+
+      // Upper & lower stadium decks
+      g.fillStyle = FX.fade(g, 0, 52, 0, 118, ["#14192c", "#1e253d"]);
+      g.fillRect(-ox, 56, 1600, 54);
+      g.fillStyle = "#26304a"; g.fillRect(-ox, 102, 1600, 12);
+      g.fillStyle = "#39486b"; g.fillRect(-ox, 102, 1600, 2);
+      g.fillStyle = "rgba(255, 213, 79, 0.35)"; g.fillRect(-ox, 108, 1600, 2.5);
+      g.fillStyle = FX.fade(g, 0, 114, 0, 198, ["#1a2136", "#27304b"]);
+      g.fillRect(-ox, 114, 1600, 84);
     }
 
-    // Upper-deck stadium bowl roof & steel fascia
-    g.fillStyle = FX.fade(g, 0, 52, 0, 118, ["#14192c", "#1e253d"]);
-    g.fillRect(-ox, 56, 1600, 54);
-    // Upper deck crowd silhouettes
-    const shirts = ["#e53935", "#1e88e5", "#fdd835", "#f8fafc", "#43a047", "#fb8c00", "#ab47bc", "#26c6da", "#90a4ae"];
-    for (let row = 0; row < 4; row++) {
-      for (let i = 0; i < 220; i++) {
-        const x = -ox + i * 7.4 + (row % 2) * 3.5 + FX.rnd(i * 11 + row) * 2;
-        if (x > 348 && x < 612) continue; // behind jumbotron
-        const y = 64 + row * 9;
-        g.fillStyle = shirts[Math.floor(FX.rnd(i * 23 + row * 17) * shirts.length)];
-        g.globalAlpha = 0.36 + row * 0.05;
-        FX.disc(g, x, y + 2, 2.3, 2.6); g.fill();
-        g.fillStyle = FX.rnd(i + row * 5) > 0.5 ? "#e6bea0" : "#8d5b3c";
-        FX.disc(g, x, y - 1.2, 1.4); g.fill();
+    // ---- B. STANDS CROWD SILHOUETTES (respecting open bay in Harbor RF) ----
+    const shirts = parkId === "dome"
+      ? ["#e879f9", "#00e5ff", "#ffd54f", "#f8fafc", "#a855f7", "#38bdf8", "#fb7185"]
+      : ["#e53935", "#1e88e5", "#fdd835", "#f8fafc", "#43a047", "#fb8c00", "#ab47bc", "#26c6da", "#90a4ae"];
+
+    if (parkId === "slug_city" || parkId === "dome") {
+      for (let row = 0; row < 4; row++) {
+        for (let i = 0; i < 220; i++) {
+          const x = -ox + i * 7.4 + (row % 2) * 3.5 + FX.rnd(i * 11 + row) * 2;
+          if (x > 348 && x < 612) continue;
+          const y = 64 + row * 9;
+          g.fillStyle = shirts[Math.floor(FX.rnd(i * 23 + row * 17) * shirts.length)];
+          g.globalAlpha = 0.36 + row * 0.05;
+          FX.disc(g, x, y + 2, 2.3, 2.6); g.fill();
+          g.fillStyle = FX.rnd(i + row * 5) > 0.5 ? "#e6bea0" : "#8d5b3c";
+          FX.disc(g, x, y - 1.2, 1.4); g.fill();
+        }
+      }
+      g.globalAlpha = 1;
+    }
+
+    // Section aisles
+    if (parkId !== "sandlot") {
+      g.fillStyle = "rgba(255,255,255,0.06)";
+      const maxAx = parkId === "harbor" ? 370 : 1220;
+      for (let ax = -260; ax <= maxAx; ax += 118) {
+        g.fillRect(ax, 114, 9, 82);
       }
     }
-    g.globalAlpha = 1;
 
-    // Upper fascia concrete beam + illuminated ribbon strip
-    g.fillStyle = "#26304a";
-    g.fillRect(-ox, 102, 1600, 12);
-    g.fillStyle = "#39486b";
-    g.fillRect(-ox, 102, 1600, 2);
-    g.fillStyle = "rgba(255, 213, 79, 0.35)";
-    g.fillRect(-ox, 108, 1600, 2.5);
-
-    // Lower bowl stands backdrop
-    g.fillStyle = FX.fade(g, 0, 114, 0, 198, ["#1a2136", "#27304b"]);
-    g.fillRect(-ox, 114, 1600, 84);
-    // Concrete section aisles
-    g.fillStyle = "rgba(255,255,255,0.06)";
-    for (let ax = -260; ax <= 1220; ax += 118) {
-      g.fillRect(ax, 114, 9, 82);
-    }
-
-    // Lower bowl cached crowd rows (rows 0..4; front cheering rows are animated live!)
+    // Lower bowl cached crowd rows
+    const maxCrowdX = parkId === "harbor" ? 392 : 1280;
     for (let row = 0; row < 5; row++) {
       for (let i = 0; i < 235; i++) {
         const x = -ox + i * 6.9 + (row % 2) * 3.4 + FX.rnd(i * 9 + row) * 2;
+        if (x > maxCrowdX) continue;
         const y = 122 + row * 10.5;
         g.fillStyle = shirts[Math.floor(FX.rnd(i * 31 + row * 7) * shirts.length)];
-        g.globalAlpha = 0.56 + row * 0.06;
+        g.globalAlpha = 0.54 + row * 0.06;
         FX.disc(g, x, y + 3, 2.8, 3.2); g.fill();
         g.fillStyle = FX.rnd(i + row * 3) > 0.45 ? "#f1c9a5" : "#8d5b3c";
         FX.disc(g, x, y - 1.5, 1.8); g.fill();
@@ -589,126 +911,200 @@
     }
     g.globalAlpha = 1;
 
-    // 4 Towering Stadium Light Stanchions (structural towers + floodlight banks)
-    const towers = [-180, 105, 855, 1140];
-    for (const lx of towers) {
-      // Lattice steel mast
-      g.strokeStyle = "#2b334a";
-      g.lineWidth = 4;
-      g.beginPath();
-      g.moveTo(lx - 7, 114); g.lineTo(lx - 3, -64);
-      g.moveTo(lx + 7, 114); g.lineTo(lx + 3, -64);
-      g.stroke();
-      g.strokeStyle = "#3c4764";
-      g.lineWidth = 1.5;
-      for (let ty = -54; ty < 106; ty += 16) {
+    // ---- C. LIGHT STANCHIONS (Outdoor Parks Only; Dome uses Roof LED Rings) ----
+    if (parkId !== "dome") {
+      const towers = [-180, 105, 855, 1140];
+      for (const lx of towers) {
+        g.strokeStyle = parkId === "sandlot" ? "#4e2a1e" : "#2b334a";
+        g.lineWidth = 4;
         g.beginPath();
-        g.moveTo(lx - 5, ty); g.lineTo(lx + 5, ty + 14);
-        g.moveTo(lx + 5, ty); g.lineTo(lx - 5, ty + 14);
+        g.moveTo(lx - 7, 114); g.lineTo(lx - 3, -64);
+        g.moveTo(lx + 7, 114); g.lineTo(lx + 3, -64);
         g.stroke();
-      }
-      // Floodlight housing frame
-      FX.box(g, lx - 38, -96, 76, 36, 4);
-      FX.ink(g, "#262e45", 2, "#4b5778");
-      // 3x6 bright stadium halide lamps
-      for (let r = 0; r < 3; r++) {
-        for (let c = 0; c < 6; c++) {
-          const bx = lx - 28 + c * 11.2, by = -89 + r * 10.5;
-          g.fillStyle = "#fffef2";
-          FX.disc(g, bx, by, 3.6); g.fill();
+        g.strokeStyle = parkId === "sandlot" ? "#6d3e2b" : "#3c4764";
+        g.lineWidth = 1.5;
+        for (let ty = -54; ty < 106; ty += 16) {
+          g.beginPath();
+          g.moveTo(lx - 5, ty); g.lineTo(lx + 5, ty + 14);
+          g.moveTo(lx + 5, ty); g.lineTo(lx - 5, ty + 14);
+          g.stroke();
+        }
+        FX.box(g, lx - 38, -96, 76, 36, 4);
+        FX.ink(g, parkId === "sandlot" ? "#3b1d17" : "#262e45", 2, parkId === "sandlot" ? "#8c4b32" : "#4b5778");
+        for (let r = 0; r < 3; r++) {
+          for (let c = 0; c < 6; c++) {
+            const bx = lx - 28 + c * 11.2, by = -89 + r * 10.5;
+            g.fillStyle = parkId === "sandlot" ? "#fff4d2" : "#fffef2";
+            FX.disc(g, bx, by, 3.6); g.fill();
+          }
         }
       }
     }
 
-    // Center-Field Jumbotron structural frame (live LED content painted each frame)
-    g.fillStyle = "#1c2336";
+    // ---- D. CENTER-FIELD JUMBOTRON STRUCTURAL FRAME & DYNAMIC ROOF ARCH ----
+    const archStroke = parkId === "dome" ? "#e879f9" : (parkId === "harbor" ? "#38bdf8" : (parkId === "sandlot" ? "#fb923c" : "#47587c"));
+    const archFill = parkId === "dome" ? "#1e1045" : (parkId === "harbor" ? "#0b2a44" : (parkId === "sandlot" ? "#3b1a18" : "#1d263d"));
+    g.fillStyle = archFill;
     g.fillRect(398, 112, 16, 86);
     g.fillRect(546, 112, 16, 86);
-    // Decorative top arch truss
-    FX.poly(g, [374, 24, 412, 10, 548, 10, 586, 24]);
-    FX.ink(g, "#1d263d", 2, "#47587c");
-    FX.text(g, "SLUG CITY PARK", 480, 18.5, { size: 9, weight: 900, font: FONT, color: "#ffd54f" });
-    // Outer bezel
+    FX.poly(g, [370, 24, 410, 9, 550, 9, 590, 24]);
+    FX.ink(g, archFill, 2, archStroke);
+    FX.text(g, String(pk.name || "SLUG CITY PARK").toUpperCase(), 480, 17.5, {
+      size: 9, weight: 900, font: FONT, color: pk.accent || "#ffd54f", fit: 162
+    });
     FX.box(g, 354, 24, 252, 94, 8);
-    FX.ink(g, "#121829", 2.5, "#4b5d85");
-    // Side team crest accents
+    FX.ink(g, "#121829", 2.5, archStroke);
     g.fillStyle = "#1d63dc"; g.fillRect(357, 30, 4, 82);
     g.fillStyle = "#d62839"; g.fillRect(599, 30, 4, 82);
 
-    // Outfield padded emerald wall (with dark green center-field batter's eye!)
-    g.fillStyle = FX.fade(g, 0, 194, 0, 232, ["#134b2f", "#1b6540", "#114128"]);
-    g.fillRect(-ox, 194, 1600, 38);
-    // Subtle vertical padding seams
-    g.strokeStyle = "rgba(0,0,0,0.18)";
-    g.lineWidth = 1;
-    for (let wx = -ox; wx <= 1280; wx += 28) {
-      g.beginPath(); g.moveTo(wx, 197); g.lineTo(wx, 232); g.stroke();
+    // ---- E. OUTFIELD WALL THEME PER BALLPARK ----
+    if (parkId === "sandlot") {
+      // Vintage red-brick outfield wall (#7c2d12) with staggered mortar lines!
+      g.fillStyle = FX.fade(g, 0, 194, 0, 232, ["#8f3416", "#7c2d12", "#61210d"]);
+      g.fillRect(-ox, 194, 1600, 38);
+      g.strokeStyle = "rgba(255, 224, 188, 0.22)";
+      g.lineWidth = 1;
+      for (let by = 200; by < 232; by += 6.5) {
+        g.beginPath(); g.moveTo(-ox, by); g.lineTo(1280, by); g.stroke();
+      }
+      for (let row = 0; row < 6; row++) {
+        const y0 = 194 + row * 6.5;
+        const offset = (row % 2) * 8;
+        for (let bx = -ox + offset; bx < 1280; bx += 16) {
+          g.beginPath(); g.moveTo(bx, y0); g.lineTo(bx, Math.min(232, y0 + 6.5)); g.stroke();
+        }
+      }
+    } else if (parkId === "harbor") {
+      // Weathered nautical navy wall (#0f3d56) with riveted maritime paneling
+      g.fillStyle = FX.fade(g, 0, 194, 0, 232, ["#114b68", "#0f3d56", "#092a3d"]);
+      g.fillRect(-ox, 194, 1600, 38);
+      g.strokeStyle = "rgba(186, 230, 253, 0.16)";
+      g.lineWidth = 1;
+      for (let wx = -ox; wx <= 1280; wx += 34) {
+        g.beginPath(); g.moveTo(wx, 196); g.lineTo(wx, 232); g.stroke();
+      }
+      // Subtle maritime white/sky horizontal stripe
+      g.fillStyle = "rgba(56, 189, 248, 0.22)";
+      g.fillRect(-ox, 224, 1600, 3);
+    } else if (parkId === "dome") {
+      // Cyber-night arena wall with neon magenta/cyan LED ribbons
+      g.fillStyle = FX.fade(g, 0, 194, 0, 232, ["#241861", "#1e1b4b", "#130f33"]);
+      g.fillRect(-ox, 194, 1600, 38);
+      g.strokeStyle = "rgba(232, 121, 249, 0.18)";
+      g.lineWidth = 1;
+      for (let wx = -ox; wx <= 1280; wx += 32) {
+        g.beginPath(); g.moveTo(wx, 198); g.lineTo(wx, 230); g.stroke();
+      }
+      // Glowing bottom neon cyan LED trim
+      g.fillStyle = "#00e5ff";
+      g.fillRect(-ox, 229, 1600, 2.5);
+    } else {
+      // Classic Slug City emerald padded wall
+      g.fillStyle = FX.fade(g, 0, 194, 0, 232, ["#134b2f", "#1b6540", "#114128"]);
+      g.fillRect(-ox, 194, 1600, 38);
+      g.strokeStyle = "rgba(0,0,0,0.18)";
+      g.lineWidth = 1;
+      for (let wx = -ox; wx <= 1280; wx += 28) {
+        g.beginPath(); g.moveTo(wx, 197); g.lineTo(wx, 232); g.stroke();
+      }
     }
 
-    // Outfield billboards in clean non-overlapping slots between distance markers (52, 252, 480, 708, 908) & batter's eye (404..556)
-    const adSlots = [
-      [-260, "#ffca28", "SLUGGER", INK],
-      [-120, "#ef5350", "BALLPARK FRANKS", "#fff"],
-      [96,   "#29b6f6", "ICE COLD", INK],
-      [288,  "#ab47bc", "5 INNINGS", "#fff"],
-      [572,  "#26c6da", "BIG FLY", INK],
-      [744,  "#ffca28", "SLUGGER", INK],
-      [956,  "#ef5350", "HOT DOGS", "#fff"],
-      [1096, "#29b6f6", "ICE COLD", INK]
-    ];
+    // Outfield billboards themed per park
+    const adSlotsByPark = {
+      sandlot: [
+        [-260, "#fb923c", "SANDLOT BBQ", INK], [-120, "#f59e0b", "ROOT BEER", INK],
+        [96, "#ef4444", "CORNER STORE", "#fff"], [288, "#eab308", "SHORT PORCH", INK],
+        [572, "#fb923c", "GOLDEN HOUR", INK], [744, "#b91c1c", "BRICKYARD", "#fff"],
+        [956, "#f59e0b", "PEANUTS", INK], [1096, "#ef4444", "SLUGGER", "#fff"]
+      ],
+      harbor: [
+        [-260, "#38bdf8", "HARBOR BAY", INK], [-120, "#0284c7", "PIER 42", "#fff"],
+        [96, "#fbbf24", "CLAM CHOWDER", INK], [288, "#0ea5e9", "BAY BREEZE", "#fff"],
+        [572, "#22d3ee", "SPLASH HIT", INK], [744, "#f97316", "LIGHTHOUSE", "#fff"],
+        [956, "#38bdf8", "SEA SALT", INK], [1096, "#0284c7", "ANCHOR", "#fff"]
+      ],
+      dome: [
+        [-260, "#e879f9", "CYBER DOME", INK], [-120, "#00e5ff", "HYPER TURF", INK],
+        [96, "#a855f7", "NEON NIGHTS", "#fff"], [288, "#06b6d4", "EXIT VELO+", INK],
+        [572, "#f43f5e", "SYNTH SLUG", "#fff"], [744, "#e879f9", "SKYLINE 99", INK],
+        [956, "#00e5ff", "TURBO BAT", INK], [1096, "#a855f7", "ARCADE PRO", "#fff"]
+      ],
+      slug_city: [
+        [-260, "#ffca28", "SLUGGER", INK], [-120, "#ef5350", "BALLPARK FRANKS", "#fff"],
+        [96, "#29b6f6", "ICE COLD", INK], [288, "#ab47bc", "5 INNINGS", "#fff"],
+        [572, "#26c6da", "BIG FLY", INK], [744, "#ffca28", "SLUGGER", INK],
+        [956, "#ef5350", "HOT DOGS", "#fff"], [1096, "#29b6f6", "ICE COLD", INK]
+      ]
+    };
+    const adSlots = adSlotsByPark[parkId] || adSlotsByPark.slug_city;
     for (let i = 0; i < adSlots.length; i++) {
       const [x, bg, label, fg] = adSlots[i];
       FX.box(g, x, 201, 108, 24, 3);
       FX.ink(g, bg, 1.2, "rgba(0,0,0,0.35)");
       FX.text(g, label, x + 54, 213.5, { size: 11.5, weight: 900, font: FONT, color: fg, fit: 98 });
     }
-    // Dark green batter's eye rectangle behind pitcher for razor-sharp pitch visibility
-    g.fillStyle = "#0e3722";
+
+    // Dark Batter's Eye behind pitcher for razor-sharp pitch visibility in every park!
+    const eyeFill = parkId === "dome" ? "#0d0924" : (parkId === "harbor" ? "#072233" : (parkId === "sandlot" ? "#3b170e" : "#0e3722"));
+    g.fillStyle = eyeFill;
     g.fillRect(404, 196, 152, 36);
-    g.strokeStyle = "rgba(255,255,255,0.12)";
+    g.strokeStyle = "rgba(255,255,255,0.14)";
     g.strokeRect(404, 196, 152, 36);
 
-    // Outfield wall distance markers (330, 385, 405, 385, 330) cleanly framed with zero billboard overlap
-    const markers = [[52, "330"], [252, "385"], [480, "405"], [708, "385"], [908, "330"]];
+    // Dynamic Outfield Wall Distance Markers (using park.dims!)
+    const markers = [[52, String(lfDist)], [252, String(lcDist)], [480, String(cfDist)], [708, String(rcDist)], [908, String(rfDist)]];
+    const markerAccent = pk.accent || "#ffd54f";
     for (const [mx, label] of markers) {
       FX.box(g, mx - 20, 203, 40, 18, 4);
-      FX.ink(g, "rgba(6, 20, 14, 0.88)", 1.2, "rgba(255, 213, 79, 0.55)");
-      FX.text(g, label, mx, 212.5, { size: 11, weight: 900, font: FONT, color: "#ffd54f" });
+      FX.ink(g, "rgba(6, 14, 22, 0.90)", 1.2, markerAccent);
+      FX.text(g, label, mx, 212.5, { size: 11, weight: 900, font: FONT, color: markerAccent });
     }
 
-    // Bright yellow home-run top rail along the outfield wall
-    g.fillStyle = "#ffe033";
+    // Top home-run rail along the outfield wall
+    g.fillStyle = parkId === "dome" ? "#e879f9" : "#ffe033";
     g.fillRect(-ox, 193, 1600, 4.5);
     g.fillStyle = "rgba(0,0,0,0.28)";
     g.fillRect(-ox, 197.5, 1600, 2);
 
-    // Tall yellow foul poles on left & right edges with wire mesh
+    // Tall foul poles on left & right edges with wire mesh
+    const poleCol = parkId === "dome" ? "#00e5ff" : "#ffe033";
     for (const [px, dir] of [[-18, 1], [978, -1]]) {
-      g.fillStyle = "rgba(255, 224, 51, 0.18)";
+      g.fillStyle = parkId === "dome" ? "rgba(0, 229, 255, 0.18)" : "rgba(255, 224, 51, 0.18)";
       g.fillRect(dir > 0 ? px : px - 14, 24, 14, 172);
-      g.strokeStyle = "rgba(255, 224, 51, 0.45)";
+      g.strokeStyle = parkId === "dome" ? "rgba(0, 229, 255, 0.45)" : "rgba(255, 224, 51, 0.45)";
       g.lineWidth = 1;
       for (let fy = 32; fy < 192; fy += 10) {
         g.beginPath(); g.moveTo(px, fy); g.lineTo(px + dir * 14, fy); g.stroke();
       }
-      g.fillStyle = "#ffe033";
+      g.fillStyle = poleCol;
       g.fillRect(px - 3, 20, 6, 176);
-      g.strokeStyle = "#8a6d00";
+      g.strokeStyle = parkId === "dome" ? "#0c4a6e" : "#8a6d00";
       g.lineWidth = 1;
       g.strokeRect(px - 3, 20, 6, 176);
     }
 
-    // Warm clay warning track hugging the outfield wall
-    g.fillStyle = FX.fade(g, 0, 232, 0, 250, ["#8d5a34", "#a96e40", "#9c6338"]);
+    // ---- F. WARNING TRACK, OUTFIELD TURF & INFIELD CLAY ----
+    const trackCols = parkId === "dome"
+      ? ["#312e81", "#3730a3", "#2e1065"]
+      : (parkId === "harbor" ? ["#9a7b56", "#b5946b", "#a3835c"] : ["#8d5a34", "#a96e40", "#9c6338"]);
+    g.fillStyle = FX.fade(g, 0, 232, 0, 250, trackCols);
     g.fillRect(-ox, 232, 1600, 18);
     g.fillStyle = "rgba(0,0,0,0.14)";
     g.fillRect(-ox, 232, 1600, 3);
 
-    // Outfield lush dual-tone turf with radial mowed stripes
-    g.fillStyle = FX.fade(g, 0, 250, 0, SH + oy, ["#2d7d34", "#3d9b42", "#318337"]);
+    // Park-tuned outfield turf
+    const turfCols = parkId === "dome"
+      ? ["#10b981", "#22c55e", "#16a34a"]
+      : (parkId === "sandlot" ? ["#3f8230", "#559c3c", "#3e7d2e"]
+      : (parkId === "harbor" ? ["#1f6e43", "#2c8c56", "#207244"]
+      : ["#2d7d34", "#3d9b42", "#318337"]));
+    g.fillStyle = FX.fade(g, 0, 250, 0, SH + oy, turfCols);
     g.fillRect(-ox, 250, 1600, 900);
+
+    const stripeAlphaA = parkId === "dome" ? "rgba(255,255,255,0.095)" : "rgba(255,255,255,0.055)";
+    const stripeAlphaB = parkId === "dome" ? "rgba(0,0,0,0.085)" : "rgba(0,0,0,0.05)";
     for (let i = -18; i < 32; i++) {
-      g.fillStyle = i % 2 ? "rgba(255,255,255,0.055)" : "rgba(0,0,0,0.05)";
+      g.fillStyle = i % 2 ? stripeAlphaA : stripeAlphaB;
       FX.poly(g, [
         PLATE.x + i * 54, 250,
         PLATE.x + (i + 1) * 54, 250,
@@ -717,14 +1113,16 @@
       ]);
       g.fill();
     }
-    // Subtle concentric mowed arcs in outfield
-    g.strokeStyle = "rgba(255,255,255,0.035)";
+    g.strokeStyle = parkId === "dome" ? "rgba(0,229,255,0.045)" : "rgba(255,255,255,0.035)";
     g.lineWidth = 16;
     for (let r = 270; r <= 470; r += 48) {
       g.beginPath(); g.ellipse(PLATE.x, PLATE.y, r * 1.45, r * 0.62, 0, Math.PI * 1.05, Math.PI * 1.95); g.stroke();
     }
 
-    // Sculpted warm-clay infield dirt & rounded outfield-edge arc
+    // Sculpted infield dirt & rounded outfield-edge arc
+    const dirtCols = parkId === "sandlot"
+      ? ["#b86b3a", "#ce7c46", "#ad6132"]
+      : (parkId === "dome" ? ["#b88456", "#c99666", "#b07d50"] : ["#b77b47", "#c98b54", "#b47744"]);
     g.save();
     g.beginPath();
     g.moveTo(PLATE.x, 566);
@@ -732,7 +1130,7 @@
     g.quadraticCurveTo(690, 272, BASES[1][0], BASES[1][1] - 36);
     g.quadraticCurveTo(270, 272, BASES[2][0] - 64, BASES[2][1] + 6);
     g.closePath();
-    g.fillStyle = FX.fade(g, 0, 230, 0, 565, ["#b77b47", "#c98b54", "#b47744"]);
+    g.fillStyle = FX.fade(g, 0, 230, 0, 565, dirtCols);
     g.fill();
     g.strokeStyle = "rgba(74, 42, 16, 0.25)";
     g.lineWidth = 2;
@@ -740,19 +1138,21 @@
     g.restore();
 
     // Crisp mowed infield grass diamond
+    const infieldCols = parkId === "dome"
+      ? ["#16a34a", "#22c55e", "#15803d"]
+      : (parkId === "harbor" ? ["#257d4d", "#319b60", "#227547"] : ["#3c9b42", "#47ad4c", "#3a943f"]);
     FX.poly(g, [
       PLATE.x, 488,
       BASES[0][0] - 44, BASES[0][1] - 1,
       BASES[1][0], BASES[1][1] + 24,
       BASES[2][0] + 44, BASES[2][1] - 1
     ]);
-    g.fillStyle = FX.fade(g, 0, 286, 0, 488, ["#3c9b42", "#47ad4c", "#3a943f"]);
+    g.fillStyle = FX.fade(g, 0, 286, 0, 488, infieldCols);
     g.fill();
-    // Subtle infield grass mowing stripes
     g.save();
     g.clip();
     for (let sx = 240; sx < 720; sx += 26) {
-      g.fillStyle = ((sx / 26) | 0) % 2 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.04)";
+      g.fillStyle = ((sx / 26) | 0) % 2 ? stripeAlphaA : stripeAlphaB;
       g.fillRect(sx, 270, 26, 230);
     }
     g.restore();
@@ -760,11 +1160,11 @@
     // Basepath dirt cutouts around 1B, 2B, 3B
     for (const [bx, by] of BASES) {
       FX.disc(g, bx, by + 2, 22, 9);
-      g.fillStyle = "#c78952";
+      g.fillStyle = dirtCols[1];
       g.fill();
     }
 
-    // Crisp white chalk foul lines extending toward foul poles
+    // Crisp white chalk foul lines
     g.strokeStyle = "rgba(255,255,255,0.88)";
     g.lineWidth = 2.6;
     g.beginPath();
@@ -772,40 +1172,35 @@
     g.moveTo(PLATE.x, PLATE.y); g.lineTo(-18, 228);
     g.stroke();
 
-    // White canvas base bags (1B, 2B, 3B) in perspective
+    // White canvas base bags (1B, 2B, 3B)
     for (const [bx, by] of BASES) {
       FX.shadow(g, bx, by + 3, 12, 4.5, 0.28);
       FX.poly(g, [bx, by - 5.5, bx + 12, by, bx, by + 5.5, bx - 12, by]);
       FX.ink(g, "#ffffff", 1.2, "#cbd5e1");
     }
 
-    // Sculpted Pitching Mound with shaded clay slope & white rubber
+    // Sculpted Pitching Mound
     FX.disc(g, MOUND.x, MOUND.y + 3, 48, 16);
     g.fillStyle = "rgba(82, 48, 20, 0.28)"; g.fill();
     FX.disc(g, MOUND.x, MOUND.y, 45, 14.5);
     g.fillStyle = FX.fade(g, MOUND.x, MOUND.y - 14, MOUND.x, MOUND.y + 14, ["#d79a62", "#c1834d", "#a56b3a"]);
     g.fill();
-    // Pitcher's landing trench shadow
     FX.disc(g, MOUND.x, MOUND.y + 6, 10, 2.5);
     g.fillStyle = "rgba(80, 44, 18, 0.22)"; g.fill();
-    // Crisp white pitching rubber
     FX.box(g, MOUND.x - 10, MOUND.y - 2.5, 20, 4, 1);
     FX.ink(g, "#ffffff", 0.9, "#94a3b8");
 
-    // Home plate dirt circle & sculpted batter's / catcher's boxes
+    // Home plate dirt circle & batter's / catcher's boxes
     FX.disc(g, PLATE.x, PLATE.y + 8, 94, 34);
-    g.fillStyle = FX.fade(g, PLATE.x, PLATE.y - 24, PLATE.x, PLATE.y + 42, ["#c98b55", "#b77a45"]);
+    g.fillStyle = FX.fade(g, PLATE.x, PLATE.y - 24, PLATE.x, PLATE.y + 42, [dirtCols[1], dirtCols[0]]);
     g.fill();
     g.strokeStyle = "rgba(255,255,255,0.82)";
     g.lineWidth = 2.2;
-    // Left & right batter's boxes
     g.strokeRect(PLATE.x - 66, PLATE.y - 18, 38, 46);
     g.strokeRect(PLATE.x + 28, PLATE.y - 18, 38, 46);
-    // Catcher's box behind plate
     g.strokeStyle = "rgba(255,255,255,0.45)";
     g.lineWidth = 1.6;
     g.strokeRect(PLATE.x - 24, PLATE.y + 24, 48, 34);
-    // Beveled white home plate pentagon
     FX.poly(g, [
       PLATE.x - 13, PLATE.y - 4,
       PLATE.x + 13, PLATE.y - 4,
@@ -815,29 +1210,24 @@
     ]);
     FX.ink(g, "#ffffff", 1.8, "#1e293b");
 
-    // 3B (YOU, left) and 1B (CPU, right) Dugouts in foul territory
-    paintDugout(g, 36, 444, 1, YOU[0], "YOU DUGOUT");
-    paintDugout(g, 924, 444, -1, CPU[0], "CPU DUGOUT");
+    // Default 3B (left) and 1B (right) Dugout geometry (labels drawn live per team/mode)
+    paintDugout(g, 36, 444, 1, YOU[0], "");
+    paintDugout(g, 924, 444, -1, CPU[0], "");
   }
 
   function paintDugout(g, x, y, dir, roofColor, label) {
     g.save();
     g.translate(x, y);
     if (dir < 0) g.scale(-1, 1);
-    // Recessed dark bench interior
     FX.poly(g, [-14, 10, 118, -22, 118, 32, -14, 68]);
     FX.ink(g, "#111827", 1.5, "#334155");
-    // Wooden bench plank
     FX.poly(g, [0, 38, 106, 8, 106, 17, 0, 48]);
     g.fillStyle = "#8d5b34"; g.fill();
-    // Angled team-colored dugout roof
     FX.poly(g, [-24, 6, 124, -30, 134, -18, -14, 20]);
     FX.ink(g, roofColor, 1.8, INK);
-    // Specular roof highlight
     g.strokeStyle = "rgba(255,255,255,0.28)";
     g.lineWidth = 2;
     g.beginPath(); g.moveTo(-18, 8); g.lineTo(124, -26); g.stroke();
-    // Protective dugout top rail & posts
     g.strokeStyle = "#cbd5e1";
     g.lineWidth = 2;
     g.beginPath();
@@ -848,65 +1238,171 @@
     }
     g.stroke();
     g.restore();
-    // Crisp high-contrast label on dugout roof
     FX.text(g, label, x + dir * 52, y - 8, { size: 9.5, weight: 900, font: FONT, color: "#f8fafc", line: INK, width: 2.8 });
   }
 
-  /** Live per-frame stadium layer: twinkling stars, volumetric light cones, live jumbotron, cheering crowd. */
+  /** Draws a tiny live animated wind pennant near the right-field foul pole reacting to park.windX. */
+  function drawWindPennant(ctx, park, t) {
+    const calm = FX.view.calm;
+    const windX = Number(park && park.windX) || 0;
+    const parkId = (park && park.id) || "slug_city";
+    const px = 934, topY = 128, baseY = 193;
+
+    ctx.save();
+    // Slender metallic flagpole mounted behind RF wall rail
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(px, baseY); ctx.lineTo(px, topY); ctx.stroke();
+    FX.disc(ctx, px, topY, 3.0);
+    ctx.fillStyle = park && park.accent ? park.accent : "#ffd54f";
+    ctx.fill();
+
+    // Determine pennant stream direction & flutter from windX
+    const absW = Math.abs(windX);
+    const dir = windX < -0.005 ? -1 : 1;
+    const len = absW > 0.01 ? (22 + absW * 55) : (parkId === "dome" ? 13 : 16);
+    const droop = absW > 0.01 ? 1.5 : (parkId === "dome" ? 12 : 7);
+    const waveFreq = absW > 0.01 ? (9 + absW * 28) : (parkId === "dome" ? 0 : 2.8);
+    const waveAmp = calm || parkId === "dome" ? 0 : (absW > 0.01 ? (3.2 + absW * 12) : 1.3);
+    const w1 = Math.sin(t * waveFreq) * waveAmp;
+    const w2 = Math.sin(t * waveFreq - 1.5) * waveAmp * 1.35;
+
+    const tipX = px + dir * len;
+    const tipY = topY + 6 + droop + w2;
+    const midX = px + dir * len * 0.52;
+    const midYTop = topY + 3 + droop * 0.42 + w1;
+    const midYBot = topY + 12 + droop * 0.52 + w1 * 0.85;
+
+    const flagCol = absW > 0.01 ? (windX > 0 ? "#fb923c" : "#38bdf8") : (parkId === "dome" ? "#e879f9" : "#ffd54f");
+    ctx.beginPath();
+    ctx.moveTo(px, topY + 2);
+    ctx.quadraticCurveTo(midX, midYTop, tipX, tipY);
+    ctx.quadraticCurveTo(midX, midYBot, px, topY + 14);
+    ctx.closePath();
+    FX.ink(ctx, flagCol, 1.1, INK);
+    ctx.restore();
+  }
+
+  /** Live per-frame stadium layer: stars/dome-glow, floodlights/lighthouse, wind pennant, cheering crowd, jumbotron. */
   function drawLiveStadium(ctx, s, ui, t) {
     const calm = FX.view.calm;
+    const park = getBallpark(s, ui);
+    const parkId = park.id || "slug_city";
 
-    // 1. Twinkling stars in upper twilight sky
-    ctx.save();
-    for (let i = 0; i < 28; i++) {
-      const sx = -180 + FX.rnd(i * 41.3) * 1320;
-      const sy = -110 + FX.rnd(i * 19.7) * 145;
-      const tw = calm ? 0.55 : 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(t * (1.8 + FX.rnd(i * 7) * 2.4) + i * 2.1), 2);
-      ctx.globalAlpha = tw * 0.75;
-      ctx.fillStyle = i % 5 === 0 ? "#ffe082" : "#e8f0ff";
-      const sr = 0.9 + FX.rnd(i * 53) * 1.1;
-      FX.disc(ctx, sx, sy, sr); ctx.fill();
+    // 1. Sky / Arena Live Atmosphere
+    if (parkId !== "dome") {
+      // Twinkling stars in outdoor sky (subtler in golden-hour sandlot)
+      const starMaxA = parkId === "sandlot" ? 0.36 : 0.75;
+      ctx.save();
+      for (let i = 0; i < 28; i++) {
+        const sx = -180 + FX.rnd(i * 41.3) * 1320;
+        const sy = -110 + FX.rnd(i * 19.7) * 135;
+        const tw = calm ? 0.55 : 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(t * (1.8 + FX.rnd(i * 7) * 2.4) + i * 2.1), 2);
+        ctx.globalAlpha = tw * starMaxA;
+        ctx.fillStyle = i % 5 === 0 ? "#ffe082" : "#e8f0ff";
+        FX.disc(ctx, sx, sy, 0.9 + FX.rnd(i * 53) * 1.1); ctx.fill();
+      }
+      ctx.restore();
+    } else {
+      // Cyber Dome live pulsing ceiling LED halos
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const p1 = calm ? 0.45 : (0.35 + 0.20 * Math.sin(t * 2.4));
+      const p2 = calm ? 0.45 : (0.35 + 0.20 * Math.cos(t * 2.1));
+      FX.glow(ctx, 210, 14, 145, "#00e5ff", p1 * 0.42);
+      FX.glow(ctx, 750, 14, 145, "#e879f9", p2 * 0.42);
+      FX.glow(ctx, 480, -30, 190, "#a855f7", p1 * 0.34);
+      ctx.restore();
     }
-    ctx.restore();
 
-    // 2. Volumetric additive stadium floodlight cones + lens halos
-    const towers = [
-      { x: -180, aimX: 160, aimY: 360 },
-      { x: 105,  aimX: 340, aimY: 340 },
-      { x: 855,  aimX: 620, aimY: 340 },
-      { x: 1140, aimX: 800, aimY: 360 }
-    ];
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    for (let i = 0; i < towers.length; i++) {
-      const tw = towers[i];
-      const shimmer = calm ? 1 : 0.94 + Math.sin(t * 1.3 + i * 1.7) * 0.06;
-      const beam = ctx.createLinearGradient(tw.x, -76, tw.aimX, tw.aimY);
-      beam.addColorStop(0, `rgba(255, 250, 224, ${(0.16 * shimmer).toFixed(3)})`);
-      beam.addColorStop(0.45, `rgba(255, 245, 210, ${(0.055 * shimmer).toFixed(3)})`);
-      beam.addColorStop(1, "rgba(255, 245, 210, 0)");
-      ctx.fillStyle = beam;
-      FX.poly(ctx, [tw.x - 32, -74, tw.x + 32, -74, tw.aimX + 190, tw.aimY, tw.aimX - 190, tw.aimY]);
+    // 1b. Park-specific live environmental polish
+    if (parkId === "harbor") {
+      // Subtle animated rotating lighthouse beam & shimmering bay glints
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const lhx = 838, lhy = 61;
+      const sweep = calm ? 0.55 : (0.45 + 0.55 * Math.sin(t * 1.15));
+      const bGrad = ctx.createLinearGradient(lhx, lhy, lhx - 190, lhy + 32);
+      bGrad.addColorStop(0, `rgba(254, 240, 138, ${(0.28 * sweep).toFixed(3)})`);
+      bGrad.addColorStop(1, "rgba(254, 240, 138, 0)");
+      ctx.fillStyle = bGrad;
+      FX.poly(ctx, [lhx, lhy - 4, lhx, lhy + 4, lhx - 195, lhy + 44, lhx - 185, lhy - 18]);
       ctx.fill();
-      FX.glow(ctx, tw.x, -78, 72, "#fff8d6", 0.45 * shimmer);
+      FX.glow(ctx, lhx, lhy, 30, "#fef08a", 0.36 + 0.18 * sweep);
+      // Shimmering water sparkles in RF bay
+      if (!calm) {
+        for (let i = 0; i < 10; i++) {
+          const wx = 440 + FX.rnd(i * 67.3) * 490;
+          const wy = 132 + FX.rnd(i * 31.9) * 50;
+          const al = Math.max(0, Math.sin(t * 2.8 + i * 1.7)) * 0.45;
+          ctx.fillStyle = `rgba(186, 230, 253, ${al.toFixed(2)})`;
+          ctx.fillRect(wx, wy, 10, 1.8);
+        }
+      }
+      ctx.restore();
+    } else if (parkId === "sandlot") {
+      // Warm twinkling glow halos along the draped sandlot string lights
+      ctx.save();
+      const poles = [-220, 45, 290, 670, 915, 1180];
+      for (let i = 0; i < poles.length - 1; i++) {
+        if (poles[i] === 290 && poles[i + 1] === 670) continue;
+        const p1 = poles[i], p2 = poles[i + 1];
+        for (let b = 2; b <= 8; b += 2) {
+          const u = b / 10;
+          const bx = FX.lerp(p1, p2, u);
+          const by = 84 + Math.sin(u * Math.PI) * 14;
+          const flick = calm ? 0.32 : (0.24 + 0.12 * Math.sin(t * 3.2 + i * 2 + b));
+          FX.glow(ctx, bx, by, 14, "#ffd180", flick);
+        }
+      }
+      ctx.restore();
     }
-    ctx.restore();
 
-    // 3. Live Animated Cheering Crowd Rows (lower front stands)
+    // 2. Volumetric additive stadium floodlight cones + lens halos (outdoor parks)
+    if (parkId !== "dome") {
+      const towers = [
+        { x: -180, aimX: 160, aimY: 360 },
+        { x: 105,  aimX: 340, aimY: 340 },
+        { x: 855,  aimX: 620, aimY: 340 },
+        { x: 1140, aimX: 800, aimY: 360 }
+      ];
+      const beamCol = parkId === "sandlot" ? "255, 234, 190" : (parkId === "harbor" ? "224, 244, 255" : "255, 250, 224");
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (let i = 0; i < towers.length; i++) {
+        const tw = towers[i];
+        const shimmer = calm ? 1 : 0.94 + Math.sin(t * 1.3 + i * 1.7) * 0.06;
+        const beam = ctx.createLinearGradient(tw.x, -76, tw.aimX, tw.aimY);
+        beam.addColorStop(0, `rgba(${beamCol}, ${(0.15 * shimmer).toFixed(3)})`);
+        beam.addColorStop(0.45, `rgba(${beamCol}, ${(0.05 * shimmer).toFixed(3)})`);
+        beam.addColorStop(1, `rgba(${beamCol}, 0)`);
+        ctx.fillStyle = beam;
+        FX.poly(ctx, [tw.x - 32, -74, tw.x + 32, -74, tw.aimX + 190, tw.aimY, tw.aimX - 190, tw.aimY]);
+        ctx.fill();
+        FX.glow(ctx, tw.x, -78, 72, parkId === "sandlot" ? "#ffe4b5" : "#fff8d6", 0.42 * shimmer);
+      }
+      ctx.restore();
+    }
+
+    // 3. Live Animated Cheering Crowd Rows (skip open bay water in Harbor RF)
     const youColors = getTeamColors(s, ui);
+    const oppColors = getOpponentColors(s, ui);
     const msg = s.msg || "";
     const isHype = !s._title && (
       s.phase === "brawl" ||
+      (s.derby && s.derby.fireball) ||
       (s.lastResult && (s.lastResult.barreled || s.lastResult.quality === "barreled") && s.msgT > 0) ||
-      (/HOME RUN|TRIPLE|DOUBLE|YOU WIN|WEB GEM|STOLEN BASE|DOUBLE PLAY|SACRIFICE FLY|PAINTED CORNER|BRAWL WON|EJECTED|CHARGE THE MOUND|BUFF|UNLOCKED/i.test(msg) && (s.msgT > 0 || s.status === "gameOver"))
+      (/HOME RUN|TRIPLE|DOUBLE|YOU WIN|WEB GEM|STOLEN BASE|DOUBLE PLAY|SACRIFICE FLY|PAINTED CORNER|BRAWL WON|EJECTED|CHARGE THE MOUND|BUFF|UNLOCKED|FIREBALL/i.test(msg) && (s.msgT > 0 || s.status === "gameOver"))
     );
     const cheerAmp = calm ? 0 : (isHype ? 6.5 : 1.1);
-    const shirts = ["#e53935", youColors[0], "#fdd835", "#ffffff", "#43a047", "#fb8c00", "#26c6da", "#ab47bc"];
+    const shirts = [oppColors[0], youColors[0], "#fdd835", "#ffffff", "#43a047", "#fb8c00", "#26c6da", "#ab47bc"];
+    const crowdLimitX = parkId === "harbor" ? 390 : 1280;
     ctx.save();
     for (let row = 0; row < 2; row++) {
       const baseY = 174 + row * 11;
       for (let i = 0; i < 66; i++) {
         const x = -180 + i * 20.5 + row * 10;
+        if (x > crowdLimitX) continue;
         const wave = calm ? 0 : Math.sin(t * (isHype ? 11 : 2.3) - x * 0.015 + row * 1.4);
         const hop = isHype ? Math.abs(wave) * cheerAmp : Math.max(0, wave) * cheerAmp;
         const fy = baseY - hop;
@@ -914,7 +1410,6 @@
         ctx.fillStyle = col;
         FX.disc(ctx, x, fy + 3, 3.6, 4.0); ctx.fill();
         if (isHype && !calm && hop > 2.2) {
-          // Raised cheering arms
           ctx.strokeStyle = col;
           ctx.lineWidth = 1.8;
           ctx.beginPath();
@@ -928,11 +1423,21 @@
     }
     ctx.restore();
 
-    // 3b. Live Team-Colored Accent on YOUR Dugout Roof & Jumbotron Left Crest
-    if (youColors[0] !== YOU[0]) {
-      paintDugout(ctx, 36, 444, 1, youColors[0], "YOU DUGOUT");
+    // 3b. Live Animated Wind Pennant near right-field foul pole
+    drawWindPennant(ctx, park, t);
+
+    // 3c. Live Team-Colored Accents on Dugouts & Jumbotron Side Crests
+    const leftLbl = s.isMultiplayer ? (getTeamLabel(s, 0) + " DUGOUT") : "YOU DUGOUT";
+    const rightLbl = s.isMultiplayer ? (getTeamLabel(s, 1) + " DUGOUT") : (s.rivalTeam && s.rivalTeam.short ? (s.rivalTeam.short.toUpperCase() + " DUGOUT") : "CPU DUGOUT");
+    if (youColors[0] !== YOU[0] || s.isMultiplayer) {
+      paintDugout(ctx, 36, 444, 1, youColors[0], leftLbl);
       ctx.fillStyle = youColors[0];
       ctx.fillRect(357, 30, 4, 82);
+    }
+    if (oppColors[0] !== CPU[0] || s.isMultiplayer || s.rivalTeam) {
+      paintDugout(ctx, 924, 444, -1, oppColors[0], rightLbl);
+      ctx.fillStyle = oppColors[0];
+      ctx.fillRect(599, 30, 4, 82);
     }
 
     // 4. Center-Field Live Stadium Jumbotron (364..596, 30..112)
@@ -944,12 +1449,16 @@
     const calm = FX.view.calm;
     const pulse = calm ? 1 : 0.72 + 0.28 * Math.sin(t * 9);
     const youColors = getTeamColors(s, ui);
+    const oppColors = getOpponentColors(s, ui);
+    const park = getBallpark(s, ui);
+    const parkTicker = `${String(park.name || "SLUG CITY PARK").toUpperCase()} · ${String(park.windLabel || "CALM").toUpperCase()}`;
     const msg = s.msg || "";
     const lr = s.lastResult;
     const lrBarreled = Boolean(lr && (lr.barreled || lr.quality === "barreled"));
     const lrDist = lr ? (lr.distance || lr.dist || 0) : 0;
     const cp = s.cpuPitch;
     const isDotFlight = s.phase === "pitchFlightCpu" && cp && (cp.accuracy === "dot" || cp.grade === "dot" || cp.isDot);
+    const isMenuScreen = Boolean(s._title || s._customizer || ui.screen === "customizer" || ui.screen === "setup" || ui.screen === "league");
 
     ctx.save();
     FX.box(ctx, jx, jy, jw, jh, 5);
@@ -959,14 +1468,14 @@
 
     // Determine jumbotron banner mode
     let mode = "score";
-    if (s._title || s._customizer || ui.screen === "customizer") mode = "title";
+    if (isMenuScreen) mode = "title";
     else if (s.phase === "brawl" || (/CHARGE THE MOUND/i.test(msg) && s.msgT > 0)) mode = "brawl";
     else if (/BRAWL WON|EJECTED/i.test(msg) && s.msgT > 0) mode = "brawl_win";
     else if (/KO'D|KNOCKED OUT|NEW PITCHER/i.test(msg) && s.msgT > 0) mode = "brawl_ko";
     else if (/UMPIRE WARNING|BOTH BENCHES WARNED|WARNED!/i.test(msg) && s.msgT > 0) mode = "warning";
     else if (s.activeBuff && (s.phase === "dugoutGame" || (/DUGOUT BUFF|BUFF ACTIVE|BUFF UNLOCKED|UNLOCKED:/i.test(msg) && s.msgT > 0))) mode = "buff";
     else if (lrBarreled && s.msgT > 0) mode = "barrel";
-    else if (/HOME RUN/i.test(msg) && s.msgT > 0) mode = "hr";
+    else if (/HOME RUN|FIREBALL HR/i.test(msg) && s.msgT > 0) mode = "hr";
     else if (/DOUBLE PLAY/i.test(msg) && s.msgT > 0) mode = "dp";
     else if (/WEB GEM|DIVING CATCH|ROBBERY/i.test(msg) && s.msgT > 0) mode = "webgem";
     else if (/STOLEN BASE|STEALS/i.test(msg) && s.msgT > 0) mode = "steal";
@@ -975,6 +1484,7 @@
     else if ((/PAINTED CORNER|DOT!/i.test(msg) && s.msgT > 0) || isDotFlight) mode = "dot";
     else if (/STRIKEOUT|STRIKE THREE/i.test(msg) && s.msgT > 0) mode = "k";
     else if (/WALK|BALL FOUR/i.test(msg) && s.msgT > 0) mode = "walk";
+    else if (s.mode === "derby") mode = "derby";
     else if (s.mode === "bp") mode = "bp";
 
     if (mode === "brawl") {
@@ -1040,10 +1550,11 @@
       ctx.strokeRect(jx + 2, jy + 2, jw - 4, jh - 4);
 
     } else if (mode === "hr") {
-      ctx.fillStyle = FX.fade(ctx, jx, jy, jx + jw, jy + jh, ["#3b1228", "#4d2b06", "#3b1228"]);
+      const isFire = Boolean(s.derby && s.derby.fireball);
+      ctx.fillStyle = FX.fade(ctx, jx, jy, jx + jw, jy + jh, isFire ? ["#4a0e2e", "#7c2d12", "#4a0e2e"] : ["#3b1228", "#4d2b06", "#3b1228"]);
       ctx.fillRect(jx, jy, jw, jh);
-      FX.glow(ctx, jx + jw * 0.5, jy + jh * 0.5, 95, "#ffd54f", 0.4 * pulse);
-      FX.text(ctx, "★ HOME RUN! ★", jx + jw * 0.5, jy + 33, { size: 23, weight: 900, font: FONT, color: "#ffe066", line: "#7c2d12", width: 3.5, fit: jw - 16 });
+      FX.glow(ctx, jx + jw * 0.5, jy + jh * 0.5, 95, isFire ? "#ff6d00" : "#ffd54f", 0.42 * pulse);
+      FX.text(ctx, isFire ? "🔥 FIREBALL HR! 🔥" : "★ HOME RUN! ★", jx + jw * 0.5, jy + 33, { size: 22, weight: 900, font: FONT, color: "#ffe066", line: "#7c2d12", width: 3.5, fit: jw - 16 });
       const distStr = lrDist ? `${Math.round(lrDist)} FEET · OUTTA HERE!` : "GOING, GOING, GONE!";
       FX.text(ctx, distStr, jx + jw * 0.5, jy + 62, { size: 12, weight: 900, font: FONT, color: "#fff59d", fit: jw - 18 });
       ctx.strokeStyle = `rgba(255, 213, 79, ${(0.5 + 0.5 * pulse).toFixed(2)})`;
@@ -1124,29 +1635,52 @@
       FX.text(ctx, "TAKE YOUR BASE", jx + jw * 0.5, jy + 62, { size: 11.5, weight: 900, font: FONT, color: "#b9f6ca" });
       ctx.strokeStyle = "#69f0ae"; ctx.lineWidth = 2.5; ctx.strokeRect(jx + 2, jy + 2, jw - 4, jh - 4);
 
+    } else if (mode === "derby") {
+      const db = s.derby || { outsLeft: 10, hrs: 0, score: 0, streak: 0, fireball: false };
+      ctx.fillStyle = db.fireball
+        ? FX.fade(ctx, jx, jy, jx + jw, jy + jh, ["#3b0a28", "#6b2109", "#3b0a28"])
+        : FX.fade(ctx, jx, jy, jx + jw, jy + jh, ["#1d0d08", "#30160b", "#180b08"]);
+      ctx.fillRect(jx, jy, jw, jh);
+      if (db.fireball) FX.glow(ctx, jx + jw * 0.5, jy + jh * 0.5, 92, "#ff6d00", 0.36 * pulse);
+      FX.text(ctx, db.fireball ? "🔥 FIREBALL 2X ACTIVE! 🔥" : "HOME RUN DERBY", jx + jw * 0.5, jy + 22, {
+        size: 14, weight: 900, font: FONT, color: db.fireball ? "#ffd54f" : "#ff9800", fit: jw - 14
+      });
+      FX.text(ctx, `HR ${db.hrs}  ·  ${db.score} PTS  ·  ${db.outsLeft} OUTS`, jx + jw * 0.5, jy + 48, {
+        size: 13, weight: 900, font: FONT, color: "#fff8e1", fit: jw - 14
+      });
+      ctx.fillStyle = "rgba(255,255,255,0.06)";
+      ctx.fillRect(jx, jy + 66, jw, 16);
+      FX.text(ctx, parkTicker, jx + jw * 0.5, jy + 74.5, { size: 8.5, weight: 700, font: FONT, color: "#fdba74", fit: jw - 12 });
+      ctx.strokeStyle = db.fireball ? "#ff6d00" : "rgba(255,152,0,0.55)"; ctx.lineWidth = 2; ctx.strokeRect(jx + 2, jy + 2, jw - 4, jh - 4);
+
     } else if (mode === "bp") {
       ctx.fillStyle = "#071a2d";
       ctx.fillRect(jx, jy, jw, jh);
-      FX.text(ctx, "BATTING PRACTICE", jx + jw * 0.5, jy + 24, { size: 15, weight: 900, font: FONT, color: "#00e5ff" });
+      FX.text(ctx, "BATTING PRACTICE", jx + jw * 0.5, jy + 22, { size: 15, weight: 900, font: FONT, color: "#00e5ff" });
       const bp = s.bp || ui.bpStats || {};
       const st = s.stats || {};
       const hrs = bp.hrs !== undefined ? bp.hrs : (Array.isArray(st.hrs) ? st.hrs[0] : (st.hrs || 0));
       const barls = bp.barrels !== undefined ? bp.barrels : (st.barrels || 0);
       const strk = bp.streak !== undefined ? bp.streak : (st.bpStreak !== undefined ? st.bpStreak : (s.streak || 0));
-      FX.text(ctx, `HR ${hrs}   ·   BARRELS ${barls}   ·   STREAK ${strk}`, jx + jw * 0.5, jy + 54, { size: 12.5, weight: 900, font: FONT, color: "#ffd54f", fit: jw - 16 });
+      FX.text(ctx, `HR ${hrs}   ·   BARRELS ${barls}   ·   STREAK ${strk}`, jx + jw * 0.5, jy + 48, { size: 12.5, weight: 900, font: FONT, color: "#ffd54f", fit: jw - 16 });
+      ctx.fillStyle = "rgba(255,255,255,0.06)";
+      ctx.fillRect(jx, jy + 66, jw, 16);
+      FX.text(ctx, parkTicker, jx + jw * 0.5, jy + 74.5, { size: 8.5, weight: 700, font: FONT, color: "#94a3b8", fit: jw - 12 });
       ctx.strokeStyle = "rgba(0,229,255,0.55)"; ctx.lineWidth = 2; ctx.strokeRect(jx + 2, jy + 2, jw - 4, jh - 4);
 
     } else if (mode === "title") {
       ctx.fillStyle = "#09152b";
       ctx.fillRect(jx, jy, jw, jh);
-      FX.text(ctx, "TONIGHT UNDER THE LIGHTS", jx + jw * 0.5, jy + 24, { size: 11, weight: 900, font: FONT, color: "#90caf9" });
-      FX.text(ctx, "PLAY BALL!", jx + jw * 0.5, jy + 54, { size: 24, weight: 900, font: FONT, color: "#ffd54f", line: "#000", width: 3 });
+      FX.text(ctx, "TONIGHT UNDER THE LIGHTS", jx + jw * 0.5, jy + 22, { size: 10.5, weight: 900, font: FONT, color: "#90caf9" });
+      FX.text(ctx, "PLAY BALL!", jx + jw * 0.5, jy + 47, { size: 22, weight: 900, font: FONT, color: park.accent || "#ffd54f", line: "#000", width: 3 });
+      ctx.fillStyle = "rgba(255,255,255,0.06)";
+      ctx.fillRect(jx, jy + 66, jw, 16);
+      FX.text(ctx, parkTicker, jx + jw * 0.5, jy + 74.5, { size: 8.5, weight: 700, font: FONT, color: "#94a3b8", fit: jw - 12 });
 
     } else {
       // Live game LED scoreboard
       ctx.fillStyle = "#081226";
       ctx.fillRect(jx, jy, jw, jh);
-      // Top header bar
       ctx.fillStyle = "#102142";
       ctx.fillRect(jx, jy, jw, 20);
       const halfSym = s.half === "top" ? "▲" : "▼";
@@ -1154,24 +1688,28 @@
       FX.text(ctx, `INNING ${halfSym}${inn}   ·   ${s.balls || 0}-${s.strikes || 0}   ·   ${(s.outs && s.outs[s.half === "top" ? 0 : 1]) || 0} OUT`, jx + jw * 0.5, jy + 10.5, {
         size: 10, weight: 900, font: FONT, color: "#ffd54f", fit: jw - 12
       });
-      // Score columns (YOU box tinted with custom team color!)
       const sc0 = s.score ? s.score[0] : 0;
       const sc1 = s.score ? s.score[1] : 0;
+      const lbl0 = getTeamLabel(s, 0);
+      const lbl1 = getTeamLabel(s, 1);
       ctx.save();
       FX.box(ctx, jx + 12, jy + 26, 94, 34, 4);
       ctx.fillStyle = youColors[0];
       ctx.globalAlpha = 0.44;
       ctx.fill();
+      FX.box(ctx, jx + 126, jy + 26, 94, 34, 4);
+      ctx.fillStyle = oppColors[0];
+      ctx.globalAlpha = 0.42;
+      ctx.fill();
       ctx.restore();
-      FX.box(ctx, jx + 126, jy + 26, 94, 34, 4); ctx.fillStyle = "rgba(214,40,57,0.38)"; ctx.fill();
-      FX.text(ctx, "YOU", jx + 36, jy + 44, { size: 13, weight: 900, font: FONT, color: youColors[3] || "#93c5fd" });
+      FX.text(ctx, lbl0, jx + 38, jy + 44, { size: 12.5, weight: 900, font: FONT, color: youColors[3] || "#93c5fd", fit: 44 });
       FX.text(ctx, String(sc0), jx + 88, jy + 44, { size: 22, weight: 900, font: FONT, color: "#ffffff" });
-      FX.text(ctx, "CPU", jx + 150, jy + 44, { size: 13, weight: 900, font: FONT, color: "#fca5a5" });
+      FX.text(ctx, lbl1, jx + 152, jy + 44, { size: 12.5, weight: 900, font: FONT, color: oppColors[3] || "#fca5a5", fit: 44 });
       FX.text(ctx, String(sc1), jx + 202, jy + 44, { size: 22, weight: 900, font: FONT, color: "#ffffff" });
-      // Subtle bottom ticker bar
+      // Dynamic Park + Wind Ticker bar
       ctx.fillStyle = "rgba(255,255,255,0.06)";
       ctx.fillRect(jx, jy + 66, jw, 16);
-      FX.text(ctx, "SLUG CITY  ·  SLUG CITY PARK", jx + jw * 0.5, jy + 74.5, { size: 8.5, weight: 700, font: FONT, color: "#94a3b8" });
+      FX.text(ctx, parkTicker, jx + jw * 0.5, jy + 74.5, { size: 8.5, weight: 700, font: FONT, color: "#cbd5e1", fit: jw - 12 });
     }
 
     // Subtle LED scanline overlay
@@ -1320,7 +1858,8 @@
   function drawDefense(ctx, s, t, ui) {
     const calm = FX.view.calm;
     const youColors = getTeamColors(s, ui);
-    const defColors = (s.half !== "top" && s.mode !== "bp") ? youColors : CPU;
+    const oppColors = getOpponentColors(s, ui);
+    const defColors = (s.half !== "top" && s.mode !== "bp" && s.mode !== "derby") ? youColors : oppColors;
     const hbTarget = s.hitBall ? getHitBallTarget(s) : null;
     const isFieldPlay = s.phase === "fieldPlay" && Boolean(s.fieldPlay);
     const fp = isFieldPlay ? s.fieldPlay : null;
@@ -1463,8 +2002,9 @@
   function drawBaserunners(ctx, s, t, ui) {
     const calm = FX.view.calm;
     const youColors = getTeamColors(s, ui);
-    const team = s.half !== "top" && s.mode !== "bp" ? 1 : 0;
-    const offColors = team === 0 ? youColors : CPU;
+    const oppColors = getOpponentColors(s, ui);
+    const team = s.half !== "top" && s.mode !== "bp" && s.mode !== "derby" ? 1 : 0;
+    const offColors = team === 0 ? youColors : oppColors;
     const activeRunners = Array.isArray(s.runners) ? s.runners : [];
     const occupiedByAnim = { 1: false, 2: false, 3: false };
 
@@ -1485,13 +2025,13 @@
       const rx = FX.lerp(a[0], b[0], segT);
       const ry = FX.lerp(a[1], b[1], segT);
       const dir = b[0] >= a[0] ? 1 : -1;
-      const rColors = (r.team === 1) ? CPU : (r.team === 0 ? youColors : offColors);
+      const rColors = (r.team === 1) ? oppColors : (r.team === 0 ? youColors : offColors);
       drawMiniRunner(ctx, rx, ry, rColors, t * 18 + i * 2.1, dir, true);
     }
 
     // 1b. Live Stealing Runner Sprint during top-half pitch flight with dust puffs!
     const bases = s.bases && s.bases[team];
-    if (s.half === "top" && s.mode !== "bp" && s.stealActive && bases) {
+    if ((s.half === "top" || s.isMultiplayer) && s.mode !== "bp" && s.mode !== "derby" && s.stealActive && bases) {
       const fromB = s.stealFromBase || ((bases[1] && !bases[2]) ? 2 : 1);
       const toB = s.stealToBase || (fromB + 1);
       if (fromB >= 1 && fromB <= 3 && !occupiedByAnim[fromB]) {
@@ -1508,7 +2048,6 @@
         const ry = FX.lerp(a[1], b[1], sp);
         const dir = b[0] >= a[0] ? 1 : -1;
 
-        // Dust puffs kicking up behind cleats
         if (!calm && sp > 0.04 && sp < 0.96) {
           look.stealDustT -= FX.view.dt;
           if (look.stealDustT <= 0) {
@@ -1523,25 +2062,23 @@
           }
         }
         FX.glow(ctx, rx, ry - 12, 22, "#ffd54f", 0.28);
-        drawMiniRunner(ctx, rx, ry, youColors, t * 24, dir, true);
+        drawMiniRunner(ctx, rx, ry, offColors, t * 24, dir, true);
       }
     }
 
-    // 1c. Live FieldPlay CPU runner(s) sprinting along basepaths if not already in s.runners
+    // 1c. Live FieldPlay offensive runner(s) sprinting along basepaths if not already in s.runners
     if (s.phase === "fieldPlay" && s.fieldPlay && activeRunners.length === 0) {
       const fp = s.fieldPlay;
       const prog = Math.max(0, fp.runnerProgress || 0);
       if (prog > 0.005) {
-        // Batter-runner sprinting Home -> 1B -> 2B -> ...
         const maxSeg = Math.min(3, Math.floor(prog));
         const segT = prog >= 4 ? 1 : (prog - maxSeg);
         const a = basePoint(Math.min(3, maxSeg));
         const b = basePoint(Math.min(4, maxSeg + 1));
         const rx = FX.lerp(a[0], b[0], segT);
         const ry = FX.lerp(a[1], b[1], segT);
-        drawMiniRunner(ctx, rx, ry, CPU, t * 21, b[0] >= a[0] ? 1 : -1, true);
+        drawMiniRunner(ctx, rx, ry, offColors, t * 21, b[0] >= a[0] ? 1 : -1, true);
 
-        // Existing CPU baserunners advancing in sync along basepaths
         if (bases) {
           for (let bIdx = 0; bIdx < 3; bIdx++) {
             if (!bases[bIdx]) continue;
@@ -1554,7 +2091,7 @@
             const pB = basePoint(Math.min(4, fIdx + 1));
             const ux = FX.lerp(pA[0], pB[0], sT);
             const uy = FX.lerp(pA[1], pB[1], sT);
-            drawMiniRunner(ctx, ux, uy, CPU, t * 20 + bIdx * 1.7, pB[0] >= pA[0] ? 1 : -1, true);
+            drawMiniRunner(ctx, ux, uy, offColors, t * 20 + bIdx * 1.7, pB[0] >= pA[0] ? 1 : -1, true);
           }
         }
       }
@@ -2196,8 +2733,8 @@
     }
 
     ctx.save();
-    // 0. Phase 3: Translucent Crimson HBP "BEAN ZONE" warning strip on right inside edge (x >= 1.24, next to CPU batter!)
-    {
+    // 0. Phase 3: Translucent Crimson HBP "BEAN ZONE" warning strip (1P only; disabled in 2P Versus)
+    if (!s.isMultiplayer) {
       const bzX = SZ.cx + 1.24 * (SZ.w * 0.5);
       const bzY = SZ.cy - SZ.h * 0.5;
       const bzW = 28, bzH = SZ.h;
@@ -2214,7 +2751,6 @@
       ctx.setLineDash([4, 3]);
       ctx.stroke();
       ctx.setLineDash([]);
-      // Vertical "BEAN ZONE" label inside strip
       ctx.translate(bzX + bzW * 0.5, bzY + bzH * 0.5);
       ctx.rotate(-Math.PI * 0.5);
       FX.text(ctx, s.hbpWarned ? "BRAWL ZONE!" : "BEAN ZONE", 0, 0.5, {
@@ -2649,19 +3185,17 @@
     const ay = SZ.cy + startY * (SZ.h * 0.5);
     const pCol = pitchColor(p.type);
 
-    // 1. Baseball-9-style Pitch Landing Ring at (tx, ty) shrinking cleanly into ball at flight -> 1.0
-    if (flight > 0.04 && flight < 1.12) {
+    // 1. Baseball-9-style Pitch Landing Ring at (tx, ty) — hidden in Simultaneous 2P (p.hideTarget === true) for fairness!
+    if (!p.hideTarget && flight > 0.04 && flight < 1.12) {
       const clampF = FX.clamp(flight, 0, 1);
       const outerR = FX.lerp(36, 11.5, Math.pow(clampF, 0.9));
       const inSweet = flight >= 0.84 && flight <= 1.06;
       const ringCol = inSweet ? "#ffd54f" : pCol;
       ctx.save();
-      // Faint inner target bullseye
       ctx.strokeStyle = "rgba(255,255,255,0.34)";
       ctx.lineWidth = 1.4;
       FX.disc(ctx, tx, ty, 11.5);
       ctx.stroke();
-      // Shrinking timing ring
       ctx.globalAlpha = FX.clamp(flight * 2.2, 0.2, 0.92) * (flight > 1 ? Math.max(0, 1 - (flight - 1) * 7) : 1);
       ctx.strokeStyle = ringCol;
       ctx.lineWidth = inSweet ? 2.8 : 2.0;
@@ -2797,16 +3331,75 @@
     const v = FX.view;
     const x = v.x + 14, y = v.y + 12;
     const isBP = s.mode === "bp";
-    const team = s.half !== "top" && !isBP ? 1 : 0;
+    const isDerby = s.mode === "derby";
+    const team = s.half !== "top" && !isBP && !isDerby ? 1 : 0;
     const youColors = getTeamColors(s, ui);
+    const oppColors = getOpponentColors(s, ui);
 
     ctx.save();
-    if (isBP) {
+    let radarY = y + 81;
+
+    if (isDerby) {
+      // Phase 4: Sleek Home Run Derby Broadcast Scorebug
+      const db = s.derby || { outsLeft: 10, maxOuts: 10, hrs: 0, score: 0, streak: 0, longestHr: 0, fireball: false };
+      const maxOuts = db.maxOuts || 10;
+      const outsLeft = FX.clamp(db.outsLeft !== undefined ? db.outsLeft : maxOuts, 0, maxOuts);
+      const isFire = Boolean(db.fireball);
+      const pulse = FX.view.calm ? 1 : (0.72 + 0.28 * Math.sin(FX.view.t * 10));
+      const w = 342, h = 84;
+
+      FX.box(ctx, x, y, w, h, 12);
+      FX.ink(ctx, "rgba(12, 10, 24, 0.94)", 1.8, isFire ? `rgba(255, 109, 0, ${(0.65 + 0.35 * pulse).toFixed(2)})` : "rgba(255, 152, 0, 0.55)");
+
+      // Top bar: HR DERBY + OUTS LEFT pips
+      FX.box(ctx, x + 6, y + 6, w - 12, 26, 6);
+      ctx.fillStyle = FX.fade(ctx, x, y + 6, x + w, y + 6, isFire ? ["#b91c1c", "#ea580c", "#9333ea"] : ["#9a3412", "#ea580c", "#b45309"]);
+      ctx.fill();
+      FX.text(ctx, "🔥 HR DERBY", x + 14, y + 19.5, { size: 11.5, weight: 900, font: FONT, align: "left", color: "#fffbeb" });
+      FX.text(ctx, `OUTS: ${outsLeft}/${maxOuts}`, x + 114, y + 19.5, { size: 10, weight: 900, font: FONT, align: "left", color: "#ffe082" });
+
+      // 10 crisp visual red/gold outs-remaining pips
+      for (let i = 0; i < maxOuts; i++) {
+        const alive = i < outsLeft;
+        const px = x + 196 + i * 12.6;
+        const py = y + 19;
+        FX.disc(ctx, px, py, 3.6);
+        FX.ink(ctx, alive ? (outsLeft <= 3 ? "#ff5252" : "#ffd54f") : "rgba(0,0,0,0.45)", 0.9, alive ? "#ffffff" : "rgba(255,255,255,0.22)");
+      }
+
+      // Bottom Derby stat tiles: HRS | SCORE | LONGEST
+      const tiles = [
+        ["HRS", String(db.hrs || 0), "#ffd54f"],
+        ["SCORE", String(db.score || 0), "#ffab40"],
+        ["LONGEST", db.longestHr > 0 ? `${Math.round(db.longestHr)} FT` : "--", "#80f5ff"]
+      ];
+      const tileW = (w - 24) / 3;
+      for (let i = 0; i < tiles.length; i++) {
+        const tx = x + 6 + i * (tileW + 6);
+        FX.box(ctx, tx, y + 36, tileW, 42, 7);
+        ctx.fillStyle = "rgba(255,255,255,0.06)"; ctx.fill();
+        FX.text(ctx, tiles[i][0], tx + tileW * 0.5, y + 47, { size: 8.5, weight: 900, font: FONT, color: "#94a3b8" });
+        FX.text(ctx, tiles[i][1], tx + tileW * 0.5, y + 66, { size: 16.5, weight: 900, font: FONT, color: tiles[i][2], fit: tileW - 10 });
+      }
+      radarY = y + h + 6;
+
+      // Glowing Animated FIREBALL 2X! Banner right below scorebug when streak >= 3
+      if (isFire) {
+        const fbH = 26;
+        FX.glow(ctx, x + w * 0.5, radarY + fbH * 0.5, w * 0.45, "#ff6d00", 0.36 * pulse);
+        FX.box(ctx, x + 2, radarY, w - 4, fbH, 13);
+        FX.ink(ctx, FX.fade(ctx, x, radarY, x + w, radarY, ["#c2410c", "#ea580c", "#a21caf"]), 1.8, "#ffd54f");
+        FX.text(ctx, `🔥 FIREBALL 2X!  (STREAK ${db.streak || 3})`, x + w * 0.5, radarY + fbH * 0.5 + 0.5, {
+          size: 12, weight: 900, font: FONT, color: "#fffbeb", line: "#431407", width: 2.5, fit: w - 24
+        });
+        radarY += fbH + 5;
+      }
+
+    } else if (isBP) {
       // Batting Practice Broadcast Card
       const w = 312, h = 76;
       FX.box(ctx, x, y, w, h, 12);
       FX.ink(ctx, "rgba(8, 15, 30, 0.92)", 1.6, "rgba(0, 229, 255, 0.5)");
-      // Header bar
       FX.box(ctx, x + 6, y + 6, w - 12, 24, 6);
       ctx.fillStyle = FX.fade(ctx, x, y + 6, x + w, y + 6, ["#0277bd", "#00acc1"]);
       ctx.fill();
@@ -2832,40 +3425,40 @@
         FX.text(ctx, tiles[i][1], tx + 36, y + 60, { size: 15, weight: 900, font: FONT, color: tiles[i][2] });
       }
     } else {
-      // Full ESPN-Caliber 5-Inning Broadcast Scorebug
+      // Full ESPN-Caliber Broadcast Scorebug (1P, League w/ Rival Tint, or 2P Versus P1/P2!)
       const D = getData();
+      const maxInns = s.maxInnings || D.innings || 5;
       const w = 342, h = 76;
       FX.box(ctx, x, y, w, h, 12);
       FX.ink(ctx, "rgba(8, 14, 28, 0.92)", 1.6, "rgba(255,255,255,0.24)");
-      // Metallic top sheen
       ctx.fillStyle = "rgba(255,255,255,0.07)";
       ctx.fillRect(x + 10, y + 1, w - 20, 2);
 
-      // Team rows (YOU custom team color, CPU crimson)
-      const youBat = s.half === "top";
+      const topBat = s.half === "top";
       FX.box(ctx, x + 7, y + 7, 134, 28, 6);
-      FX.ink(ctx, youColors[0], youBat ? 1.5 : 0, youColors[3] || "#93c5fd");
+      FX.ink(ctx, youColors[0], topBat ? 1.5 : 0, youColors[3] || "#93c5fd");
       FX.box(ctx, x + 7, y + 41, 134, 28, 6);
-      FX.ink(ctx, CPU[0], !youBat ? 1.5 : 0, "#fca5a5");
+      FX.ink(ctx, oppColors[0], !topBat ? 1.5 : 0, oppColors[3] || "#fca5a5");
 
-      // Active batting dot
-      FX.disc(ctx, x + 16, youBat ? y + 21 : y + 55, 3);
+      FX.disc(ctx, x + 16, topBat ? y + 21 : y + 55, 3);
       ctx.fillStyle = "#ffd54f"; ctx.fill();
 
-      FX.text(ctx, "YOU", x + 25, y + 21.5, { size: 14, weight: 900, font: FONT, align: "left", color: "#fff" });
-      FX.text(ctx, "CPU", x + 25, y + 55.5, { size: 14, weight: 900, font: FONT, align: "left", color: "#fff" });
+      const lbl0 = getTeamLabel(s, 0);
+      const lbl1 = getTeamLabel(s, 1);
+      FX.text(ctx, lbl0, x + 25, y + 21.5, { size: 13.5, weight: 900, font: FONT, align: "left", color: "#fff", fit: 74 });
+      FX.text(ctx, lbl1, x + 25, y + 55.5, { size: 13.5, weight: 900, font: FONT, align: "left", color: "#fff", fit: 74 });
       FX.text(ctx, String(s.score ? s.score[0] : 0), x + 132, y + 21.5, { size: 19, weight: 900, font: FONT, align: "right", color: "#fff" });
       FX.text(ctx, String(s.score ? s.score[1] : 0), x + 132, y + 55.5, { size: 19, weight: 900, font: FONT, align: "right", color: "#fff" });
 
       // Inning + Half arrow
       const ix = x + 162;
       const inn = s.inning || 1;
-      FX.poly(ctx, youBat
+      FX.poly(ctx, topBat
         ? [ix - 7, y + 24, ix, y + 14, ix + 7, y + 24]
         : [ix - 7, y + 50, ix, y + 60, ix + 7, y + 50]
       );
       ctx.fillStyle = "#ffd54f"; ctx.fill();
-      FX.text(ctx, String(inn) + (inn > (D.innings || 5) ? "★" : ""), ix, y + 38, { size: 16, weight: 900, font: FONT, color: "#fff" });
+      FX.text(ctx, String(inn) + (inn > maxInns ? "★" : ""), ix, y + 38, { size: 16, weight: 900, font: FONT, color: "#fff" });
 
       // Illuminated 3-Base Diamond
       const bx = x + 208, by = y + 40;
@@ -2883,7 +3476,7 @@
         ctx.restore();
       });
 
-      // B · S · O Lights (4 Balls green, 3 Strikes amber, 3 Outs red)
+      // B · S · O Lights
       const lx = x + 250;
       FX.text(ctx, "B", lx, y + 19, { size: 10.5, weight: 900, font: FONT, color: "#81c784" });
       drawBSODots(ctx, lx + 16, y + 19, s.balls || 0, 4, "#4caf50");
@@ -2895,9 +3488,13 @@
       drawBSODots(ctx, lx + 16, y + 59, (s.outs && s.outs[team]) || 0, 3, "#ef5350");
     }
 
-    // Baseball-9 Style Pitcher Stamina Meter cleanly attached beneath scorebug on bottom half!
-    let radarY = y + 81;
-    if (!isBP && s.half !== "top") {
+    // Pitcher Stamina Meter cleanly attached beneath scorebug when pitching!
+    const showStamina = !isBP && !isDerby && (
+      s.isMultiplayer
+        ? (s.phase === "pitchSelect" || s.phase === "pitchFight" || s.phase === "pitchFlightCpu")
+        : s.half !== "top"
+    );
+    if (showStamina) {
       const stam = FX.clamp(s.pitcherStamina !== undefined ? s.pitcherStamina : 1, 0, 1);
       const isTired = stam < 0.35;
       const isMid = !isTired && stam <= 0.60;
@@ -2921,7 +3518,7 @@
       radarY += 26;
     }
 
-    // Attached Pitch Radar Tag directly below scorebug (and below Stamina on bottom half)
+    // Attached Pitch Radar Tag directly below scorebug (and below Stamina/Fireball)
     const activeP = s.cpuPitch || s.pitch || s.lastPitch;
     if (activeP && activeP.type) {
       const pCol = pitchColor(activeP.type);
@@ -2933,9 +3530,8 @@
       ctx.fillStyle = pCol; ctx.fill();
       FX.text(ctx, pLbl, x + 26, radarY + 12.5, { size: 11.5, weight: 900, font: FONT, align: "left", color: "#f1f5f9", fit: 174 });
 
-      // Crisp Pitch Accuracy Badge ("🎯 DOT!", "SOLID", "HANGER!") during CPU pitch flight / recent pitch!
       const rawAcc = String(activeP.accuracy || activeP.grade || activeP.rating || "").toLowerCase();
-      const showAcc = !isBP && s.half !== "top" && (s.phase === "pitchFlightCpu" || (s.phase === "result" && (s.msgT || 0) > 0)) && rawAcc;
+      const showAcc = !isBP && !isDerby && (s.phase === "pitchFlightCpu" || (s.phase === "result" && (s.msgT || 0) > 0 && (s.half !== "top" || s.isMultiplayer))) && rawAcc;
       if (showAcc) {
         let badgeTxt = "SOLID", badgeBg = "rgba(0, 151, 167, 0.92)", badgeRim = "#80f5ff", badgeFg = "#ffffff";
         if (rawAcc === "dot" || activeP.isDot) {
@@ -2951,7 +3547,7 @@
       radarY += 28;
     }
 
-    // Phase 3: Compact Broadcast At-Bat / Pitcher Info Card + Active Dugout Buff Pill (left edge, clear of strike zone!)
+    // Phase 3: Compact Broadcast At-Bat / Pitcher Info Card + Active Dugout Buff Pill
     drawPlayerInfoAndBuff(ctx, s, ui, x + 2, radarY, youColors);
     ctx.restore();
   }
@@ -2959,8 +3555,11 @@
   /** Phase 3: Sleek left-edge At-Bat Batter Card (with CON/PWR/SPD mini bars) or Pitcher Card (with ⚠️ WARNED badge) + Active Buff Pill. */
   function drawPlayerInfoAndBuff(ctx, s, ui, x, startY, youColors) {
     const isBP = s.mode === "bp";
-    const batting = isBP || s.half === "top";
+    const isDerby = s.mode === "derby";
+    const isPitchingPhase = s.phase === "pitchSelect" || s.phase === "pitchFight" || s.phase === "pitchFlightCpu" || s.phase === "fieldPlay" || s.phase === "fieldWait" || s.phase === "fieldSwing";
+    const batting = isBP || isDerby || (s.isMultiplayer ? !isPitchingPhase : s.half === "top");
     const roster = getRoster(s, ui);
+    const activeColors = (s.isMultiplayer && s.half === "bottom") ? getOpponentColors(s, ui) : youColors;
     let cy = startY;
     const cardW = 248;
 
@@ -2977,16 +3576,14 @@
 
         const ch = 46;
         FX.box(ctx, x, cy, cardW, ch, 9);
-        FX.ink(ctx, "rgba(8, 14, 28, 0.88)", 1.2, youColors[3] || "rgba(96,165,250,0.45)");
-        // Left team color accent bar
+        FX.ink(ctx, "rgba(8, 14, 28, 0.88)", 1.2, activeColors[3] || "rgba(96,165,250,0.45)");
         FX.box(ctx, x + 4, cy + 5, 4, ch - 10, 2);
-        ctx.fillStyle = youColors[0]; ctx.fill();
+        ctx.fillStyle = activeColors[0]; ctx.fill();
 
         FX.text(ctx, `#${bNum} ${bName}  ·  ${bPos}`, x + 14, cy + 14.5, {
           size: 11, weight: 900, font: FONT, align: "left", color: "#f8fafc", fit: cardW - 22
         });
 
-        // Tiny crisp CON / PWR / SPD mini stat bars
         const stats = [
           ["CON", con, "#38bdf8"],
           ["PWR", pwr, "#ff9800"],
@@ -3010,7 +3607,7 @@
       const pNum = pitcher.num !== undefined ? pitcher.num : 34;
       const pName = String(pitcher.name || "ACE MAVERICK").toUpperCase();
       const pPos = String(pitcher.pos || "SP").toUpperCase();
-      const warned = Boolean(s.hbpWarned);
+      const warned = Boolean(s.hbpWarned) && !s.isMultiplayer;
       const ch = 28;
       const pulse = FX.view.calm ? 1 : (0.68 + 0.32 * Math.sin(FX.view.t * 10));
 
@@ -3032,7 +3629,6 @@
       cy += ch + 5;
     }
 
-    // Active Dugout Buff glowing gold/cyan pill right below Player Card!
     if (s.activeBuff) {
       const b = s.activeBuff;
       const bText = b.label
@@ -3050,34 +3646,50 @@
     }
   }
 
+  /** Draws a glowing controller connection badge (🎮 P1 or 🎮 P1+P2) when ui.padCount > 0. */
+  function drawGamepadBadge(ctx, x, y, h, padCount) {
+    if (!padCount || padCount <= 0) return 0;
+    const lbl = padCount >= 2 ? "🎮 P1+P2" : "🎮 P1";
+    const w = padCount >= 2 ? 70 : 54;
+    ctx.save();
+    FX.glow(ctx, x - w * 0.5, y + h * 0.5, w * 0.55, "#69f0ae", 0.22);
+    FX.box(ctx, x - w, y, w, h, h * 0.5);
+    FX.ink(ctx, "rgba(6, 46, 32, 0.92)", 1.3, "#69f0ae");
+    FX.text(ctx, lbl, x - w * 0.5, y + h * 0.5 + 0.5, { size: 9.5, weight: 900, font: FONT, color: "#b9f6ca", fit: w - 8 });
+    ctx.restore();
+    return w;
+  }
+
   function drawTopRightControls(ctx, s, ui) {
     const v = FX.view;
     const rightX = v.x + v.w - 14;
     const y = v.y + 12;
     const hover = ui.hoverBtn || null;
     const isBP = s.mode === "bp";
-    const batting = isBP || s.half === "top";
+    const isDerby = s.mode === "derby";
+    const isPitchingPhase = s.phase === "pitchSelect" || s.phase === "pitchFight" || s.phase === "pitchFlightCpu" || s.phase === "fieldPlay" || s.phase === "fieldWait" || s.phase === "fieldSwing";
+    const batting = isBP || isDerby || (s.isMultiplayer ? !isPitchingPhase : s.half === "top");
     const swingMode = ui.swingMode || s.swingType || s.swingMode || "contact";
     const isPower = swingMode === "power";
     const isBunt = swingMode === "bunt";
     const muted = Boolean(ui.muted);
+    const touchOn = Boolean(ui.touchEnabled);
 
-    // 1. Sound Mute toggle button
-    const muteW = 92;
+    // Row 1: SFX Mute toggle + Swing Mode / Bunt / Exit BP
+    const muteW = 86;
     drawButton(ctx, {
-      id: "mute",
+      id: "toggle_mute",
       x: rightX - muteW, y, w: muteW, h: 28,
-      label: muted ? "MUTED [M]" : "SFX ON [M]",
+      label: muted ? "MUTED [M]" : "SFX [M]",
       style: muted ? "chipOff" : "glass",
-      hover: hover === "mute",
-      radius: 14, fontSize: 10.5
+      hover: hover === "toggle_mute" || hover === "mute",
+      radius: 14, fontSize: 10
     });
 
-    let cursorX = rightX - muteW - 8;
+    let cursorX = rightX - muteW - 6;
 
-    // 2. Swing Mode & Dedicated BUNT [B] toggle buttons (visible while batting)
     if (batting) {
-      const swW = 104;
+      const swW = 100;
       cursorX -= swW;
       drawButton(ctx, {
         id: "swing_mode",
@@ -3086,36 +3698,37 @@
         style: isBunt ? "glass" : (isPower ? "power" : "secondary"),
         active: !isBunt,
         hover: hover === "swing_mode",
-        radius: 14, fontSize: 10.5
+        radius: 14, fontSize: 10
       });
 
-      const buntW = 78;
-      cursorX -= (8 + buntW);
-      drawButton(ctx, {
-        id: "bunt_mode",
-        x: cursorX, y, w: buntW, h: 28,
-        label: "BUNT [B]",
-        style: isBunt ? "primary" : "glass",
-        active: isBunt,
-        hover: hover === "bunt_mode",
-        radius: 14, fontSize: 10.5
-      });
-      cursorX -= 8;
+      if (!isDerby) {
+        const buntW = 74;
+        cursorX -= (6 + buntW);
+        drawButton(ctx, {
+          id: "bunt_mode",
+          x: cursorX, y, w: buntW, h: 28,
+          label: "BUNT [B]",
+          style: isBunt ? "primary" : "glass",
+          active: isBunt,
+          hover: hover === "bunt_mode",
+          radius: 14, fontSize: 10
+        });
+      }
+      cursorX -= 6;
     }
 
-    // 3. Role pill OR Exit BP clickable button
     if (isBP) {
-      const exitW = 82;
+      const exitW = 76;
       drawButton(ctx, {
         id: "exit_bp",
         x: cursorX - exitW, y, w: exitW, h: 28,
         label: "EXIT BP",
         style: "danger",
         hover: hover === "exit_bp",
-        radius: 14, fontSize: 10.5
+        radius: 14, fontSize: 10
       });
 
-      // BP Pitch Filter Strip neatly below top-right controls
+      // BP Pitch Filter Strip cleanly below Row 1
       const activeFilter = ui.bpPitchFilter || s.pitchFilter || s.bpFilter || "all";
       const chipW = 46, gap = 5;
       const totalW = BP_FILTERS.length * chipW + (BP_FILTERS.length - 1) * gap;
@@ -3135,25 +3748,98 @@
         });
         cx += chipW + gap;
       }
+      // Compact TOUCH toggle + pad badge cleanly under BP filters
+      const touchW = 74;
+      drawButton(ctx, {
+        id: "toggle_touch",
+        x: rightX - touchW, y: y + 63, w: touchW, h: 22,
+        label: touchOn ? "TOUCH: ON" : "TOUCH",
+        style: touchOn ? "chipOn" : "glass",
+        active: touchOn,
+        hover: hover === "toggle_touch",
+        radius: 11, fontSize: 9
+      });
+      if (ui.padCount > 0) {
+        drawGamepadBadge(ctx, rightX - touchW - 6, y + 63, 22, ui.padCount);
+      }
     } else {
-      const menuW = 76;
-      const menuX = rightX - menuW;
+      // Row 2 Utility Strip: MENU [ESC] | 📱 TOUCH | Role Pill | 🎮 Pad Badge
+      const row2Y = y + 34;
+      const menuW = 74;
+      let r2X = rightX - menuW;
       drawButton(ctx, {
         id: "go_title",
-        x: menuX, y: y + 34, w: menuW, h: 24,
+        x: r2X, y: row2Y, w: menuW, h: 24,
         label: "MENU [ESC]",
         style: "glass",
         hover: hover === "go_title",
         radius: 12, fontSize: 9.5
       });
 
+      const touchW = 76;
+      r2X -= (6 + touchW);
+      drawButton(ctx, {
+        id: "toggle_touch",
+        x: r2X, y: row2Y, w: touchW, h: 24,
+        label: touchOn ? "📱 TOUCH" : "📱 TOUCH",
+        style: touchOn ? "chipOn" : "glass",
+        active: touchOn,
+        hover: hover === "toggle_touch",
+        radius: 12, fontSize: 9.5
+      });
+
       const youColors = getTeamColors(s, ui);
-      const roleW = 86;
-      const rx = menuX - 8 - roleW;
-      FX.box(ctx, rx, y + 34, roleW, 24, 12);
-      FX.ink(ctx, batting ? youColors[0] : CPU[0], 1.4, "rgba(255,255,255,0.45)");
-      FX.text(ctx, batting ? "YOU BAT" : "YOU FIELD", rx + roleW * 0.5, y + 46.5, { size: 10, weight: 900, font: FONT, color: "#fff" });
+      const oppColors = getOpponentColors(s, ui);
+      let roleText = batting ? "YOU BAT" : "YOU FIELD";
+      let roleFill = batting ? youColors[0] : oppColors[0];
+      let roleW = 86;
+
+      if (isDerby) {
+        roleText = "HR DERBY";
+        roleFill = "#ea580c";
+        roleW = 82;
+      } else if (s.isMultiplayer) {
+        const batTeam = s.half === "bottom" ? 1 : 0;
+        const batNm = getTeamLabel(s, batTeam);
+        const pitNm = getTeamLabel(s, 1 - batTeam);
+        roleFill = batTeam === 0 ? youColors[0] : oppColors[0];
+        if (s.mpStyle === "simultaneous") {
+          roleText = `${batNm} BAT · ${pitNm} PIT`;
+          roleW = 122;
+        } else {
+          roleText = `${batNm} AT BAT`;
+          roleW = 88;
+        }
+      }
+
+      r2X -= (6 + roleW);
+      FX.box(ctx, r2X, row2Y, roleW, 24, 12);
+      FX.ink(ctx, roleFill, 1.4, "rgba(255,255,255,0.48)");
+      FX.text(ctx, roleText, r2X + roleW * 0.5, row2Y + 12.5, { size: 9.8, weight: 900, font: FONT, color: "#fff", fit: roleW - 10 });
+
+      if (ui.padCount > 0) {
+        drawGamepadBadge(ctx, r2X - 6, row2Y, 24, ui.padCount);
+      }
     }
+  }
+
+  /** Renders a sleek floating controller/input toast pill without covering scorebug or jumbotron. */
+  function drawInputToast(ctx, s, ui) {
+    if (!ui || !ui.inputToast) return;
+    const msg = String(ui.inputToast).trim();
+    if (!msg) return;
+    const isMenu = Boolean(s._title || s._customizer || ui.screen === "setup" || ui.screen === "league" || ui.screen === "customizer" || s.status === "gameOver");
+    const ty = isMenu ? 14 : 124; // Below Jumbotron during gameplay so it never obscures Scorebug/Jumbotron!
+    const w = FX.clamp(msg.length * 8.4 + 44, 190, 420);
+    const h = 28;
+    const x = 480 - w * 0.5;
+
+    ctx.save();
+    FX.glow(ctx, 480, ty + h * 0.5, w * 0.42, "#00e5ff", 0.22);
+    FX.box(ctx, x, ty, w, h, 14);
+    FX.ink(ctx, "rgba(8, 18, 36, 0.94)", 1.5, "#38bdf8");
+    FX.text(ctx, msg, 480, ty + h * 0.5 + 0.5, { size: 11.5, weight: 900, font: FONT, color: "#e0f2fe", fit: w - 22 });
+    ctx.restore();
   }
 
   /** Phase 2: 5-Pitch Arsenal Selector Bar at bottom of screen during "pitchSelect". */
@@ -3781,7 +4467,7 @@
     });
 
     drawBrawlFighter(ctx, cpuX, fy, {
-      colors: CPU,
+      colors: getOpponentColors(s, ui),
       facing: -1,
       isCPU: true,
       duck: Boolean(b.cpuDuck),
@@ -4609,8 +5295,70 @@
   }
 
   // =========================================================================
-  // 8. POLISHED TITLE SCREEN & ESPN-STYLE GAME OVER BOX SCORE SCREEN
+  // 8. TITLE SCREEN, MATCH SETUP, DIAMOND LEAGUE HUB, HANDOFF & GAME OVER
   // =========================================================================
+
+  /** Draws a compact authentic ballpark visual swatch (sky + landmark + wall + turf) for Setup & League cards. */
+  function drawParkMiniSwatch(ctx, park, x, y, w, h) {
+    const pid = (park && park.id) || "slug_city";
+    ctx.save();
+    FX.box(ctx, x, y, w, h, 8);
+    ctx.clip();
+
+    // Sky gradient
+    ctx.fillStyle = FX.fade(ctx, x, y, x, y + h * 0.66, [park.skyTop || "#0e1530", park.skyMid || "#1e2e5c", park.skyBot || "#d96b43"]);
+    ctx.fillRect(x, y, w, h * 0.66);
+
+    // Park-specific miniature landmark silhouette
+    if (pid === "sandlot") {
+      ctx.fillStyle = "rgba(255, 236, 179, 0.85)";
+      FX.disc(ctx, x + w * 0.28, y + h * 0.42, 12); ctx.fill();
+      ctx.fillStyle = "#2b1224";
+      ctx.fillRect(x + w * 0.56, y + h * 0.36, 16, 16);
+      FX.poly(ctx, [x + w * 0.54, y + h * 0.36, x + w * 0.56 + 8, y + h * 0.22, x + w * 0.56 + 18, y + h * 0.36]); ctx.fill();
+    } else if (pid === "harbor") {
+      ctx.fillStyle = "#083556";
+      ctx.fillRect(x + w * 0.46, y + h * 0.46, w * 0.54, h * 0.22);
+      // Tiny striped lighthouse
+      const lx = x + w * 0.78, ly = y + h * 0.52;
+      ctx.fillStyle = "#f8fafc"; ctx.fillRect(lx - 3, ly - 18, 6, 18);
+      ctx.fillStyle = "#dc2626"; ctx.fillRect(lx - 3, ly - 14, 6, 4); ctx.fillRect(lx - 3, ly - 6, 6, 4);
+      ctx.fillStyle = "#fef08a"; FX.disc(ctx, lx, ly - 20, 2.5); ctx.fill();
+    } else if (pid === "dome") {
+      ctx.strokeStyle = "rgba(232, 121, 249, 0.58)"; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.ellipse(x + w * 0.5, y + h * 0.65, w * 0.52, h * 0.52, 0, Math.PI, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = "rgba(0, 229, 255, 0.58)"; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.ellipse(x + w * 0.5, y + h * 0.65, w * 0.36, h * 0.36, 0, Math.PI, Math.PI * 2); ctx.stroke();
+    } else {
+      // Slug City skyline bars
+      ctx.fillStyle = "#161933";
+      for (let i = 0; i < 6; i++) {
+        const bh = 10 + ((i * 7) % 14);
+        ctx.fillRect(x + 12 + i * (w * 0.14), y + h * 0.56 - bh, 12, bh + 6);
+      }
+    }
+
+    // Outfield wall strip + top HR rail
+    const wallY = Math.round(y + h * 0.56);
+    const wallH = Math.max(10, Math.round(h * 0.18));
+    ctx.fillStyle = park.wallColor || "#14532d";
+    ctx.fillRect(x, wallY, w, wallH);
+    ctx.fillStyle = pid === "dome" ? "#e879f9" : "#ffe033";
+    ctx.fillRect(x, wallY, w, 2.2);
+
+    // Outfield turf
+    ctx.fillStyle = pid === "dome" ? "#16a34a" : (pid === "harbor" ? "#207244" : (pid === "sandlot" ? "#4b8e36" : "#2f8537"));
+    ctx.fillRect(x, wallY + wallH, w, h - (wallY - y) - wallH);
+    // Subtle turf stripes
+    ctx.fillStyle = "rgba(255,255,255,0.08)";
+    for (let sx = x; sx < x + w; sx += 16) ctx.fillRect(sx, wallY + wallH, 8, h);
+
+    ctx.restore();
+    FX.box(ctx, x, y, w, h, 8);
+    ctx.strokeStyle = "rgba(255,255,255,0.22)";
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+  }
 
   function drawTitle(ctx, s, ui, t) {
     const D = getData();
@@ -4621,15 +5369,14 @@
     const roster = getRoster(s, ui);
     const leadBatter = (roster && Array.isArray(roster.lineup) && roster.lineup[0]) || null;
 
-    // Atmospheric radial darkening so typography pops while ballpark stays vivid
-    ctx.fillStyle = "rgba(7, 11, 26, 0.48)";
+    ctx.fillStyle = "rgba(7, 11, 26, 0.50)";
     ctx.fillRect(v.x, v.y, v.w, v.h);
 
-    // Live animated batter on left (wearing custom team colors, bat finish & leadoff look!) + spinning baseball on right
+    // Live animated batter on left + spinning baseball on right
     const demoCycle = (t * 0.55) % 1;
     const demoSwing = FX.view.calm ? -1 : (demoCycle > 0.62 ? (demoCycle - 0.62) / 0.28 : -1);
     const demoLoad = FX.view.calm ? 0 : (demoCycle > 0.35 && demoCycle <= 0.62 ? (demoCycle - 0.35) / 0.27 : 0);
-    drawBatter(ctx, 102, 520, {
+    drawBatter(ctx, 94, 514, {
       colors: youColors, flip: false, swing: demoSwing, load: demoLoad,
       swingMode: "power", batFlip: false, t,
       num: (leadBatter && leadBatter.num !== undefined) ? leadBatter.num : "7",
@@ -4637,63 +5384,83 @@
       batStyle: batColors
     });
 
-    const ballX = 860 + (FX.view.calm ? 0 : Math.sin(t * 1.4) * 6);
-    const ballY = 336 - (FX.view.calm ? 0 : Math.cos(t * 1.8) * 6);
+    const ballX = 868 + (FX.view.calm ? 0 : Math.sin(t * 1.4) * 6);
+    const ballY = 332 - (FX.view.calm ? 0 : Math.cos(t * 1.8) * 6);
     FX.glow(ctx, ballX, ballY, 34, "#ffd54f", 0.34);
     drawBaseball(ctx, ballX, ballY, 17, t * 3.5, null, null, false);
 
-    // Radiant stadium title glow
-    FX.glow(ctx, 480, 165, 320, "#ffd54f", 0.24);
-    FX.glow(ctx, 480, 215, 220, "#00e5ff", 0.12);
+    // Radiant stadium title glow & iconic SLUG CITY marquee emblem
+    FX.glow(ctx, 480, 158, 320, "#ffd54f", 0.24);
+    FX.glow(ctx, 480, 208, 220, "#00e5ff", 0.12);
 
-    // Layered arcade title emblem
-    FX.text(ctx, "SLUG", 480, 126, { size: 74, weight: 900, font: FONT, color: "#fff5d6", line: INK, width: 11 });
-    // Shadow depth layer for CITY
-    FX.text(ctx, "CITY", 480, 208, { size: 94, weight: 900, font: FONT, color: "#7a3b00", line: INK, width: 14 });
-    FX.text(ctx, "CITY", 480, 202, {
-      size: 94, weight: 900, font: FONT,
-      color: FX.fade(ctx, 480, 160, 480, 240, ["#fff9c4", "#ffd54f", "#ff9100"]),
+    FX.text(ctx, "SLUG", 480, 118, { size: 72, weight: 900, font: FONT, color: "#fff5d6", line: INK, width: 11 });
+    FX.text(ctx, "CITY", 480, 198, { size: 92, weight: 900, font: FONT, color: "#7a3b00", line: INK, width: 14 });
+    FX.text(ctx, "CITY", 480, 192, {
+      size: 92, weight: 900, font: FONT,
+      color: FX.fade(ctx, 480, 152, 480, 232, ["#fff9c4", "#ffd54f", "#ff9100"]),
       line: INK, width: 12
     });
 
     // Subtitle pill badge
     const subText = (D.subtitle || "ARCADE BASEBALL SHOWDOWN").toUpperCase();
-    FX.box(ctx, 320, 252, 320, 26, 13);
-    FX.ink(ctx, "rgba(8, 16, 34, 0.86)", 1.4, "rgba(255, 213, 79, 0.55)");
-    FX.text(ctx, subText, 480, 265.5, { size: 12.5, weight: 900, font: FONT, color: "#ffe082", fit: 296 });
+    FX.box(ctx, 315, 244, 330, 26, 13);
+    FX.ink(ctx, "rgba(8, 16, 34, 0.88)", 1.4, "rgba(255, 213, 79, 0.55)");
+    FX.text(ctx, subText, 480, 257.5, { size: 12, weight: 900, font: FONT, color: "#ffe082", fit: 306 });
 
-    // Clean 3-Button CTA Row: PLAY 5 INNINGS | BATTING PRACTICE | ROSTER / CUSTOMIZE [C]
-    const btnW = 212, btnH = 58, btnGap = 14;
-    const rowStartX = 480 - (btnW * 3 + btnGap * 2) * 0.5;
+    // Row 1: 3 Primary Arcade CTA Buttons (y = 292, h = 56)
+    const r1W = 216, r1H = 56, r1Gap = 14;
+    const r1StartX = 480 - (r1W * 3 + r1Gap * 2) * 0.5;
     drawButton(ctx, {
-      id: "play_game",
-      x: rowStartX, y: 300, w: btnW, h: btnH,
-      label: "PLAY 5 INNINGS",
-      sub: "YOU vs CPU · Showdown",
-      style: "primary",
-      hover: hover === "play_game",
-      radius: 16, fontSize: 16.5
+      id: "open_setup",
+      x: r1StartX, y: 292, w: r1W, h: r1H,
+      label: "PLAY BALL",
+      sub: "1P · 2P Versus · Parks",
+      style: "gold",
+      hover: hover === "open_setup",
+      radius: 15, fontSize: 18
     });
     drawButton(ctx, {
+      id: "open_league",
+      x: r1StartX + r1W + r1Gap, y: 292, w: r1W, h: r1H,
+      label: "DIAMOND LEAGUE",
+      sub: "Rookie → Legend · Shop",
+      style: "primary",
+      hover: hover === "open_league",
+      radius: 15, fontSize: 16
+    });
+    drawButton(ctx, {
+      id: "play_derby",
+      x: r1StartX + (r1W + r1Gap) * 2, y: 292, w: r1W, h: r1H,
+      label: "HR DERBY",
+      sub: "10 Outs · Fireball 2×",
+      style: "power",
+      hover: hover === "play_derby",
+      radius: 15, fontSize: 17.5
+    });
+
+    // Row 2: 2 Secondary Arcade Buttons (y = 358, h = 46)
+    const r2W = 250, r2H = 46, r2Gap = 16;
+    const r2StartX = 480 - (r2W * 2 + r2Gap) * 0.5;
+    drawButton(ctx, {
       id: "play_bp",
-      x: rowStartX + btnW + btnGap, y: 300, w: btnW, h: btnH,
+      x: r2StartX, y: 358, w: r2W, h: r2H,
       label: "BATTING PRACTICE",
       sub: "Pick Pitches · Barrels",
       style: "secondary",
       hover: hover === "play_bp",
-      radius: 16, fontSize: 15.5
+      radius: 13, fontSize: 14.5
     });
     drawButton(ctx, {
       id: "open_customizer",
-      x: rowStartX + (btnW + btnGap) * 2, y: 300, w: btnW, h: btnH,
-      label: "ROSTER / CUSTOM",
-      sub: "[C] Team, Bats & Looks",
-      style: "power",
+      x: r2StartX + r2W + r2Gap, y: 358, w: r2W, h: r2H,
+      label: "ROSTER / CUSTOM [C]",
+      sub: "Team, Bats & Looks",
+      style: "glass",
       hover: hover === "open_customizer",
-      radius: 16, fontSize: 15.5
+      radius: 13, fontSize: 14.5
     });
 
-    // Compact Lifetime Career Stats Ribbon (from ui.lifetimeStats)
+    // Compact Lifetime Career Stats Ribbon (y = 418, h = 54)
     const ls = ui.lifetimeStats || {};
     const games = ls.games || 0;
     const wins = ls.wins || 0;
@@ -4704,76 +5471,665 @@
     const hrs = ls.hrs !== undefined ? ls.hrs : (ls.homeRuns || 0);
     const barrels = ls.barrels || 0;
     const bestHR = ls.bestHR || ls.longestHr || ls.longestHR || 0;
+    const derbyBest = ls.derbyBest || 0;
 
-    const rx = 200, ry = 382, rw = 560, rh = 58;
-    FX.box(ctx, rx, ry, rw, rh, 14);
-    FX.ink(ctx, "rgba(8, 14, 28, 0.88)", 1.4, "rgba(255,255,255,0.22)");
+    const rx = 174, ry = 418, rw = 612, rh = 54;
+    FX.box(ctx, rx, ry, rw, rh, 13);
+    FX.ink(ctx, "rgba(8, 14, 28, 0.90)", 1.4, "rgba(255,255,255,0.22)");
     const careerCols = [
       ["GAMES", String(games), "#e2e8f0"],
       ["W - L", `${wins}-${losses}`, "#69f0ae"],
       ["AVG", avg, "#93c5fd"],
       ["HR", String(hrs), "#ffd54f"],
       ["BARRELS", String(barrels), "#00e5ff"],
-      ["BEST HR", bestHR > 0 ? `${Math.round(bestHR)} FT` : "--", "#ffab40"]
+      ["BEST HR", bestHR > 0 ? `${Math.round(bestHR)} FT` : "--", "#ffab40"],
+      ["DERBY", derbyBest > 0 ? String(derbyBest) : "--", "#f472b6"]
     ];
     const colW = rw / careerCols.length;
     for (let i = 0; i < careerCols.length; i++) {
       const cx = rx + colW * (i + 0.5);
       if (i > 0) {
         ctx.strokeStyle = "rgba(255,255,255,0.10)";
-        ctx.beginPath(); ctx.moveTo(rx + colW * i, ry + 10); ctx.lineTo(rx + colW * i, ry + rh - 10); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(rx + colW * i, ry + 9); ctx.lineTo(rx + colW * i, ry + rh - 9); ctx.stroke();
       }
-      FX.text(ctx, careerCols[i][0], cx, ry + 18, { size: 9.5, weight: 900, font: FONT, color: "#94a3b8" });
-      FX.text(ctx, careerCols[i][1], cx, ry + 39, { size: 16, weight: 900, font: FONT, color: careerCols[i][2], fit: colW - 12 });
+      FX.text(ctx, careerCols[i][0], cx, ry + 16, { size: 9, weight: 900, font: FONT, color: "#94a3b8" });
+      FX.text(ctx, careerCols[i][1], cx, ry + 36, { size: 15, weight: 900, font: FONT, color: careerCols[i][2], fit: colW - 10 });
     }
 
-    // Clean 2-Line Controls Bar
-    FX.box(ctx, 195, 464, 570, 56, 12);
-    FX.ink(ctx, "rgba(8, 14, 28, 0.82)", 1.2, "rgba(255,255,255,0.16)");
-    FX.text(ctx, "BAT: Mouse Aim · LMB/SPACE Contact · RMB/SHIFT Power · B Bunt · S Steal", 480, 482, { size: 12.5, weight: 900, font: FONT, color: "#f1f5f9", fit: 548 });
-    FX.text(ctx, "PITCH & FIELD: 1-5 Pitch · X Bean (Brawl!) · Fight Drift · Steer & Dive · C Roster", 480, 504, { size: 11.5, weight: 700, font: FONT, color: "#94a3b8", fit: 548 });
+    // Bottom Controls Strip (y = 482, h = 48 — clear separation from stats ribbon & bottom edge)
+    FX.box(ctx, 174, 482, 612, 48, 12);
+    FX.ink(ctx, "rgba(8, 14, 28, 0.84)", 1.2, "rgba(255,255,255,0.16)");
+    FX.text(ctx, "BAT: Mouse/Stick Aim · LMB/SPACE Contact · RMB/SHIFT Power · B Bunt · S Steal", 480, 498, { size: 11.8, weight: 900, font: FONT, color: "#f1f5f9", fit: 588 });
+    FX.text(ctx, "PITCH & FIELD: 1-5 Pitch · Fight Drift · Steer & Dive · 2P Gamepad & Touch Ready!", 480, 517, { size: 11, weight: 700, font: FONT, color: "#94a3b8", fit: 588 });
 
-    // Top-right mute pill also accessible on Title Screen
+    // Top-right Utility Pills: SFX Mute + 📱 TOUCH Toggle + 🎮 Gamepad Badge
+    const rightX = v.x + v.w - 14;
+    const topY = v.y + 12;
     const muted = Boolean(ui.muted);
+    const touchOn = Boolean(ui.touchEnabled);
+
+    const muteW = 88;
     drawButton(ctx, {
-      id: "mute",
-      x: v.x + v.w - 106, y: v.y + 12, w: 92, h: 28,
-      label: muted ? "MUTED [M]" : "SFX ON [M]",
+      id: "toggle_mute",
+      x: rightX - muteW, y: topY, w: muteW, h: 28,
+      label: muted ? "MUTED [M]" : "SFX [M]",
       style: muted ? "chipOff" : "glass",
-      hover: hover === "mute",
+      hover: hover === "toggle_mute" || hover === "mute",
       radius: 14, fontSize: 10.5
     });
+
+    const touchW = 94;
+    const touchX = rightX - muteW - 8 - touchW;
+    drawButton(ctx, {
+      id: "toggle_touch",
+      x: touchX, y: topY, w: touchW, h: 28,
+      label: touchOn ? "TOUCH: ON" : "TOUCH: OFF",
+      style: touchOn ? "chipOn" : "glass",
+      active: touchOn,
+      hover: hover === "toggle_touch",
+      radius: 14, fontSize: 10
+    });
+
+    if (ui.padCount > 0) {
+      drawGamepadBadge(ctx, touchX - 8, topY, 28, ui.padCount);
+    }
+  }
+
+  /** Phase 4: Quick Play / Match Setup Screen (`ui.screen === "setup"`). */
+  function drawSetup(ctx, s, ui, t) {
+    const v = FX.view;
+    const hover = ui.hoverBtn || null;
+    const setup = Object.assign({ players: "1p", innings: 5, ballpark: "slug_city", mercyRule: false }, ui.setup || {});
+    const parks = getBallparkList();
+
+    ctx.save();
+    ctx.fillStyle = "rgba(5, 10, 24, 0.72)";
+    ctx.fillRect(v.x, v.y, v.w, v.h);
+
+    // Main Dark-Glass Broadcast Panel (x=80, y=38, w=800, h=464)
+    const px = 80, py = 38, pw = 800, ph = 464;
+    FX.box(ctx, px, py, pw, ph, 20);
+    FX.ink(ctx, "rgba(9, 15, 31, 0.96)", 2.2, "rgba(255, 213, 79, 0.62)");
+
+    // Header Bar
+    FX.box(ctx, px + 8, py + 8, pw - 16, 42, 12);
+    ctx.fillStyle = FX.fade(ctx, px, py + 8, px + pw, py + 8, ["#0f2547", "#1b3a6b", "#101c38"]);
+    ctx.fill();
+    FX.text(ctx, "⚾ MATCH SETUP", px + 26, py + 29.5, { size: 18, weight: 900, font: FONT, align: "left", color: "#ffd54f", line: INK, width: 2.5 });
+
+    if (ui.padCount > 0) {
+      drawGamepadBadge(ctx, px + pw - 122, py + 15, 28, ui.padCount);
+    }
+    drawButton(ctx, {
+      id: "setup_back",
+      x: px + pw - 114, y: py + 15, w: 98, h: 28,
+      label: "← BACK",
+      style: "glass",
+      hover: hover === "setup_back",
+      radius: 10, fontSize: 11.5
+    });
+
+    const ix = px + 24;
+    const iw = pw - 48; // 752
+
+    // 1. PLAYERS Row
+    FX.text(ctx, "PLAYERS & MODE", ix + 2, py + 66, { size: 10, weight: 900, font: FONT, align: "left", color: "#94a3b8" });
+    const pOpts = [
+      { id: "setup_p_1p",      val: "1p",      label: "1P VS CPU",        sub: "Classic Solo Match" },
+      { id: "setup_p_2p_pass", val: "2p_pass", label: "2P PASS & PLAY",   sub: "Take Turns Batting" },
+      { id: "setup_p_2p_sim",  val: "2p_sim",  label: "2P HEAD-TO-HEAD",  sub: "2 Controllers or KB+Pad" }
+    ];
+    const pW = Math.floor((iw - 24) / 3);
+    for (let i = 0; i < pOpts.length; i++) {
+      const opt = pOpts[i];
+      const on = setup.players === opt.val;
+      drawButton(ctx, {
+        id: opt.id,
+        x: ix + i * (pW + 12), y: py + 76, w: pW, h: 48,
+        label: opt.label,
+        sub: opt.sub,
+        style: on ? "chipOn" : "glass",
+        active: on,
+        hover: hover === opt.id,
+        radius: 11, fontSize: 13.5
+      });
+    }
+
+    // 2. INNINGS & MERCY Row
+    FX.text(ctx, "INNINGS & MERCY RULE", ix + 2, py + 140, { size: 10, weight: 900, font: FONT, align: "left", color: "#94a3b8" });
+    const innOpts = [
+      { id: "setup_inn_3", val: 3, label: "3 INNINGS" },
+      { id: "setup_inn_5", val: 5, label: "5 INNINGS" },
+      { id: "setup_inn_9", val: 9, label: "9 INNINGS" }
+    ];
+    const innW = 136;
+    for (let i = 0; i < innOpts.length; i++) {
+      const opt = innOpts[i];
+      const on = Number(setup.innings) === opt.val;
+      drawButton(ctx, {
+        id: opt.id,
+        x: ix + i * (innW + 10), y: py + 150, w: innW, h: 38,
+        label: opt.label,
+        style: on ? "chipOn" : "glass",
+        active: on,
+        hover: hover === opt.id,
+        radius: 10, fontSize: 12.5
+      });
+    }
+    const mercyX = ix + 3 * (innW + 10) + 6;
+    const mercyW = ix + iw - mercyX;
+    const mercyOn = Boolean(setup.mercyRule);
+    drawButton(ctx, {
+      id: "setup_mercy",
+      x: mercyX, y: py + 150, w: mercyW, h: 38,
+      label: mercyOn ? "MERCY RULE: ON (10+ RUNS)" : "MERCY RULE: OFF",
+      style: mercyOn ? "primary" : "glass",
+      active: mercyOn,
+      hover: hover === "setup_mercy",
+      radius: 10, fontSize: 12
+    });
+
+    // 3. BALLPARK Grid (4 rich visual cards)
+    FX.text(ctx, "SELECT BALLPARK", ix + 2, py + 205, { size: 10, weight: 900, font: FONT, align: "left", color: "#94a3b8" });
+    const cardW = Math.floor((iw - 36) / 4); // 179
+    const cardH = 166;
+    const cardY = py + 216;
+    for (let i = 0; i < Math.min(4, parks.length); i++) {
+      const pk = parks[i];
+      const bid = "setup_park_" + pk.id;
+      const cx = ix + i * (cardW + 12);
+      const unlocked = isParkUnlocked(pk.id, ui);
+      const selected = setup.ballpark === pk.id;
+      const isHov = hover === bid;
+      buttons.push({ id: bid, x: cx, y: cardY, w: cardW, h: cardH });
+
+      ctx.save();
+      if (!unlocked) ctx.globalAlpha = 0.72;
+      if (selected || (isHov && unlocked)) {
+        FX.glow(ctx, cx + cardW * 0.5, cardY + cardH * 0.5, cardW * 0.62, selected ? "#ffd54f" : (pk.accent || "#38bdf8"), selected ? 0.30 : 0.20);
+      }
+      FX.box(ctx, cx, cardY, cardW, cardH, 12);
+      FX.ink(
+        ctx,
+        selected ? "rgba(24, 38, 68, 0.96)" : "rgba(13, 21, 40, 0.92)",
+        selected ? 2.6 : (isHov ? 2 : 1.2),
+        selected ? "#ffd54f" : (isHov ? "#ffffff" : "rgba(255,255,255,0.20)")
+      );
+
+      // Mini ballpark preview swatch
+      drawParkMiniSwatch(ctx, pk, cx + 8, cardY + 8, cardW - 16, 68);
+
+      // Park name, dims, wind & subtitle
+      FX.text(ctx, String(pk.name).toUpperCase(), cx + cardW * 0.5, cardY + 90, {
+        size: 11.2, weight: 900, font: FONT, color: selected ? "#ffd54f" : "#f8fafc", fit: cardW - 14
+      });
+      const dimsStr = Array.isArray(pk.dims) ? `${pk.dims[0]} · ${pk.dims[1]} · ${pk.dims[2]}` : "330 · 405 · 330";
+      FX.text(ctx, dimsStr, cx + cardW * 0.5, cardY + 108, { size: 10.5, weight: 900, font: FONT, color: pk.accent || "#93c5fd" });
+
+      // Wind badge pill
+      FX.box(ctx, cx + 14, cardY + 119, cardW - 28, 19, 9.5);
+      ctx.fillStyle = "rgba(255,255,255,0.08)"; ctx.fill();
+      FX.text(ctx, `💨 ${String(pk.windLabel || "CALM").toUpperCase()}`, cx + cardW * 0.5, cardY + 129, {
+        size: 9.2, weight: 900, font: FONT, color: "#cbd5e1", fit: cardW - 36
+      });
+
+      if (unlocked) {
+        FX.text(ctx, selected ? "✓ SELECTED" : (pk.subtitle || ""), cx + cardW * 0.5, cardY + 151, {
+          size: 9.2, weight: selected ? 900 : 700, font: FONT, color: selected ? "#69f0ae" : "#94a3b8", fit: cardW - 14
+        });
+      } else {
+        // Locked overlay pill
+        FX.box(ctx, cx + 6, cardY + 141, cardW - 12, 20, 6);
+        FX.ink(ctx, "rgba(127, 29, 29, 0.92)", 1, "#fca5a5");
+        FX.text(ctx, `🔒 UNLOCK IN LEAGUE (${pk.unlockCost || 150}🪙)`, cx + cardW * 0.5, cardY + 151.5, {
+          size: 8.6, weight: 900, font: FONT, color: "#fef08a", fit: cardW - 18
+        });
+      }
+      ctx.restore();
+    }
+
+    // 4. Big Bottom PLAY BALL! CTA
+    drawButton(ctx, {
+      id: "setup_start",
+      x: 480 - 185, y: py + ph - 64, w: 370, h: 48,
+      label: "⚾ PLAY BALL!",
+      style: "gold",
+      hover: hover === "setup_start",
+      radius: 14, fontSize: 19
+    });
+    ctx.restore();
+  }
+
+  /** Phase 4: Diamond League Hub (`ui.screen === "league"`). */
+  function drawLeagueHub(ctx, s, ui, t) {
+    const v = FX.view;
+    const hover = ui.hoverBtn || null;
+    const youColors = getTeamColors(s, ui);
+    const D = getData();
+    const lg = ui.league || (root.GF_LEAGUE && root.GF_LEAGUE.load ? root.GF_LEAGUE.load() : null) || {
+      tierIdx: 0, seasonNum: 1, coins: 0, xp: 0, titles: 0,
+      unlockedParks: ["slug_city", "sandlot"],
+      standings: [], schedule: [], gameIdx: 0, seasonComplete: false, champion: false, upgradesBought: {}
+    };
+    const tiers = (D.league && D.league.tiers) || [{ id: "rookie", name: "ROOKIE LEAGUE", games: 6 }];
+    const tier = tiers[FX.clamp(lg.tierIdx || 0, 0, tiers.length - 1)] || tiers[0];
+    const rivals = (D.league && D.league.rivals) || [];
+    const upgrades = (D.league && D.league.upgrades) || [
+      { id: "power", name: "TEAM POWER +3", stat: "power", amount: 3, cost: 120 },
+      { id: "contact", name: "TEAM CONTACT +3", stat: "contact", amount: 3, cost: 120 },
+      { id: "speed", name: "TEAM SPEED +3", stat: "speed", amount: 3, cost: 100 },
+      { id: "pitching", name: "PITCH CONTROL +4", stat: "control", amount: 4, cost: 130 }
+    ];
+    const coins = Number(lg.coins) || 0;
+    const titles = Number(lg.titles) || 0;
+
+    ctx.save();
+    ctx.fillStyle = "rgba(5, 10, 24, 0.76)";
+    ctx.fillRect(v.x, v.y, v.w, v.h);
+
+    // Main 2-Column Broadcast League Panel (x=36, y=28, w=888, h=484)
+    const px = 36, py = 28, pw = 888, ph = 484;
+    FX.box(ctx, px, py, pw, ph, 20);
+    FX.ink(ctx, "rgba(8, 15, 30, 0.96)", 2.2, "rgba(105, 240, 174, 0.58)");
+
+    // Header Bar
+    FX.box(ctx, px + 8, py + 8, pw - 16, 42, 12);
+    ctx.fillStyle = FX.fade(ctx, px, py + 8, px + pw, py + 8, ["#064e3b", "#0f3d56", "#0f172a"]);
+    ctx.fill();
+
+    // Tier & Season Pill
+    const tierCol = lg.tierIdx === 2 ? "#ffd54f" : (lg.tierIdx === 1 ? "#38bdf8" : "#69f0ae");
+    FX.box(ctx, px + 16, py + 15, 316, 28, 14);
+    FX.ink(ctx, "rgba(6, 16, 30, 0.88)", 1.3, tierCol);
+    FX.text(ctx, `💎 ${String(tier.name || "ROOKIE LEAGUE").toUpperCase()} · SEASON ${lg.seasonNum || 1}`, px + 174, py + 29.5, {
+      size: 12, weight: 900, font: FONT, color: tierCol, fit: 298
+    });
+
+    // Coins Pill
+    FX.box(ctx, px + 344, py + 15, 134, 28, 14);
+    FX.ink(ctx, "rgba(42, 28, 4, 0.90)", 1.3, "#ffd54f");
+    FX.text(ctx, `🪙 ${coins}`, px + 411, py + 29.5, { size: 13.5, weight: 900, font: FONT, color: "#fef08a", fit: 118 });
+
+    // Titles Pill
+    FX.box(ctx, px + 488, py + 15, 118, 28, 14);
+    FX.ink(ctx, "rgba(24, 34, 62, 0.90)", 1.3, "#38bdf8");
+    FX.text(ctx, `🏆 ${titles} ${titles === 1 ? "TITLE" : "TITLES"}`, px + 547, py + 29.5, { size: 12, weight: 900, font: FONT, color: "#bae6fd", fit: 104 });
+
+    // Back Button
+    drawButton(ctx, {
+      id: "league_back",
+      x: px + pw - 114, y: py + 15, w: 98, h: 28,
+      label: "← BACK",
+      style: "glass",
+      hover: hover === "league_back",
+      radius: 10, fontSize: 11.5
+    });
+
+    // =====================================================================
+    // LEFT COLUMN (x = 50, w = 436): STANDINGS + NEXT GAME / SEASON RESULT
+    // =====================================================================
+    const lx = px + 14, lw = 436;
+
+    // 1. Standings Table (y = 88, h = 248)
+    const stY = py + 60, stH = 248;
+    FX.box(ctx, lx, stY, lw, stH, 12);
+    FX.ink(ctx, "rgba(14, 23, 44, 0.92)", 1.3, "rgba(255,255,255,0.16)");
+
+    FX.box(ctx, lx + 2, stY + 2, lw - 4, 28, 10);
+    ctx.fillStyle = "rgba(255,255,255,0.07)"; ctx.fill();
+    FX.text(ctx, "STANDINGS", lx + 14, stY + 16.5, { size: 11, weight: 900, font: FONT, align: "left", color: "#ffd54f" });
+    FX.text(ctx, "W", lx + 306, stY + 16.5, { size: 10.5, weight: 900, font: FONT, color: "#94a3b8" });
+    FX.text(ctx, "L", lx + 350, stY + 16.5, { size: 10.5, weight: 900, font: FONT, color: "#94a3b8" });
+    FX.text(ctx, "DIFF", lx + 402, stY + 16.5, { size: 10.5, weight: 900, font: FONT, color: "#94a3b8" });
+
+    const standings = Array.isArray(lg.standings) ? lg.standings : [];
+    const rowH = 34;
+    let userRank = 1;
+    for (let i = 0; i < Math.min(6, standings.length); i++) {
+      const row = standings[i];
+      if (row.isUser) userRank = i + 1;
+      const ry = stY + 34 + i * rowH;
+      const isUser = Boolean(row.isUser);
+      const rv = !isUser && row.rivalIdx >= 0 ? rivals[row.rivalIdx] : null;
+      const dotCol = isUser ? youColors[0] : ((rv && rv.colors && rv.colors[0]) || CPU[0]);
+
+      FX.box(ctx, lx + 8, ry + 2, lw - 16, rowH - 5, 7);
+      if (isUser) {
+        FX.ink(ctx, FX.fade(ctx, lx, ry, lx + lw, ry, ["rgba(29, 99, 220, 0.42)", "rgba(217, 119, 6, 0.28)"]), 1.4, "#ffd54f");
+      } else {
+        ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.045)" : "rgba(255,255,255,0.02)";
+        ctx.fill();
+      }
+
+      FX.text(ctx, `#${i + 1}`, lx + 24, ry + rowH * 0.5, { size: 12, weight: 900, font: FONT, color: i === 0 ? "#ffd54f" : "#94a3b8" });
+      FX.disc(ctx, lx + 46, ry + rowH * 0.5, 5.2);
+      FX.ink(ctx, dotCol, 1, "#ffffff");
+      FX.text(ctx, String(row.name || row.short || "TEAM").toUpperCase(), lx + 60, ry + rowH * 0.5, {
+        size: 12, weight: 900, font: FONT, align: "left", color: isUser ? "#fef08a" : "#f1f5f9", fit: 222
+      });
+      const diff = (row.rf || 0) - (row.ra || 0);
+      const diffStr = diff > 0 ? `+${diff}` : String(diff);
+      FX.text(ctx, String(row.w || 0), lx + 306, ry + rowH * 0.5, { size: 13.5, weight: 900, font: FONT, color: "#69f0ae" });
+      FX.text(ctx, String(row.l || 0), lx + 350, ry + rowH * 0.5, { size: 13.5, weight: 900, font: FONT, color: "#f87171" });
+      FX.text(ctx, diffStr, lx + 402, ry + rowH * 0.5, { size: 12.5, weight: 900, font: FONT, color: diff > 0 ? "#93c5fd" : (diff < 0 ? "#fca5a5" : "#94a3b8") });
+    }
+
+    // 2. NEXT GAME / SEASON COMPLETE Card (bottom-left, y = 346, h = 152)
+    const ngY = stY + stH + 10;
+    const ngH = (py + ph - 14) - ngY;
+    FX.box(ctx, lx, ngY, lw, ngH, 12);
+    FX.ink(ctx, "rgba(14, 23, 44, 0.94)", 1.5, lg.seasonComplete ? "#ffd54f" : "rgba(56, 189, 248, 0.45)");
+
+    if (lg.seasonComplete) {
+      const champ = Boolean(lg.champion);
+      if (champ) FX.glow(ctx, lx + lw * 0.5, ngY + 42, 130, "#ffd54f", 0.24);
+      FX.text(ctx, champ ? "🏆 LEAGUE CHAMPION!" : `SEASON COMPLETE — RANK #${userRank}`, lx + lw * 0.5, ngY + 34, {
+        size: 20, weight: 900, font: FONT, color: champ ? "#ffd54f" : "#38bdf8", line: INK, width: 3, fit: lw - 24
+      });
+      const promoMsg = champ && (lg.tierIdx || 0) < tiers.length - 1
+        ? `Promoted to ${String(tiers[(lg.tierIdx || 0) + 1].name).toUpperCase()}!`
+        : (champ ? "Defend your Legend League crown!" : "Train your roster & run it back next season!");
+      FX.text(ctx, promoMsg, lx + lw * 0.5, ngY + 64, { size: 12, weight: 700, font: FONT, color: "#cbd5e1", fit: lw - 28 });
+
+      drawButton(ctx, {
+        id: "league_next_season",
+        x: lx + 16, y: ngY + ngH - 58, w: lw - 32, h: 46,
+        label: "NEXT SEASON →",
+        style: champ ? "gold" : "primary",
+        hover: hover === "league_next_season",
+        radius: 12, fontSize: 16.5
+      });
+    } else {
+      const next = (root.GF_LEAGUE && root.GF_LEAGUE.getNextMatch) ? root.GF_LEAGUE.getNextMatch(lg) : null;
+      const gNum = next ? next.gameNum : ((lg.gameIdx || 0) + 1);
+      const gTot = next ? next.totalGames : ((lg.schedule && lg.schedule.length) || tier.games || 6);
+      const rival = (next && next.rival) || rivals[0] || { name: "Metro Meteors", short: "MET", colors: CPU };
+      const pk = (next && next.park) || getBallparkById("slug_city");
+      const rCols = Array.isArray(rival.colors) ? rival.colors : CPU;
+
+      FX.text(ctx, `NEXT MATCH  ·  GAME ${gNum} OF ${gTot}`, lx + 16, ngY + 20, { size: 10.5, weight: 900, font: FONT, align: "left", color: "#38bdf8" });
+
+      // Rival Jersey Swatch + Matchup Info
+      FX.box(ctx, lx + 16, ngY + 34, 46, 46, 10);
+      FX.ink(ctx, rCols[0], 1.8, rCols[3] || "#ffffff");
+      FX.text(ctx, String(rival.short || "CPU").toUpperCase(), lx + 39, ngY + 57.5, { size: 13.5, weight: 900, font: FONT, color: "#ffffff", line: INK, width: 2.2 });
+
+      FX.text(ctx, `vs ${String(rival.name || "RIVAL").toUpperCase()}`, lx + 74, ngY + 47, {
+        size: 16, weight: 900, font: FONT, align: "left", color: "#ffffff", fit: lw - 92
+      });
+      FX.text(ctx, `@ ${String(pk.name || "SLUG CITY PARK").toUpperCase()} · ${String(pk.windLabel || "CALM").toUpperCase()}`, lx + 74, ngY + 69, {
+        size: 11, weight: 800, font: FONT, align: "left", color: pk.accent || "#ffe082", fit: lw - 92
+      });
+
+      drawButton(ctx, {
+        id: "league_play",
+        x: lx + 16, y: ngY + ngH - 56, w: lw - 32, h: 44,
+        label: "⚾ PLAY MATCH",
+        style: "gold",
+        hover: hover === "league_play",
+        radius: 12, fontSize: 16.5
+      });
+    }
+
+    // =====================================================================
+    // RIGHT COLUMN (x = 498, w = 412): TEAM TRAINING SHOP + BALLPARK UNLOCKS
+    // =====================================================================
+    const rx = lx + lw + 12;
+    const rw = (px + pw - 14) - rx; // 412
+
+    // 1. TEAM TRAINING SHOP (y = 88, h = 248)
+    FX.box(ctx, rx, stY, rw, stH, 12);
+    FX.ink(ctx, "rgba(14, 23, 44, 0.92)", 1.3, "rgba(255,255,255,0.16)");
+    FX.box(ctx, rx + 2, stY + 2, rw - 4, 28, 10);
+    ctx.fillStyle = "rgba(255,255,255,0.07)"; ctx.fill();
+    FX.text(ctx, "⚡ TEAM TRAINING SHOP", rx + 14, stY + 16.5, { size: 11, weight: 900, font: FONT, align: "left", color: "#ffd54f" });
+    FX.text(ctx, "PERMANENT ROSTER BOOSTS", rx + rw - 12, stY + 16.5, { size: 9, weight: 800, font: FONT, align: "right", color: "#94a3b8" });
+
+    const upgColors = { power: "#ff9800", contact: "#38bdf8", speed: "#69f0ae", pitching: "#c084fc" };
+    for (let i = 0; i < Math.min(4, upgrades.length); i++) {
+      const up = upgrades[i];
+      const uy = stY + 36 + i * 51;
+      const uh = 45;
+      const lvl = (lg.upgradesBought && lg.upgradesBought[up.id]) || 0;
+      const canBuy = coins >= up.cost;
+      const bid = "league_upg_" + up.id;
+      const accent = upgColors[up.id] || "#ffd54f";
+
+      FX.box(ctx, rx + 10, uy, rw - 20, uh, 9);
+      FX.ink(ctx, "rgba(255,255,255,0.05)", 1.1, "rgba(255,255,255,0.12)");
+      FX.box(ctx, rx + 14, uy + 7, 4, uh - 14, 2);
+      ctx.fillStyle = accent; ctx.fill();
+
+      FX.text(ctx, String(up.name).toUpperCase(), rx + 26, uy + 16, { size: 12, weight: 900, font: FONT, align: "left", color: "#f8fafc", fit: 204 });
+      FX.text(ctx, `LV ${lvl}  ·  COST 🪙 ${up.cost}`, rx + 26, uy + 33, { size: 10, weight: 800, font: FONT, align: "left", color: canBuy ? "#fde047" : "#94a3b8" });
+
+      drawButton(ctx, {
+        id: bid,
+        x: rx + rw - 98, y: uy + 7, w: 80, h: 31,
+        label: `BUY ${up.cost}`,
+        style: "primary",
+        disabled: !canBuy,
+        hover: hover === bid,
+        radius: 8, fontSize: 11
+      });
+    }
+
+    // 2. BALLPARK UNLOCKS (bottom-right, y = 346, h = 152)
+    FX.box(ctx, rx, ngY, rw, ngH, 12);
+    FX.ink(ctx, "rgba(14, 23, 44, 0.92)", 1.3, "rgba(255,255,255,0.16)");
+    FX.box(ctx, rx + 2, ngY + 2, rw - 4, 26, 10);
+    ctx.fillStyle = "rgba(255,255,255,0.07)"; ctx.fill();
+    FX.text(ctx, "🏟️ BALLPARK UNLOCKS", rx + 14, ngY + 15.5, { size: 11, weight: 900, font: FONT, align: "left", color: "#38bdf8" });
+
+    const unlockableIds = ["harbor", "dome"];
+    for (let i = 0; i < unlockableIds.length; i++) {
+      const pk = getBallparkById(unlockableIds[i]);
+      const by = ngY + 34 + i * 56;
+      const bh = 50;
+      const unlocked = isParkUnlocked(pk.id, { league: lg });
+      const cost = pk.unlockCost || (pk.id === "dome" ? 250 : 150);
+      const canBuy = !unlocked && coins >= cost;
+      const bid = "league_park_" + pk.id;
+
+      FX.box(ctx, rx + 10, by, rw - 20, bh, 9);
+      FX.ink(ctx, "rgba(255,255,255,0.05)", 1.1, unlocked ? "rgba(105, 240, 174, 0.45)" : "rgba(255,255,255,0.14)");
+      drawParkMiniSwatch(ctx, pk, rx + 16, by + 6, 54, bh - 12);
+
+      FX.text(ctx, String(pk.name).toUpperCase(), rx + 78, by + 18, { size: 11.5, weight: 900, font: FONT, align: "left", color: "#f8fafc", fit: 196 });
+      FX.text(ctx, `${pk.windLabel || ""} · ${Array.isArray(pk.dims) ? pk.dims.join("/") : ""}`, rx + 78, by + 35, { size: 9.5, weight: 700, font: FONT, align: "left", color: pk.accent || "#94a3b8", fit: 196 });
+
+      if (unlocked) {
+        FX.box(ctx, rx + rw - 110, by + 11, 92, 28, 8);
+        FX.ink(ctx, "rgba(6, 78, 59, 0.90)", 1.2, "#69f0ae");
+        FX.text(ctx, "✓ UNLOCKED", rx + rw - 64, by + 25.5, { size: 10, weight: 900, font: FONT, color: "#b9f6ca" });
+      } else {
+        drawButton(ctx, {
+          id: bid,
+          x: rx + rw - 110, y: by + 10, w: 92, h: 30,
+          label: `UNLOCK ${cost}🪙`,
+          style: "gold",
+          disabled: !canBuy,
+          hover: hover === bid,
+          radius: 8, fontSize: 10
+        });
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Phase 4: 2P Pass-and-Play Handoff Modal Overlay (`s.phase === "handoff" && s.handoff`). */
+  function drawHandoffOverlay(ctx, s, ui, t) {
+    const v = FX.view;
+    const hover = ui.hoverBtn || null;
+    const h = s.handoff || { nextPlayer: 1, title: "PASS TO PLAYER 2", subtitle: "UP TO BAT!" };
+    const nextIdx = h.nextPlayer === 0 ? 0 : 1;
+    const teamCols = nextIdx === 0 ? getTeamColors(s, ui) : getOpponentColors(s, ui);
+    const sc0 = s.score ? s.score[0] : 0;
+    const sc1 = s.score ? s.score[1] : 0;
+    const lbl0 = getTeamLabel(s, 0);
+    const lbl1 = getTeamLabel(s, 1);
+    const halfTxt = s.half === "bottom" ? `BOT ${s.inning || 1}` : `TOP ${s.inning || 1}`;
+    const pulse = FX.view.calm ? 1 : (0.76 + 0.24 * Math.sin(t * 7));
+
+    ctx.save();
+    ctx.fillStyle = "rgba(4, 9, 22, 0.82)";
+    ctx.fillRect(v.x, v.y, v.w, v.h);
+
+    const mx = 200, my = 128, mw = 560, mh = 308;
+    FX.glow(ctx, 480, my + mh * 0.5, 240, teamCols[0], 0.28 * pulse);
+    FX.box(ctx, mx, my, mw, mh, 22);
+    FX.ink(ctx, "rgba(9, 16, 34, 0.97)", 2.8, teamCols[3] || "#ffd54f");
+
+    // Top badge
+    FX.box(ctx, 480 - 108, my + 22, 216, 26, 13);
+    FX.ink(ctx, teamCols[0], 1.3, "#ffffff");
+    FX.text(ctx, `2P PASS & PLAY · ${halfTxt}`, 480, my + 35.5, { size: 11.5, weight: 900, font: FONT, color: "#ffffff" });
+
+    // Main Title & Subtitle
+    FX.text(ctx, String(h.title || "PASS CONTROLLER").toUpperCase(), 480, my + 98, {
+      size: 36, weight: 900, font: FONT, color: "#ffd54f", line: INK, width: 6, fit: mw - 44
+    });
+    FX.text(ctx, String(h.subtitle || "TAP OR PRESS READY").toUpperCase(), 480, my + 138, {
+      size: 13.5, weight: 900, font: FONT, color: "#cbd5e1", fit: mw - 48
+    });
+
+    // Current Scoreboard Strip
+    FX.box(ctx, mx + 72, my + 162, mw - 144, 48, 12);
+    FX.ink(ctx, "rgba(255,255,255,0.06)", 1.3, "rgba(255,255,255,0.20)");
+    FX.text(ctx, `${lbl0}   ${sc0}   —   ${sc1}   ${lbl1}`, 480, my + 186.5, {
+      size: 23, weight: 900, font: FONT, color: "#ffffff", line: INK, width: 3
+    });
+
+    // Big READY! Button
+    drawButton(ctx, {
+      id: "handoff_ready",
+      x: 480 - 142, y: my + 230, w: 284, h: 54,
+      label: "READY!",
+      style: "primary",
+      hover: hover === "handoff_ready",
+      radius: 15, fontSize: 21
+    });
+    ctx.restore();
   }
 
   function drawGameOver(ctx, s, ui) {
     const v = FX.view;
     const hover = ui.hoverBtn || null;
     const youColors = getTeamColors(s, ui);
+    const oppColors = getOpponentColors(s, ui);
+
+    // ---- A. HOME RUN DERBY FINAL CARD ----
+    if (s.mode === "derby") {
+      const db = s.derby || { score: 0, hrs: 0, bestStreak: 0, longestHr: 0, totalDist: 0 };
+      const ls = ui.lifetimeStats || {};
+      const isNewBest = Boolean(ui.derbyNewBest || (db.score > 0 && db.score >= (ls.derbyBest || 0)));
+
+      const derbyKey = `derby_${db.score}_${db.hrs}`;
+      if (db.hrs > 0 && look.winConfettiKey !== derbyKey) {
+        look.winConfettiKey = derbyKey;
+        if (isNewBest && FX.trophyFireworks) FX.trophyFireworks(480, 82);
+        else FX.fireworks(480, 86);
+      }
+
+      ctx.fillStyle = "rgba(5, 9, 20, 0.78)";
+      ctx.fillRect(v.x, v.y, v.w, v.h);
+
+      const cx = 145, cy = 58, cw = 670, ch = 458;
+      FX.box(ctx, cx, cy, cw, ch, 22);
+      FX.ink(ctx, "rgba(12, 10, 26, 0.96)", 2.6, "#ff9800");
+
+      FX.glow(ctx, 480, cy + 58, 210, "#ff6d00", 0.24);
+      FX.text(ctx, "🔥 HOME RUN DERBY FINAL", 480, cy + 48, { size: 36, weight: 900, font: FONT, color: "#ffd54f", line: INK, width: 6, fit: cw - 40 });
+
+      if (isNewBest) {
+        FX.box(ctx, 480 - 114, cy + 78, 228, 26, 13);
+        FX.ink(ctx, FX.fade(ctx, 366, cy + 78, 594, cy + 78, ["#ea580c", "#d97706", "#c026d3"]), 1.4, "#fef08a");
+        FX.text(ctx, "★ NEW HIGH SCORE! ★", 480, cy + 91.5, { size: 12.5, weight: 900, font: FONT, color: "#fffbeb" });
+      } else {
+        FX.text(ctx, `ALL-TIME BEST: ${ls.derbyBest || db.score} PTS`, 480, cy + 90, { size: 13, weight: 900, font: FONT, color: "#94a3b8" });
+      }
+
+      // Hero Score Block
+      FX.box(ctx, cx + 155, cy + 116, cw - 310, 88, 16);
+      FX.ink(ctx, "rgba(255, 152, 0, 0.14)", 1.6, "rgba(255, 213, 79, 0.55)");
+      FX.text(ctx, "FINAL SCORE", 480, cy + 137, { size: 11, weight: 900, font: FONT, color: "#fdba74" });
+      FX.text(ctx, String(db.score || 0), 480, cy + 174, { size: 46, weight: 900, font: FONT, color: "#ffffff", line: INK, width: 5 });
+
+      // 4 Derby Stat Cards
+      const statTiles = [
+        ["TOTAL HRS", String(db.hrs || 0), "#ffd54f"],
+        ["BEST STREAK", String(db.bestStreak || 0), "#ff6d00"],
+        ["LONGEST BOMB", db.longestHr > 0 ? `${Math.round(db.longestHr)} FT` : "--", "#00e5ff"],
+        ["TOTAL DIST", db.totalDist > 0 ? `${Math.round(db.totalDist)} FT` : "--", "#69f0ae"]
+      ];
+      const tx = cx + 32, tw = cw - 64;
+      const tileW = (tw - 30) / 4;
+      const tileY = cy + 226;
+      for (let i = 0; i < statTiles.length; i++) {
+        const hx = tx + i * (tileW + 10);
+        FX.box(ctx, hx, tileY, tileW, 84, 12);
+        FX.ink(ctx, "rgba(255,255,255,0.05)", 1.2, "rgba(255,255,255,0.16)");
+        FX.text(ctx, statTiles[i][0], hx + tileW * 0.5, tileY + 24, { size: 10, weight: 900, font: FONT, color: "#94a3b8" });
+        FX.text(ctx, statTiles[i][1], hx + tileW * 0.5, tileY + 56, { size: 22, weight: 900, font: FONT, color: statTiles[i][2], fit: tileW - 14 });
+      }
+
+      // Action Buttons: PLAY AGAIN & MAIN MENU
+      const btnY = cy + ch - 76;
+      drawButton(ctx, {
+        id: "play_again",
+        x: 480 - 252, y: btnY, w: 240, h: 50,
+        label: "PLAY AGAIN",
+        style: "gold",
+        hover: hover === "play_again",
+        radius: 14, fontSize: 17
+      });
+      drawButton(ctx, {
+        id: "go_title",
+        x: 480 + 12, y: btnY, w: 240, h: 50,
+        label: "MAIN MENU",
+        style: "glass",
+        hover: hover === "go_title",
+        radius: 14, fontSize: 16
+      });
+      return;
+    }
+
+    // ---- B. STANDARD, DIAMOND LEAGUE, OR 2P VERSUS BOX SCORE ----
     const sc0 = s.score ? s.score[0] : 0;
     const sc1 = s.score ? s.score[1] : 0;
-    const youWin = sc0 > sc1, tie = sc0 === sc1;
-    const col = youWin ? "#69f0ae" : tie ? "#ffd54f" : "#ff6b6b";
+    const team0Win = sc0 > sc1, tie = sc0 === sc1;
+    const lbl0 = getTeamLabel(s, 0);
+    const lbl1 = getTeamLabel(s, 1);
+    const isLeague = s.mode === "league";
+    const reward = isLeague ? (ui.leagueReward || (ui.league && ui.league.lastReward) || null) : null;
+    const isChampWin = Boolean(reward && reward.champion);
+    const col = s.isMultiplayer
+      ? (team0Win ? (youColors[3] || "#69f0ae") : (tie ? "#ffd54f" : (oppColors[3] || "#ff758f")))
+      : (team0Win ? "#69f0ae" : tie ? "#ffd54f" : "#ff6b6b");
 
-    // Trigger celebratory fireworks once when YOU win!
-    const winKey = `win_${sc0}_${sc1}_${s.inning}`;
-    if (youWin && look.winConfettiKey !== winKey) {
+    const winKey = `win_${sc0}_${sc1}_${s.inning}_${isChampWin ? 1 : 0}`;
+    if ((team0Win || s.isMultiplayer) && !tie && look.winConfettiKey !== winKey) {
       look.winConfettiKey = winKey;
-      FX.fireworks(480, 86);
+      if (isChampWin && FX.trophyFireworks) FX.trophyFireworks(480, 82);
+      else FX.fireworks(480, 86);
     }
 
     ctx.fillStyle = "rgba(5, 9, 20, 0.74)";
     ctx.fillRect(v.x, v.y, v.w, v.h);
 
-    // Main ESPN Broadcast Box Score Card
-    const cx = 130, cy = 62, cw = 700, ch = 466;
+    const cx = 130, cy = isLeague && reward ? 48 : 62, cw = 700, ch = isLeague && reward ? 454 : 466;
     FX.box(ctx, cx, cy, cw, ch, 22);
-    FX.ink(ctx, "rgba(9, 16, 32, 0.94)", 2.5, col);
+    FX.ink(ctx, "rgba(9, 16, 32, 0.95)", 2.5, isChampWin ? "#ffd54f" : col);
 
-    // Winner Banner Header
-    FX.glow(ctx, 480, cy + 56, 200, col, 0.22);
-    const titleStr = youWin ? "🏆 YOU WIN!" : tie ? "TIE BALLGAME" : "CPU WINS";
-    FX.text(ctx, titleStr, 480, cy + 50, { size: 48, weight: 900, font: FONT, color: col, line: INK, width: 7 });
-    FX.text(ctx, `FINAL SCORE  ·  YOU ${sc0}  —  ${sc1} CPU`, 480, cy + 92, { size: 15, weight: 900, font: FONT, color: "#cbd5e1" });
+    FX.glow(ctx, 480, cy + 52, 200, isChampWin ? "#ffd54f" : col, 0.22);
+    let titleStr = team0Win ? "🏆 YOU WIN!" : tie ? "TIE BALLGAME" : `${lbl1} WINS`;
+    if (s.isMultiplayer) {
+      titleStr = team0Win ? `🏆 ${lbl0} WINS!` : tie ? "TIE BALLGAME" : `🏆 ${lbl1} WINS!`;
+    } else if (isChampWin) {
+      titleStr = "🏆 LEAGUE CHAMPIONS!";
+    }
+    FX.text(ctx, titleStr, 480, cy + 46, { size: 44, weight: 900, font: FONT, color: isChampWin ? "#ffd54f" : col, line: INK, width: 7, fit: cw - 48 });
+    FX.text(ctx, `FINAL SCORE  ·  ${lbl0} ${sc0}  —  ${sc1} ${lbl1}`, 480, cy + 86, { size: 15, weight: 900, font: FONT, color: "#cbd5e1" });
 
     // ESPN-Style Inning-by-Inning Line Score Table
     const st = s.stats || {};
@@ -4781,17 +6137,16 @@
       ? st.inningRuns
       : [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0]];
     const D = getData();
-    const numInns = Math.max(D.innings || 5, ir[0].length, ir[1].length);
+    const numInns = Math.max(s.maxInnings || D.innings || 5, ir[0].length, ir[1].length);
     const youH = Array.isArray(st.hits) ? (st.hits[0] || 0) : (st.hits || 0);
     const cpuH = Array.isArray(st.hits) ? (st.hits[1] || 0) : (st.cpuHits !== undefined ? st.cpuHits : "—");
     const youHR = Array.isArray(st.hrs) ? (st.hrs[0] || 0) : (st.hrs || 0);
     const cpuHR = Array.isArray(st.hrs) ? (st.hrs[1] || 0) : (st.cpuHrs !== undefined ? st.cpuHrs : "—");
 
-    const tx = cx + 32, ty = cy + 120, tw = cw - 64, th = 128;
+    const tx = cx + 32, ty = cy + 110, tw = cw - 64, th = 126;
     FX.box(ctx, tx, ty, tw, th, 12);
     FX.ink(ctx, "rgba(15, 23, 42, 0.92)", 1.4, "rgba(255,255,255,0.22)");
 
-    // Table header bar
     ctx.fillStyle = "rgba(255,255,255,0.08)";
     ctx.fillRect(tx + 2, ty + 2, tw - 4, 34);
 
@@ -4802,10 +6157,9 @@
 
     FX.text(ctx, "TEAM", tx + 18, ty + 19, { size: 11.5, weight: 900, font: FONT, align: "left", color: "#94a3b8" });
     for (let i = 0; i < numInns; i++) {
-      FX.text(ctx, String(i + 1), tx + teamColW + innColW * (i + 0.5), ty + 19, { size: 12, weight: 900, font: FONT, color: "#94a3b8" });
+      FX.text(ctx, String(i + 1), tx + teamColW + innColW * (i + 0.5), ty + 19, { size: 11.5, weight: 900, font: FONT, color: "#94a3b8" });
     }
     const rX = tx + teamColW + innAreaW + 10;
-    // Vertical divider before R H HR
     ctx.strokeStyle = "rgba(255,255,255,0.22)";
     ctx.beginPath(); ctx.moveTo(rX - 4, ty + 8); ctx.lineTo(rX - 4, ty + th - 8); ctx.stroke();
 
@@ -4813,31 +6167,30 @@
     FX.text(ctx, "H", rX + totColW * 1.5, ty + 19, { size: 12.5, weight: 900, font: FONT, color: "#e2e8f0" });
     FX.text(ctx, "HR", rX + totColW * 2.5, ty + 19, { size: 12.5, weight: 900, font: FONT, color: "#00e5ff" });
 
-    // Team rows (YOU uses custom team palette!)
     const rows = [
-      { label: "YOU", color: youColors[0], textCol: youColors[3] || "#93c5fd", runs: ir[0], totalR: sc0, h: youH, hr: youHR },
-      { label: "CPU", color: CPU[0], textCol: "#fca5a5", runs: ir[1], totalR: sc1, h: cpuH, hr: cpuHR }
+      { label: lbl0, color: youColors[0], runs: ir[0], totalR: sc0, h: youH, hr: youHR },
+      { label: lbl1, color: oppColors[0], runs: ir[1], totalR: sc1, h: cpuH, hr: cpuHR }
     ];
     for (let r = 0; r < 2; r++) {
       const row = rows[r];
-      const ry = ty + 38 + r * 44;
+      const ry = ty + 38 + r * 43;
       if (r === 1) {
         ctx.strokeStyle = "rgba(255,255,255,0.10)";
         ctx.beginPath(); ctx.moveTo(tx + 8, ry - 2); ctx.lineTo(tx + tw - 8, ry - 2); ctx.stroke();
       }
-      FX.box(ctx, tx + 10, ry + 5, 76, 32, 6);
+      FX.box(ctx, tx + 10, ry + 5, 76, 31, 6);
       ctx.fillStyle = row.color; ctx.fill();
-      FX.text(ctx, row.label, tx + 48, ry + 21.5, { size: 14, weight: 900, font: FONT, color: "#ffffff" });
+      FX.text(ctx, row.label, tx + 48, ry + 21, { size: 13.5, weight: 900, font: FONT, color: "#ffffff", fit: 68 });
 
       for (let i = 0; i < numInns; i++) {
         const val = row.runs && row.runs[i] !== undefined ? row.runs[i] : "-";
-        FX.text(ctx, String(val), tx + teamColW + innColW * (i + 0.5), ry + 21.5, {
-          size: 16, weight: val > 0 ? 900 : 700, font: FONT, color: val > 0 ? "#ffffff" : "#64748b"
+        FX.text(ctx, String(val), tx + teamColW + innColW * (i + 0.5), ry + 21, {
+          size: numInns > 7 ? 14 : 16, weight: val > 0 ? 900 : 700, font: FONT, color: val > 0 ? "#ffffff" : "#64748b"
         });
       }
-      FX.text(ctx, String(row.totalR), rX + totColW * 0.5, ry + 21.5, { size: 19, weight: 900, font: FONT, color: "#ffd54f" });
-      FX.text(ctx, String(row.h), rX + totColW * 1.5, ry + 21.5, { size: 16, weight: 900, font: FONT, color: "#f8fafc" });
-      FX.text(ctx, String(row.hr), rX + totColW * 2.5, ry + 21.5, { size: 16, weight: 900, font: FONT, color: "#00e5ff" });
+      FX.text(ctx, String(row.totalR), rX + totColW * 0.5, ry + 21, { size: 19, weight: 900, font: FONT, color: "#ffd54f" });
+      FX.text(ctx, String(row.h), rX + totColW * 1.5, ry + 21, { size: 16, weight: 900, font: FONT, color: "#f8fafc" });
+      FX.text(ctx, String(row.hr), rX + totColW * 2.5, ry + 21, { size: 16, weight: 900, font: FONT, color: "#00e5ff" });
     }
 
     // Statcast Game Highlights Strip
@@ -4847,7 +6200,7 @@
     const walks = st.walks !== undefined ? st.walks : (st.bb || 0);
     const ks = st.strikeouts !== undefined ? st.strikeouts : (st.ks || 0);
 
-    const hlY = ty + th + 20;
+    const hlY = ty + th + 16;
     const hlTiles = [
       ["BARRELS", String(barrels), "#00e5ff"],
       ["MAX EXIT VELO", maxEV > 0 ? `${Math.round(maxEV)} MPH` : "--", "#ffd54f"],
@@ -4857,52 +6210,126 @@
     const tileW = (tw - 30) / 4;
     for (let i = 0; i < hlTiles.length; i++) {
       const hx = tx + i * (tileW + 10);
-      FX.box(ctx, hx, hlY, tileW, 64, 10);
+      FX.box(ctx, hx, hlY, tileW, 60, 10);
       FX.ink(ctx, "rgba(255,255,255,0.05)", 1.2, "rgba(255,255,255,0.16)");
-      FX.text(ctx, hlTiles[i][0], hx + tileW * 0.5, hlY + 20, { size: 10, weight: 900, font: FONT, color: "#94a3b8" });
-      FX.text(ctx, hlTiles[i][1], hx + tileW * 0.5, hlY + 44, { size: 18, weight: 900, font: FONT, color: hlTiles[i][2], fit: tileW - 14 });
+      FX.text(ctx, hlTiles[i][0], hx + tileW * 0.5, hlY + 18, { size: 9.8, weight: 900, font: FONT, color: "#94a3b8" });
+      FX.text(ctx, hlTiles[i][1], hx + tileW * 0.5, hlY + 41, { size: 17.5, weight: 900, font: FONT, color: hlTiles[i][2], fit: tileW - 14 });
     }
 
-    // 3 Clickable Action Buttons: PLAY AGAIN [R], BATTING PRACTICE [B], TITLE [T]
-    const btnY = hlY + 86;
-    drawButton(ctx, {
-      id: "rematch",
-      x: tx, y: btnY, w: 222, h: 48,
-      label: "PLAY AGAIN [R]",
-      style: "primary",
-      hover: hover === "rematch",
-      radius: 14, fontSize: 16
-    });
-    drawButton(ctx, {
-      id: "play_bp",
-      x: tx + 236, y: btnY, w: 230, h: 48,
-      label: "BATTING PRACTICE [B]",
-      style: "secondary",
-      hover: hover === "play_bp",
-      radius: 14, fontSize: 15
-    });
-    drawButton(ctx, {
-      id: "go_title",
-      x: tx + 480, y: btnY, w: 156, h: 48,
-      label: "TITLE [T]",
-      style: "glass",
-      hover: hover === "go_title",
-      radius: 14, fontSize: 15
-    });
+    // Diamond League Match Rewards Banner (when s.mode === "league" && reward)
+    let btnY = hlY + 82;
+    if (isLeague && reward) {
+      const rwY = hlY + 72;
+      FX.box(ctx, tx, rwY, tw, 44, 11);
+      FX.ink(ctx, FX.fade(ctx, tx, rwY, tx + tw, rwY, ["rgba(42, 28, 4, 0.92)", "rgba(15, 38, 62, 0.92)", "rgba(42, 28, 4, 0.92)"]), 1.5, "#ffd54f");
+
+      const parts = [
+        `+${reward.coinsEarned || 0} 🪙 COINS`,
+        `+${reward.xpEarned || 0} XP`
+      ];
+      if (reward.shutoutBonus > 0) parts.push(`SHUTOUT +${reward.shutoutBonus}🪙`);
+      if (reward.champBonus > 0) parts.push(`🏆 CHAMP +${reward.champBonus}🪙`);
+      FX.text(ctx, `LEAGUE REWARD  ·  ${parts.join("   |   ")}`, 480, rwY + 22.5, {
+        size: 13.5, weight: 900, font: FONT, color: "#fef08a", fit: tw - 24
+      });
+      btnY = rwY + 58;
+    }
+
+    // Clickable Action Buttons
+    if (isLeague) {
+      drawButton(ctx, {
+        id: "go_league",
+        x: tx, y: btnY, w: 236, h: 48,
+        label: "LEAGUE HUB",
+        style: "gold",
+        hover: hover === "go_league",
+        radius: 14, fontSize: 16
+      });
+      drawButton(ctx, {
+        id: "rematch",
+        x: tx + 250, y: btnY, w: 204, h: 48,
+        label: "NEXT / REMATCH",
+        style: "primary",
+        hover: hover === "rematch",
+        radius: 14, fontSize: 14.5
+      });
+      drawButton(ctx, {
+        id: "go_title",
+        x: tx + 468, y: btnY, w: 168, h: 48,
+        label: "MAIN MENU",
+        style: "glass",
+        hover: hover === "go_title",
+        radius: 14, fontSize: 15
+      });
+    } else if (s.isMultiplayer) {
+      drawButton(ctx, {
+        id: "rematch",
+        x: tx, y: btnY, w: 222, h: 48,
+        label: "PLAY AGAIN [R]",
+        style: "primary",
+        hover: hover === "rematch",
+        radius: 14, fontSize: 16
+      });
+      drawButton(ctx, {
+        id: "open_setup",
+        x: tx + 236, y: btnY, w: 230, h: 48,
+        label: "MATCH SETUP",
+        style: "secondary",
+        hover: hover === "open_setup",
+        radius: 14, fontSize: 15
+      });
+      drawButton(ctx, {
+        id: "go_title",
+        x: tx + 480, y: btnY, w: 156, h: 48,
+        label: "TITLE [T]",
+        style: "glass",
+        hover: hover === "go_title",
+        radius: 14, fontSize: 15
+      });
+    } else {
+      drawButton(ctx, {
+        id: "rematch",
+        x: tx, y: btnY, w: 222, h: 48,
+        label: "PLAY AGAIN [R]",
+        style: "primary",
+        hover: hover === "rematch",
+        radius: 14, fontSize: 16
+      });
+      drawButton(ctx, {
+        id: "play_bp",
+        x: tx + 236, y: btnY, w: 230, h: 48,
+        label: "BATTING PRACTICE [B]",
+        style: "secondary",
+        hover: hover === "play_bp",
+        radius: 14, fontSize: 15
+      });
+      drawButton(ctx, {
+        id: "go_title",
+        x: tx + 480, y: btnY, w: 156, h: 48,
+        label: "TITLE [T]",
+        style: "glass",
+        hover: hover === "go_title",
+        radius: 14, fontSize: 15
+      });
+    }
   }
 
   // =========================================================================
   // 9. MAIN FRAME RENDER PIPELINE
   // =========================================================================
 
-  function drawBackdrop(ctx) {
+  function drawBackdrop(ctx, s, ui) {
     const v = FX.view;
+    const park = getBallpark(s, ui);
+    const parkId = park.id || "slug_city";
+    const grassBleed = parkId === "dome" ? "#16a34a" : (parkId === "harbor" ? "#207244" : (parkId === "sandlot" ? "#3e7d2e" : "#2f7f35"));
+    const skyBleed = park.skyTop || "#090d24";
     // Generous bleed margins ensure 0.84x outfield snap-zoom never exposes blank edges
-    ctx.fillStyle = "#2f7f35";
+    ctx.fillStyle = grassBleed;
     ctx.fillRect(v.x - 360, v.y - 260, v.w + 720, v.h + 520);
-    ctx.fillStyle = "#090d24";
+    ctx.fillStyle = skyBleed;
     ctx.fillRect(v.x - 360, v.y - 320, v.w + 720, 200 - (v.y - 320));
-    ctx.drawImage(FX.layer("park", 1600, 900, paintPark), -320, -150, 1600, 900);
+    ctx.drawImage(FX.layer("park_" + parkId, 1600, 900, (g) => paintPark(g, park)), -320, -150, 1600, 900);
   }
 
   function render(ctx, view, s, ui) {
@@ -4910,9 +6337,12 @@
     buttons.length = 0;
 
     const isCustomizer = Boolean(s._customizer || ui.screen === "customizer");
+    const isSetup = ui.screen === "setup";
+    const isLeague = ui.screen === "league";
+    const isTitle = Boolean(s._title || ui.screen === "title") && !isCustomizer && !isSetup && !isLeague;
 
     // 0.3s Snap-Zoom Outfield Camera during interactive fieldPlay; smooth return to 1.0 elsewhere!
-    if (!s._title && !isCustomizer && s.status !== "gameOver" && s.phase === "fieldPlay" && s.fieldPlay) {
+    if (!isTitle && !isCustomizer && !isSetup && !isLeague && s.status !== "gameOver" && s.phase === "fieldPlay" && s.fieldPlay) {
       const fp = s.fieldPlay;
       const focusX = FX.lerp(480, fp.landX !== undefined ? fp.landX : 480, 0.32);
       const focusY = FX.lerp(300, fp.landY !== undefined ? fp.landY : 280, 0.25);
@@ -4924,34 +6354,57 @@
     const v = FX.begin(ctx, SW, SH);
     const t = v.t;
 
-    // 1. Cached ballpark + Live dynamic stadium atmosphere
-    drawBackdrop(ctx);
+    // 1. Cached per-park ballpark + Live dynamic stadium atmosphere
+    drawBackdrop(ctx, s, ui);
     drawLiveStadium(ctx, s, ui, t);
+
+    // Phase 4: Match Setup Screen
+    if (isSetup) {
+      FX.particles(ctx);
+      resetToBaseStage(ctx);
+      drawSetup(ctx, s, ui, t);
+      drawInputToast(ctx, s, ui);
+      FX.post(ctx);
+      return;
+    }
+
+    // Phase 4: Diamond League Hub Screen
+    if (isLeague) {
+      resetToBaseStage(ctx);
+      drawLeagueHub(ctx, s, ui, t);
+      FX.particles(ctx);
+      drawInputToast(ctx, s, ui);
+      FX.post(ctx);
+      return;
+    }
 
     // Phase 3: Team & 9-Player Roster Customizer Screen
     if (isCustomizer) {
       FX.particles(ctx);
       resetToBaseStage(ctx);
       drawCustomizer(ctx, s, ui, t);
+      drawInputToast(ctx, s, ui);
       FX.post(ctx);
       return;
     }
 
     // Title Screen
-    if (s._title) {
+    if (isTitle) {
       FX.particles(ctx);
       resetToBaseStage(ctx);
       drawTitle(ctx, s, ui, t);
+      drawInputToast(ctx, s, ui);
       FX.post(ctx);
       return;
     }
 
-    // Game Over Box Score Screen
+    // Game Over Box Score / Derby Final Screen
     if (s.status === "gameOver") {
       drawDefense(ctx, s, t, ui);
       FX.particles(ctx);
       resetToBaseStage(ctx);
       drawGameOver(ctx, s, ui);
+      drawInputToast(ctx, s, ui);
       FX.post(ctx);
       return;
     }
@@ -4962,6 +6415,7 @@
       FX.particles(ctx);
       resetToBaseStage(ctx);
       drawBrawlHud(ctx, s, ui, t);
+      drawInputToast(ctx, s, ui);
       FX.post(ctx);
       return;
     }
@@ -4969,12 +6423,18 @@
     // Active Gameplay World Pass
     const D = getData();
     const isBP = s.mode === "bp";
-    const batting = isBP || s.half === "top";
+    const isDerby = s.mode === "derby";
+    const isPitchingPhase = s.phase === "pitchSelect" || s.phase === "pitchFight" || s.phase === "pitchFlightCpu" || s.phase === "fieldPlay" || s.phase === "fieldWait" || s.phase === "fieldSwing";
+    const batting = isBP || isDerby || (s.isMultiplayer ? !isPitchingPhase : s.half === "top");
+    const batTeamIdx = (s.half === "bottom" && !isBP && !isDerby) ? 1 : 0;
     const p = s.pitch;
     const frac = p && p.dur ? (p.t / p.dur) : 0;
     const wf = (p && p.windupFrac) || 0.26;
     const swingMode = ui.swingMode || s.swingType || s.swingMode || "contact";
     const youColors = getTeamColors(s, ui);
+    const oppColors = getOpponentColors(s, ui);
+    const batterColors = batTeamIdx === 0 ? youColors : oppColors;
+    const pitcherColors = batTeamIdx === 0 ? oppColors : youColors;
     const batColors = getBatColors(s, ui);
     const roster = getRoster(s, ui);
     const curBatter = s.currentBatter || (roster && Array.isArray(roster.lineup) && roster.lineup[(s.lineupIdx || 0) % roster.lineup.length]) || null;
@@ -4987,8 +6447,8 @@
     let pitchTargetScreen = null;
 
     if (batting) {
-      // Pitcher delivery on mound
-      drawPitcher(ctx, s.phase === "pitch" ? frac : 0, wf, CPU, s.phase === "pitch");
+      // Pitcher delivery on mound (uses rival/opponent colors or P1 colors when P2 bats!)
+      drawPitcher(ctx, s.phase === "pitch" ? frac : 0, wf, pitcherColors, s.phase === "pitch");
 
       // Show 2D Strike Zone + Live PCI / Bunt Bar Reticle during batting
       const showZone = s.phase === "pitch" || s.phase === "idle" || (s.phase === "result" && (s.msgT || 0) > 0.35);
@@ -5018,7 +6478,6 @@
         : 0;
       const isBatFlip = Boolean(s.phase === "result" && s.lastResult && s.lastResult.batFlip);
 
-      // Fallback bat-flip launch via FX if not already emitted by game.js
       if (isBatFlip) {
         const bfKey = `bf_${s.inning}_${s.time ? s.time.toFixed(1) : 0}`;
         if (look.batFlipKey !== bfKey && !FX.hasKind("bat") && !FX.view.calm) {
@@ -5031,12 +6490,11 @@
         }
       }
 
-      // Batter (custom colors, bat finish, appearance & jersey #) & Catcher/Umpire in foreground
       drawBatter(ctx, PLATE.x - 54, PLATE.y + 10, {
-        colors: youColors, flip: false, swing: swingProg, load: loadProg,
+        colors: batterColors, flip: false, swing: swingProg, load: loadProg,
         swingMode, batFlip: isBatFlip, t,
         num: (curBatter && curBatter.num !== undefined) ? curBatter.num : "7",
-        appearance: getAppearance(curBatter),
+        appearance: batTeamIdx === 0 ? getAppearance(curBatter) : null,
         batStyle: batColors
       });
       drawCatcherAndUmpire(
@@ -5047,26 +6505,26 @@
       );
 
     } else {
-      // Bottom half: CPU bats, YOU actively Pitch (Cursor-Fight) & Field (Snap-Zoom + Dive + Laser Throw)!
+      // Pitching & Fielding POV (Bottom half in 1P/League, or pitchSelect/pitchFight/fieldPlay in 2P Simultaneous!)
       const pf = s.pitchFight;
       const cp = s.cpuPitch || s.pitch;
       const fp = s.fieldPlay;
-      const pitcherOpts = curPitcher ? { appearance: getAppearance(curPitcher), num: curPitcher.num !== undefined ? curPitcher.num : 34 } : { num: 34 };
+      const pitcherOpts = curPitcher ? { appearance: batTeamIdx === 1 ? getAppearance(curPitcher) : null, num: curPitcher.num !== undefined ? curPitcher.num : 34 } : { num: 34 };
 
-      // 1. YOUR Pitcher on the mound (custom team palette, skin, facial hair, eyewear & jersey #!)
+      // 1. Active Pitcher on the mound
       if (s.phase === "pitchFight" && pf) {
         const pfProg = FX.clamp((pf.t || 0) / Math.max(0.1, pf.dur || 1.1), 0, 1);
-        drawPitcher(ctx, pfProg * 0.96, 0.98, youColors, true, pitcherOpts);
+        drawPitcher(ctx, pfProg * 0.96, 0.98, pitcherColors, true, pitcherOpts);
       } else if (s.phase === "pitchFlightCpu" && cp) {
         const cpProg = FX.clamp((cp.t || 0) / Math.max(0.15, cp.dur || 0.62), 0, 1);
-        drawPitcher(ctx, 0.28 + cpProg * 0.44, 0.26, youColors, true, pitcherOpts);
+        drawPitcher(ctx, 0.28 + cpProg * 0.44, 0.26, pitcherColors, true, pitcherOpts);
       } else if (s.phase === "fieldWait") {
-        drawPitcher(ctx, FX.clamp((t * 0.9) % 1, 0, 1), 0.28, youColors, true, pitcherOpts);
+        drawPitcher(ctx, FX.clamp((t * 0.9) % 1, 0, 1), 0.28, pitcherColors, true, pitcherOpts);
       } else {
-        drawPitcher(ctx, 0, 0.28, youColors, false, pitcherOpts);
+        drawPitcher(ctx, 0, 0.28, pitcherColors, false, pitcherOpts);
       }
 
-      // 2. Strike Zone Aiming / Cursor-Fight / Pitch Flight to CPU Batter
+      // 2. Strike Zone Aiming / Cursor-Fight / Pitch Flight to Batter
       if (s.phase === "pitchSelect") {
         drawPitchSelectOverlay(ctx, s, ui, t);
       } else if (s.phase === "pitchFight") {
@@ -5076,14 +6534,14 @@
         pitchTargetScreen = drawCpuPitchFlight(ctx, s, cp, t);
       }
 
-      // 3. Interactive FieldPlay World Visuals (landing ring, altitude ring, target base beacon, throw flight)
+      // 3. Interactive FieldPlay World Visuals
       if (s.phase === "fieldPlay" && fp) {
         drawFieldPlayWorld(ctx, s, ui, t);
       } else if (s.phase === "result" && s.hitBall) {
         drawBattedBall(ctx, s, t);
       }
 
-      // 4. CPU Batter on right-hand side of plate
+      // 4. Opposing Batter (uses Rival colors in League or active batter team colors in 2P!)
       let cpuSwing = -1, cpuLoad = 0;
       if (s.phase === "pitchFight" && pf) {
         cpuLoad = FX.clamp((pf.t || 0) / Math.max(0.1, pf.dur || 1.1), 0, 1) * 0.65;
@@ -5101,11 +6559,10 @@
         cpuLoad = 0.5;
       }
 
-      // Hide batter at plate once they've left the box running during fieldPlay
       const batterLeftBox = s.phase === "fieldPlay" && fp && (fp.runnerProgress || 0) > 0.08;
       if (!batterLeftBox) {
         drawBatter(ctx, PLATE.x + 54, PLATE.y + 10, {
-          colors: CPU, flip: true, swing: cpuSwing, load: cpuLoad,
+          colors: batterColors, flip: true, swing: cpuSwing, load: cpuLoad,
           swingMode: "contact", batFlip: false, t, num: "24"
         });
       }
@@ -5117,7 +6574,6 @@
         Boolean(pitchTargetScreen)
       );
 
-      // Legacy fallback fielding batted ball arc
       if (s.phase === "fieldSwing") {
         const q = FX.clamp((s.fieldT || 0) / (s.fieldDur || 1.5), 0, 1);
         const gx = FX.lerp(PLATE.x, GLOVE.x + 12, q);
@@ -5127,23 +6583,34 @@
       }
     }
 
-    // Phase 3: Between-Inning Dugout Buff Minigame Overlay (particles rendered on top so bubblePop & buffSparkle shine!)
+    // Phase 4: 2P Pass-and-Play Handoff Modal Overlay
+    if (s.phase === "handoff" && s.handoff) {
+      FX.particles(ctx);
+      resetToBaseStage(ctx);
+      drawScorebug(ctx, s, ui);
+      drawHandoffOverlay(ctx, s, ui, t);
+      drawInputToast(ctx, s, ui);
+      FX.post(ctx);
+      return;
+    }
+
+    // Phase 3: Between-Inning Dugout Buff Minigame Overlay
     if (s.phase === "dugoutGame" && s.dugoutGame) {
       resetToBaseStage(ctx);
       drawScorebug(ctx, s, ui);
       drawDugoutMinigame(ctx, s, ui, t);
       FX.particles(ctx);
+      drawInputToast(ctx, s, ui);
       FX.post(ctx);
       return;
     }
 
-    // World-space VFX particles (bolts, shockwaves, sparks, stars, confetti, bat flips, dive spray, dotLock, Phase 3 FX)
+    // World-space VFX particles
     FX.particles(ctx);
 
     // 2. Unshaken Broadcast HUD & Interactive Controls Pass
     resetToBaseStage(ctx);
 
-    // Bottom HUD contextual bar per phase
     if (batting && s.phase === "pitch" && p) {
       const szFrac = (D.swing && D.swing.strikeZone) || 0.86;
       const wGood = (D.swing && D.swing.windowGood) || 0.115;
@@ -5152,9 +6619,11 @@
       const pLbl = ((p.type && p.type.label) || "PITCH").toUpperCase() + (mph ? `  ·  ${Math.round(mph)} MPH` : "");
       const marks = [[frac, "#ffffff", 6.5]];
       if (s.swingT >= 0 && p.dur) marks.push([s.swingT / p.dur, "#ff6a55", 5.5]);
-      const hint = swingMode === "bunt"
-        ? "BUNT STANCE — Aim Bar at Ball  ·  SPACE / CLICK to Lay Down Bunt!"
-        : "LMB / SPACE: Contact  ·  RMB / SHIFT: Power  ·  B: Bunt";
+      const hint = isDerby
+        ? "HR DERBY · RMB / SHIFT: Power Bombs · 3 HRs = FIREBALL 2X!"
+        : (swingMode === "bunt"
+          ? "BUNT STANCE — Aim Bar at Ball  ·  SPACE / CLICK to Lay Down Bunt!"
+          : "LMB / SPACE: Contact  ·  RMB / SHIFT: Power  ·  B: Bunt");
       drawTimingBar(
         ctx, frac,
         [szFrac - wGood, szFrac + wGood],
@@ -5181,14 +6650,15 @@
     } else if (!batting && s.phase === "fieldWait") {
       FX.box(ctx, 376, 548, 208, 34, 17);
       FX.ink(ctx, "rgba(8, 14, 28, 0.85)", 1.4, "rgba(255,255,255,0.22)");
-      FX.text(ctx, "CPU AT BAT…", 480, 565.5, { size: 15, weight: 900, font: FONT, color: "#f1f5f9" });
+      FX.text(ctx, `${getTeamLabel(s, 1)} AT BAT…`, 480, 565.5, { size: 15, weight: 900, font: FONT, color: "#f1f5f9" });
     }
 
-    drawStealButton(ctx, s, ui, t);
+    if (!isDerby) drawStealButton(ctx, s, ui, t);
     drawScorebug(ctx, s, ui);
     drawTopRightControls(ctx, s, ui);
     drawHeckles(ctx, ui);
     drawResultBanner(ctx, s);
+    drawInputToast(ctx, s, ui);
 
     // 3. Full-screen Post Pass (impact flashes + subtle stadium lighting vignette)
     FX.post(ctx);

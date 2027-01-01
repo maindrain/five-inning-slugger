@@ -905,6 +905,133 @@
     }
   }
 
+  /** Blazing orange/gold/magenta flame sparks + rising ember ring for HR Derby Fireball streaks. */
+  function fireballBurst(x, y) {
+    const cx = x !== undefined ? x : 480;
+    const cy = y !== undefined ? y : 450;
+    shake(8.5, 0.24);
+    flash('#ff6d00', 0.24, 0.18);
+    flash('#e040fb', 0.14, 0.14);
+
+    // Dual blazing shockwaves (molten orange + hot magenta-gold)
+    emit({ x: cx, y: cy, vx: 0, vy: 0, size: 10, grow: 260, width: 6.5, life: 0.38, color: '#ff6d00', coreColor: '#fff59d', kind: 'shockwave' });
+    emit({ x: cx, y: cy, vx: 0, vy: 0, size: 6, grow: 190, width: 4.5, life: 0.32, color: '#ff4081', coreColor: '#ffd54f', kind: 'shockwave' });
+
+    // Blazing orange / gold / magenta flame sparks with upward thermal lift
+    burst(18, 300, { x: cx, y: cy, vy: -75, color: '#ff6d00', life: 0.56, size: 3.6, drag: 2.0, g: -35, kind: 'spark' });
+    burst(14, 260, { x: cx, y: cy, vy: -90, color: '#ffd54f', life: 0.52, size: 3.2, drag: 2.2, g: -25, kind: 'spark' });
+    burst(12, 240, { x: cx, y: cy, vy: -60, color: '#ff4081', life: 0.48, size: 3.0, drag: 2.3, g: -15, kind: 'spark' });
+
+    // Rising ember ring expanding outward and floating upward
+    const ringCount = view.calm ? 6 : 16;
+    const emberCols = ['#ff9100', '#ffd54f', '#ff4081', '#e040fb', '#ffab40'];
+    for (let i = 0; i < ringCount; i++) {
+      const a = (i / ringCount) * TAU;
+      emit({
+        x: cx + Math.cos(a) * 14,
+        y: cy + Math.sin(a) * 8,
+        vx: Math.cos(a) * 118,
+        vy: Math.sin(a) * 52 - 110,
+        drag: 1.5,
+        g: -42,
+        size: i % 2 === 0 ? 5.6 : 3.2,
+        spin: (Math.random() - 0.5) * 10,
+        life: 0.62 + Math.random() * 0.32,
+        color: emberCols[i % emberCols.length],
+        kind: i % 2 === 0 ? 'star' : 'dot'
+      });
+    }
+  }
+
+  /** Shimmering golden coin burst particles for League rewards & Training Shop upgrades. */
+  function coinSparkle(x, y) {
+    const cx = x !== undefined ? x : 480;
+    const cy = y !== undefined ? y : 270;
+    flash('#ffd54f', 0.16, 0.15);
+
+    emit({ x: cx, y: cy, vx: 0, vy: 0, size: 8, grow: 195, width: 4.5, life: 0.34, color: '#ffd54f', coreColor: '#fffde7', kind: 'shockwave' });
+
+    const coinCols = ['#ffd54f', '#ffca28', '#f59e0b', '#fff59d'];
+    const coinCount = view.calm ? 8 : 20;
+    for (let i = 0; i < coinCount; i++) {
+      const a = -Math.PI * 0.5 + (Math.random() - 0.5) * 2.1;
+      const spd = 95 + Math.random() * 175;
+      emit({
+        x: cx + (Math.random() - 0.5) * 20,
+        y: cy + (Math.random() - 0.5) * 12,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 35,
+        g: 270,
+        drag: 1.2,
+        size: 3.6 + Math.random() * 2.4,
+        spin: (Math.random() - 0.5) * 16,
+        life: 0.65 + Math.random() * 0.42,
+        color: coinCols[i % coinCols.length],
+        kind: i % 3 === 0 ? 'dot' : 'chunk'
+      });
+    }
+
+    burst(view.calm ? 4 : 10, 175, { x: cx, y: cy, vy: -40, color: '#fff59d', life: 0.58, size: 6.4, drag: 2.0, g: 85, kind: 'star' });
+    burst(14, 210, { x: cx, y: cy, vy: -30, color: '#ffd740', life: 0.48, size: 2.6, drag: 2.4, g: 110, kind: 'spark' });
+  }
+
+  /** Grand multi-color stadium championship fireworks burst for League Titles & big victories. */
+  function trophyFireworks(cx, cy) {
+    const baseX = cx !== undefined ? cx : 480;
+    const baseY = cy !== undefined ? cy : 84;
+    flash('#ffd54f', 0.22, 0.20);
+
+    const palettes = [
+      ['#ffd54f', '#fff59d', '#ff9100'],
+      ['#00e5ff', '#e040fb', '#ffffff'],
+      ['#69f0ae', '#ffd740', '#b9f6ca'],
+      ['#ff5252', '#ffd54f', '#ff80ab'],
+      ['#ffd740', '#00e5ff', '#ffffff']
+    ];
+    const offsets = [
+      { dx: -235, dy: -4,  delay: 0.00 },
+      { dx:  235, dy: -8,  delay: 0.16 },
+      { dx: -115, dy: -28, delay: 0.34 },
+      { dx:  115, dy: -26, delay: 0.50 },
+      { dx:    0, dy: -40, delay: 0.72 }
+    ];
+    const confettiColors = ['#ffd54f', '#00e5ff', '#ff4081', '#69f0ae', '#ffffff', '#ff9100', '#b388ff', '#ff5252'];
+
+    for (let i = 0; i < offsets.length; i++) {
+      const o = offsets[i];
+      const pal = palettes[i];
+      const fx = clamp(baseX + o.dx, 110, 850);
+      const fy = clamp(baseY + o.dy, 20, 145);
+      const isFinale = i === offsets.length - 1;
+      const launch = () => {
+        emit({ x: fx, y: fy, vx: 0, vy: 0, size: isFinale ? 10 : 7, grow: isFinale ? 210 : 165, width: isFinale ? 5 : 3.8, life: 0.42, color: pal[0], coreColor: '#ffffff', kind: 'shockwave' });
+        burst(isFinale ? 30 : 22, isFinale ? 215 : 180, { x: fx, y: fy, color: pal[0], life: 1.15, size: 3.3, drag: 1.7, g: 90, kind: 'spark' });
+        burst(isFinale ? 20 : 14, isFinale ? 175 : 145, { x: fx, y: fy, color: pal[1], life: 1.02, size: 2.8, drag: 1.9, g: 100, kind: 'spark' });
+        burst(view.calm ? 3 : (isFinale ? 10 : 6), isFinale ? 145 : 120, { x: fx, y: fy, color: pal[2], life: 0.95, size: isFinale ? 7.2 : 5.8, drag: 1.8, g: 70, kind: 'star' });
+        const confCount = view.calm ? 6 : (isFinale ? 22 : 14);
+        for (let c = 0; c < confCount; c++) {
+          const a = -Math.PI * 0.08 - Math.random() * Math.PI * 0.84;
+          const spd = 50 + Math.random() * 130;
+          emit({
+            x: fx + (Math.random() - 0.5) * 34,
+            y: fy + (Math.random() - 0.5) * 18,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd - 26,
+            g: 72,
+            drag: 1.15,
+            size: 3.8 + Math.random() * 2.4,
+            spin: (Math.random() - 0.5) * 11,
+            life: 2.4 + Math.random() * 1.2,
+            color: confettiColors[(i * 3 + c) % confettiColors.length],
+            kind: 'confetti'
+          });
+        }
+      };
+      if (o.delay <= 0) launch();
+      else scheduled.push({ delay: o.delay, fn: launch });
+    }
+  }
+
   function clear() {
     parts = [];
     flashes = [];
@@ -927,6 +1054,7 @@
     shake, zoomPulse, hitStop, isFrozen, flash, post, hasKind,
     setCamera, diveSpray, dotLock, laserThrow,
     barrelImpact, solidImpact, fireworks,
-    hbpImpact, brawlPunch, bubblePop, buffSparkle
+    hbpImpact, brawlPunch, bubblePop, buffSparkle,
+    fireballBurst, coinSparkle, trophyFireworks
   };
 })(window);
