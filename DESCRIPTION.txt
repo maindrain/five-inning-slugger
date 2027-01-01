@@ -1,1 +1,1 @@
-Five innings of timed batting and fielding against the computer.
+Fast-paced arcade baseball with 2D PCI batting, barreled homers, active pitching & fielding, 1v1 mound brawls, dugout minigames, and customizable 9-player rosters.

@@ -1,4 +1,4 @@
-# TODO — Five Inning Slugger
+# TODO — Slug City
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the full 5-phase plan toward Slugger Society + Baseball 9 parity, and [docs/JARODACTYL_RESEARCH.md](docs/JARODACTYL_RESEARCH.md) for design research notes.
 

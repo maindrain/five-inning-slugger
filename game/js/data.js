@@ -5,8 +5,8 @@
   "use strict";
 
   const DATA = {
-    title: "Five Inning Slugger",
-    subtitle: "Five innings to win it",
+    title: "Slug City",
+    subtitle: "Arcade Baseball · 5 Innings to Win It",
     innings: 5,
     players: [
       { id: "you",  name: "YOU",  isAI: false },
