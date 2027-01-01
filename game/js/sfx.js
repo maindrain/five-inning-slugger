@@ -1,0 +1,1330 @@
+/* sfx.js — Studio-grade procedural Web Audio API sound engine for Five Inning Slugger.
+   Zero external audio assets, zero dependencies. Exposed on window.GF_SFX. */
+(function (root) {
+  "use strict";
+
+  const STORAGE_KEY = "fis_muted";
+  const MASTER_GAIN = 0.85;
+  const AMBIENCE_GAIN = 0.035;
+  const NOISE_SECONDS = 2.0;
+
+  let ctx = null;
+  let compressor = null;
+  let masterGain = null;
+  let sfxBus = null;
+  let whiteNoiseBuf = null;
+  let pinkNoiseBuf = null;
+
+  let muted = false;
+  let ambienceWanted = false;
+  let ambienceState = null; // { src, lfo, bp, lp, lfoFreqGain, lfoAmpGain, gain }
+
+  // Restore persisted mute preference safely
+  try {
+    if (typeof root.localStorage !== "undefined" && root.localStorage) {
+      muted = root.localStorage.getItem(STORAGE_KEY) === "1";
+    }
+  } catch (_) {
+    muted = false;
+  }
+
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+  }
+
+  function randRange(lo, hi) {
+    return lo + Math.random() * (hi - lo);
+  }
+
+  function safeDisconnect(nodes) {
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (!n) continue;
+      try { n.disconnect(); } catch (_) {}
+    }
+  }
+
+  function bindAutoCleanup(sourceNode, nodesToDisconnect) {
+    try {
+      sourceNode.onended = function () {
+        safeDisconnect(nodesToDisconnect);
+      };
+    } catch (_) {}
+  }
+
+  // Pre-generate reusable 2-second white and seamlessly loopable pink noise buffers
+  function buildNoiseBuffers(audioCtx) {
+    const sampleRate = audioCtx.sampleRate || 44100;
+    const len = Math.max(1, Math.floor(sampleRate * NOISE_SECONDS));
+
+    // White noise buffer
+    const wBuf = audioCtx.createBuffer(1, len, sampleRate);
+    const wData = wBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      wData[i] = Math.random() * 2 - 1;
+    }
+
+    // Pink noise buffer (Paul Kellet's refined filter) with seamless loop crossfade
+    const pBuf = audioCtx.createBuffer(1, len, sampleRate);
+    const pData = pBuf.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + w * 0.0555179;
+      b1 = 0.99332 * b1 + w * 0.0750759;
+      b2 = 0.96900 * b2 + w * 0.1538520;
+      b3 = 0.86650 * b3 + w * 0.3104856;
+      b4 = 0.55000 * b4 + w * 0.5329522;
+      b5 = -0.7616 * b5 - w * 0.0168980;
+      const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+      b6 = w * 0.115926;
+      pData[i] = clamp(pink, -1, 1);
+    }
+
+    // Crossfade the final 0.12s into the start so looping ambience never clicks
+    const fadeSamples = Math.min(Math.floor(sampleRate * 0.12), Math.floor(len * 0.15));
+    for (let i = 0; i < fadeSamples; i++) {
+      const t = i / fadeSamples;
+      const tailIdx = len - fadeSamples + i;
+      pData[i] = pData[i] * t + pData[tailIdx] * (1 - t);
+    }
+
+    whiteNoiseBuf = wBuf;
+    pinkNoiseBuf = pBuf;
+  }
+
+  function ensureContext() {
+    if (ctx) return ctx;
+    const AudioCtx = root.AudioContext || root.webkitAudioContext;
+    if (!AudioCtx) return null;
+    try {
+      ctx = new AudioCtx();
+
+      compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-14, ctx.currentTime);
+      compressor.knee.setValueAtTime(12, ctx.currentTime);
+      compressor.ratio.setValueAtTime(6, ctx.currentTime);
+      compressor.attack.setValueAtTime(0.003, ctx.currentTime);
+      compressor.release.setValueAtTime(0.14, ctx.currentTime);
+
+      masterGain = ctx.createGain();
+      masterGain.gain.setValueAtTime(muted ? 0 : MASTER_GAIN, ctx.currentTime);
+
+      sfxBus = ctx.createGain();
+      sfxBus.gain.setValueAtTime(1.0, ctx.currentTime);
+
+      sfxBus.connect(compressor);
+      compressor.connect(masterGain);
+      masterGain.connect(ctx.destination);
+
+      buildNoiseBuffers(ctx);
+      return ctx;
+    } catch (_) {
+      ctx = null;
+      compressor = null;
+      masterGain = null;
+      sfxBus = null;
+      return null;
+    }
+  }
+
+  // --- Low-level Synthesis Building Blocks ---
+
+  function playNoiseBurst(opts) {
+    if (!ctx || !sfxBus || !whiteNoiseBuf || !pinkNoiseBuf) return;
+    const start = opts.start != null ? opts.start : ctx.currentTime;
+    const dur = Math.max(0.008, opts.dur || 0.1);
+    const attack = Math.max(0.001, Math.min(opts.attack != null ? opts.attack : 0.004, dur * 0.45));
+    const peak = Math.max(0.0001, opts.gain != null ? opts.gain : 0.25);
+
+    const src = ctx.createBufferSource();
+    src.buffer = opts.pink ? pinkNoiseBuf : whiteNoiseBuf;
+    src.loop = dur > NOISE_SECONDS * 0.85;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = opts.filterType || "bandpass";
+    const fStart = Math.max(25, opts.freq || 1000);
+    filter.frequency.setValueAtTime(fStart, start);
+    if (opts.freqMid != null) {
+      const midT = start + dur * (opts.midRatio != null ? opts.midRatio : 0.35);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(25, opts.freqMid), midT);
+    }
+    if (opts.freqEnd != null) {
+      filter.frequency.exponentialRampToValueAtTime(Math.max(25, opts.freqEnd), start + dur);
+    }
+    if (opts.q != null) {
+      filter.Q.setValueAtTime(opts.q, start);
+    }
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(peak, start + attack);
+    if (opts.hold != null && opts.hold > 0) {
+      const holdEnd = Math.min(start + dur - 0.005, start + attack + opts.hold);
+      if (holdEnd > start + attack) {
+        gain.gain.setValueAtTime(peak, holdEnd);
+      }
+    }
+    if (opts.linearDecay) {
+      gain.gain.linearRampToValueAtTime(0.0001, start + dur);
+    } else {
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+    }
+
+    const nodes = [src, filter, gain];
+    src.connect(filter);
+
+    if (opts.filter2Type) {
+      const filter2 = ctx.createBiquadFilter();
+      filter2.type = opts.filter2Type;
+      filter2.frequency.setValueAtTime(Math.max(25, opts.filter2Freq || 2000), start);
+      if (opts.filter2Q != null) filter2.Q.setValueAtTime(opts.filter2Q, start);
+      filter.connect(filter2);
+      filter2.connect(gain);
+      nodes.push(filter2);
+    } else {
+      filter.connect(gain);
+    }
+
+    gain.connect(sfxBus);
+    bindAutoCleanup(src, nodes);
+
+    const maxOffset = Math.max(0, NOISE_SECONDS - Math.min(dur, NOISE_SECONDS * 0.75) - 0.05);
+    const offset = maxOffset > 0 ? Math.random() * maxOffset : 0;
+    src.start(start, offset);
+    src.stop(start + dur + 0.02);
+  }
+
+  function playTone(opts) {
+    if (!ctx || !sfxBus) return;
+    const start = opts.start != null ? opts.start : ctx.currentTime;
+    const dur = Math.max(0.01, opts.dur || 0.12);
+    const attack = Math.max(0.001, Math.min(opts.attack != null ? opts.attack : 0.005, dur * 0.45));
+    const peak = Math.max(0.0001, opts.gain != null ? opts.gain : 0.2);
+
+    const osc = ctx.createOscillator();
+    osc.type = opts.type || "sine";
+    const fStart = Math.max(20, opts.freq || 440);
+    osc.frequency.setValueAtTime(fStart, start);
+    if (opts.freqMid != null) {
+      const midT = start + dur * (opts.midRatio != null ? opts.midRatio : 0.5);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, opts.freqMid), midT);
+    }
+    if (opts.freqEnd != null) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, opts.freqEnd), start + dur);
+    }
+    if (opts.detune) {
+      osc.detune.setValueAtTime(opts.detune, start);
+    }
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(peak, start + attack);
+    if (opts.sustain != null) {
+      const sustainEnd = Math.min(start + dur - 0.006, start + attack + opts.sustain);
+      if (sustainEnd > start + attack) {
+        gain.gain.setValueAtTime(peak, sustainEnd);
+      }
+    }
+    if (opts.linearDecay) {
+      gain.gain.linearRampToValueAtTime(0.0001, start + dur);
+    } else {
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+    }
+
+    const nodes = [osc, gain];
+    if (opts.filterFreq) {
+      const lp = ctx.createBiquadFilter();
+      lp.type = opts.filterType || "lowpass";
+      lp.frequency.setValueAtTime(Math.max(40, opts.filterFreq), start);
+      if (opts.filterQ != null) lp.Q.setValueAtTime(opts.filterQ, start);
+      osc.connect(lp);
+      lp.connect(gain);
+      nodes.push(lp);
+    } else {
+      osc.connect(gain);
+    }
+
+    gain.connect(sfxBus);
+    bindAutoCleanup(osc, nodes);
+
+    osc.start(start);
+    osc.stop(start + dur + 0.02);
+  }
+
+  // Authentic Hammond-style ballpark drawbar organ voice
+  function playOrganNote(freq, start, dur, vol, opts) {
+    if (!ctx || !sfxBus) return;
+    const o = opts || {};
+    const brass = !!o.brass;
+    const lpFreq = o.lpFreq || (brass ? 2800 : 3400);
+    const attack = o.attack != null ? o.attack : 0.012;
+    const release = o.release != null ? o.release : Math.min(0.07, dur * 0.35);
+
+    const bus = ctx.createGain();
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(lpFreq, start);
+    lp.Q.setValueAtTime(brass ? 1.4 : 0.7, start);
+
+    bus.gain.setValueAtTime(0.0001, start);
+    bus.gain.linearRampToValueAtTime(vol, start + attack);
+    const holdEnd = Math.max(start + attack + 0.005, start + dur - release);
+    bus.gain.setValueAtTime(vol * 0.94, holdEnd);
+    bus.gain.exponentialRampToValueAtTime(0.0001, start + dur + 0.015);
+
+    // Drawbar harmonic partials: 8' fundamental, 4' octave, 2-2/3' fifth, 2' super-octave
+    const partials = brass
+      ? [
+          { mul: 1, type: "sawtooth", amp: 0.48, det: -4 },
+          { mul: 1, type: "triangle", amp: 0.42, det: 4 },
+          { mul: 2, type: "sine", amp: 0.32, det: 2 },
+          { mul: 3, type: "sine", amp: 0.16, det: -2 }
+        ]
+      : [
+          { mul: 1, type: "sine", amp: 0.56, det: -3 },
+          { mul: 2, type: "sine", amp: 0.32, det: 3 },
+          { mul: 3, type: "sine", amp: 0.16, det: -2 },
+          { mul: 4, type: "triangle", amp: 0.11, det: 4 }
+        ];
+
+    // Subtle Leslie rotary vibrato
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    lfo.type = "sine";
+    lfo.frequency.setValueAtTime(brass ? 5.2 : 6.1, start);
+    lfoGain.gain.setValueAtTime(brass ? 4.5 : 6.5, start); // cents
+    lfo.connect(lfoGain);
+
+    const nodes = [bus, lp, lfo, lfoGain];
+    const oscs = [];
+    for (let i = 0; i < partials.length; i++) {
+      const p = partials[i];
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = p.type;
+      osc.frequency.setValueAtTime(freq * p.mul, start);
+      osc.detune.setValueAtTime(p.det, start);
+      lfoGain.connect(osc.detune);
+      g.gain.setValueAtTime(p.amp, start);
+      osc.connect(g);
+      g.connect(lp);
+      oscs.push(osc);
+      nodes.push(osc, g);
+    }
+
+    lp.connect(bus);
+    bus.connect(sfxBus);
+
+    // Subtle Hammond key-click transient
+    if (!o.noClick) {
+      playNoiseBurst({
+        start: start,
+        dur: 0.014,
+        filterType: "bandpass",
+        freq: 2600,
+        q: 1.8,
+        gain: vol * 0.22,
+        attack: 0.001
+      });
+    }
+
+    bindAutoCleanup(oscs[0], nodes);
+    const stopAt = start + dur + 0.03;
+    lfo.start(start);
+    lfo.stop(stopAt);
+    for (let i = 0; i < oscs.length; i++) {
+      oscs[i].start(start);
+      oscs[i].stop(stopAt);
+    }
+  }
+
+  // --- Signature Baseball Composite Instruments ---
+
+  // Resonant ash-wood bat crack with stadium slap-back reflection
+  function playWoodCrack(start, intensity, pitchMul) {
+    const inten = intensity != null ? intensity : 1.0;
+    const pMul = (pitchMul != null ? pitchMul : 1.0) * randRange(0.96, 1.04);
+
+    // 1. Razor-sharp initial ball-on-wood transient snap
+    playNoiseBurst({
+      start: start,
+      dur: 0.028,
+      filterType: "highpass",
+      freq: 2200 * pMul,
+      gain: 0.48 * inten,
+      attack: 0.001
+    });
+
+    // 2. Primary ash-wood barrel resonant bandpass impulse
+    playNoiseBurst({
+      start: start,
+      dur: 0.075,
+      filterType: "bandpass",
+      freq: 1450 * pMul,
+      freqEnd: 920 * pMul,
+      q: 4.2,
+      gain: 0.56 * inten,
+      attack: 0.001
+    });
+
+    // 3. Upper wood crack overtone ring
+    playNoiseBurst({
+      start: start,
+      dur: 0.055,
+      filterType: "bandpass",
+      freq: 2850 * pMul,
+      freqEnd: 1950 * pMul,
+      q: 5.5,
+      gain: 0.34 * inten,
+      attack: 0.001
+    });
+
+    // 4. Short hollow wood ping body
+    playTone({
+      start: start,
+      dur: 0.048,
+      type: "triangle",
+      freq: 1180 * pMul,
+      freqEnd: 680 * pMul,
+      gain: 0.24 * inten,
+      attack: 0.001
+    });
+
+    // 5. Solid bat-barrel low-mid thump
+    playTone({
+      start: start,
+      dur: 0.055,
+      type: "sine",
+      freq: 255 * pMul,
+      freqEnd: 92,
+      gain: 0.34 * inten,
+      attack: 0.001
+    });
+
+    // 6. Open-air ballpark slap-back echo
+    playNoiseBurst({
+      start: start + 0.082,
+      dur: 0.095,
+      filterType: "bandpass",
+      freq: 1150 * pMul,
+      freqEnd: 680,
+      q: 1.8,
+      gain: 0.13 * inten,
+      attack: 0.005,
+      pink: true
+    });
+  }
+
+  // Jammed / end-cap dull wood thud for early/late contact
+  function playWeakWoodThud(start) {
+    const pMul = randRange(0.94, 1.05);
+    // Low damped wood clunk
+    playNoiseBurst({
+      start: start,
+      dur: 0.075,
+      filterType: "bandpass",
+      freq: 620 * pMul,
+      freqEnd: 310 * pMul,
+      q: 2.4,
+      gain: 0.42,
+      attack: 0.002,
+      pink: true
+    });
+    // Muted handle vibration
+    playTone({
+      start: start,
+      dur: 0.075,
+      type: "triangle",
+      freq: 185 * pMul,
+      freqEnd: 68,
+      gain: 0.34,
+      attack: 0.002,
+      filterFreq: 520
+    });
+    // Slight clunky secondary wood buzz
+    playTone({
+      start: start + 0.012,
+      dur: 0.055,
+      type: "sine",
+      freq: 410 * pMul,
+      freqEnd: 260,
+      gain: 0.14,
+      attack: 0.002
+    });
+  }
+
+  // Leather catcher's mitt / fielding glove pop
+  function playMittPop(start, hardness) {
+    const h = clamp(hardness != null ? hardness : 0.9, 0.35, 1.2);
+    const pMul = randRange(0.95, 1.05);
+
+    // Tight leather pocket thump (~180Hz bandpass)
+    playNoiseBurst({
+      start: start,
+      dur: 0.075,
+      filterType: "bandpass",
+      freq: 185 * pMul,
+      freqEnd: 115,
+      q: 2.2,
+      gain: 0.50 * h,
+      attack: 0.001,
+      pink: true
+    });
+
+    // Sub-leather punch
+    playTone({
+      start: start,
+      dur: 0.062,
+      type: "sine",
+      freq: 195 * pMul,
+      freqEnd: 78,
+      gain: 0.38 * h,
+      attack: 0.001
+    });
+
+    // Crisp leather slap transient
+    playNoiseBurst({
+      start: start,
+      dur: 0.026,
+      filterType: "bandpass",
+      freq: 1380 * pMul,
+      freqEnd: 750,
+      q: 1.7,
+      gain: 0.32 * h,
+      attack: 0.001
+    });
+  }
+
+  // Rising stadium crowd roar / cheer swell
+  function playCrowdRoar(start, dur, peakGain) {
+    const d = dur || 1.4;
+    const g = peakGain || 0.24;
+
+    // Warm main body of crowd roar
+    playNoiseBurst({
+      start: start,
+      dur: d,
+      filterType: "bandpass",
+      freq: 440,
+      freqMid: 820,
+      freqEnd: 520,
+      midRatio: 0.28,
+      q: 0.75,
+      gain: g,
+      attack: Math.min(0.24, d * 0.22),
+      hold: d * 0.24,
+      linearDecay: true,
+      pink: true
+    });
+
+    // Bright cheering/clapping upper wash
+    playNoiseBurst({
+      start: start + 0.04,
+      dur: d * 0.92,
+      filterType: "bandpass",
+      freq: 1350,
+      freqMid: 2300,
+      freqEnd: 1450,
+      midRatio: 0.25,
+      q: 0.95,
+      gain: g * 0.52,
+      attack: Math.min(0.20, d * 0.20),
+      hold: d * 0.20,
+      linearDecay: true,
+      pink: true
+    });
+  }
+
+  // Classic ballpark crowd "awww..." downward filtered sigh / groan
+  function playCrowdSigh(start, dur, peakGain) {
+    const d = dur || 0.75;
+    const g = peakGain || 0.19;
+
+    // Primary descending vocal formant
+    playNoiseBurst({
+      start: start,
+      dur: d,
+      filterType: "bandpass",
+      freq: 860,
+      freqEnd: 310,
+      q: 2.0,
+      gain: g,
+      attack: 0.09,
+      linearDecay: true,
+      pink: true
+    });
+
+    // Secondary nasal "aww" upper formant
+    playNoiseBurst({
+      start: start + 0.02,
+      dur: d * 0.88,
+      filterType: "bandpass",
+      freq: 1580,
+      freqEnd: 580,
+      q: 2.6,
+      gain: g * 0.45,
+      attack: 0.08,
+      linearDecay: true,
+      pink: true
+    });
+  }
+
+  // Staggered distant ballpark fireworks (mortar pop + sparkling crackles)
+  function playFireworks(start, count) {
+    const n = count || 3;
+    let t = start;
+    for (let i = 0; i < n; i++) {
+      const burstT = t + randRange(-0.04, 0.05);
+      // Distant booming shell pop
+      playTone({
+        start: burstT,
+        dur: 0.18,
+        type: "sine",
+        freq: randRange(105, 138),
+        freqEnd: 36,
+        gain: 0.26,
+        attack: 0.002
+      });
+      playNoiseBurst({
+        start: burstT,
+        dur: 0.22,
+        filterType: "lowpass",
+        freq: 1200,
+        freqEnd: 280,
+        gain: 0.24,
+        attack: 0.002,
+        pink: true
+      });
+
+      // Sparkling high-frequency crackle scatter
+      const sparks = 5;
+      for (let s = 0; s < sparks; s++) {
+        const st = burstT + 0.05 + s * 0.055 + randRange(0, 0.04);
+        playNoiseBurst({
+          start: st,
+          dur: randRange(0.022, 0.048),
+          filterType: "bandpass",
+          freq: randRange(3200, 5800),
+          q: 2.4,
+          gain: randRange(0.05, 0.11) * (1 - s * 0.12),
+          attack: 0.001
+        });
+      }
+      t += randRange(0.46, 0.58);
+    }
+  }
+
+  // Classic upbeat 6-note ballpark organ "Charge!" fanfare: C-E-G-C-G-C!
+  function playChargeFanfare(start, vol) {
+    const v = vol != null ? vol : 0.18;
+    const notes = [
+      { f: 523.25, t: 0.00, d: 0.11 }, // C5
+      { f: 659.25, t: 0.11, d: 0.11 }, // E5
+      { f: 783.99, t: 0.22, d: 0.11 }, // G5
+      { f: 1046.50, t: 0.34, d: 0.19 }, // C6
+      { f: 783.99, t: 0.54, d: 0.11 }, // G5
+      { f: 1046.50, t: 0.66, d: 0.50 }  // C6!
+    ];
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      playOrganNote(n.f, start + n.t, n.d, v, { brass: i === notes.length - 1 });
+    }
+    // Warm stadium chord bolster on the final celebratory C6
+    playOrganNote(523.25, start + 0.66, 0.50, v * 0.55, { noClick: true });
+    playOrganNote(659.25, start + 0.66, 0.50, v * 0.45, { noClick: true });
+    playOrganNote(783.99, start + 0.66, 0.50, v * 0.45, { noClick: true });
+  }
+
+  // Dramatic low-brass/organ "strike-three" downward cadence
+  function playStrikeoutCadence(start) {
+    const notes = [
+      { f: 196.00, t: 0.00, d: 0.16 }, // G3
+      { f: 185.00, t: 0.16, d: 0.16 }, // F#3
+      { f: 146.83, t: 0.32, d: 0.42 }  // D3
+    ];
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      playOrganNote(n.f, start + n.t, n.d, 0.21, { brass: true, lpFreq: 1150 });
+    }
+    playOrganNote(110.00, start + 0.32, 0.42, 0.14, { brass: true, lpFreq: 850, noClick: true });
+  }
+
+  // Upbeat 3-note major walk chime (C5-E5-G5)
+  function playWalkChime(start) {
+    const notes = [523.25, 659.25, 783.99];
+    for (let i = 0; i < notes.length; i++) {
+      const t = start + i * 0.095;
+      playOrganNote(notes[i], t, i === 2 ? 0.34 : 0.12, 0.14, { lpFreq: 3600 });
+      playTone({
+        start: t,
+        dur: i === 2 ? 0.32 : 0.14,
+        type: "triangle",
+        freq: notes[i] * 2,
+        gain: 0.055,
+        attack: 0.004
+      });
+    }
+  }
+
+  // Bright electric harmonic shimmer chord for BARRELED signature hits
+  function playBarreledShimmer(start) {
+    const chord = [523.25, 783.99, 987.77, 1174.66, 1318.51]; // C5, G5, B5, D6, E6 (Cmaj9 sparkle)
+    for (let i = 0; i < chord.length; i++) {
+      const t = start + i * 0.014;
+      playTone({
+        start: t,
+        dur: 0.52 - i * 0.03,
+        type: i < 2 ? "triangle" : "sine",
+        freq: chord[i],
+        freqEnd: chord[i] * 1.008,
+        detune: (i % 2 === 0 ? -5 : 5),
+        gain: 0.11 - i * 0.012,
+        attack: 0.006
+      });
+    }
+    // Electric airy sheen burst
+    playNoiseBurst({
+      start: start + 0.01,
+      dur: 0.28,
+      filterType: "bandpass",
+      freq: 4200,
+      freqEnd: 6200,
+      q: 2.2,
+      gain: 0.09,
+      attack: 0.01
+    });
+  }
+
+  // Comic downward trombone / organ sigh for fielding errors & drops
+  function playComicSadSigh(start) {
+    const steps = [
+      { f0: 311.13, f1: 302.0, t: 0.00, d: 0.17 }, // Eb4
+      { f0: 293.66, f1: 285.0, t: 0.18, d: 0.17 }, // D4
+      { f0: 277.18, f1: 268.0, t: 0.36, d: 0.17 }, // Db4
+      { f0: 261.63, f1: 232.0, t: 0.54, d: 0.44 }  // C4 drooping down
+    ];
+    for (let i = 0; i < steps.length; i++) {
+      const s = steps[i];
+      playTone({
+        start: start + s.t,
+        dur: s.d,
+        type: "sawtooth",
+        freq: s.f0,
+        freqEnd: s.f1,
+        gain: 0.15,
+        attack: 0.018,
+        sustain: s.d * 0.55,
+        filterType: "lowpass",
+        filterFreq: 1050,
+        filterQ: 2.6
+      });
+      playTone({
+        start: start + s.t,
+        dur: s.d,
+        type: "triangle",
+        freq: s.f0 * 0.5,
+        freqEnd: s.f1 * 0.5,
+        gain: 0.10,
+        attack: 0.018,
+        sustain: s.d * 0.55
+      });
+    }
+  }
+
+  // --- Event Dispatcher ---
+
+  function dispatchEvent(ev) {
+    const now = ctx.currentTime;
+    const type = ev.type;
+
+    switch (type) {
+      case "pitch_release": {
+        const mph = clamp(typeof ev.mph === "number" ? ev.mph : 88, 77, 99);
+        const norm = (mph - 77) / 22; // 0..1
+        const dur = 0.15 - norm * 0.045;
+        playNoiseBurst({
+          start: now,
+          dur: dur,
+          filterType: "highpass",
+          freq: 780 + norm * 620,
+          freqMid: 2100 + norm * 1450,
+          freqEnd: 1100 + norm * 500,
+          midRatio: 0.42,
+          gain: 0.16 + norm * 0.13,
+          attack: 0.015
+        });
+        playTone({
+          start: now,
+          dur: dur * 0.9,
+          type: "sine",
+          freq: 430 + norm * 240,
+          freqEnd: 240 + norm * 120,
+          gain: 0.035 + norm * 0.025,
+          attack: 0.01
+        });
+        break;
+      }
+
+      case "swing": {
+        const isPower = ev.swingType === "power";
+        const dur = isPower ? 0.19 : 0.145;
+        playNoiseBurst({
+          start: now,
+          dur: dur,
+          filterType: "bandpass",
+          freq: isPower ? 210 : 330,
+          freqMid: isPower ? 920 : 1380,
+          freqEnd: isPower ? 280 : 460,
+          midRatio: 0.44,
+          q: isPower ? 1.15 : 1.45,
+          gain: isPower ? 0.36 : 0.25,
+          attack: 0.022,
+          pink: isPower
+        });
+        if (isPower) {
+          // Extra low-mid meaty bat-whip air punch
+          playTone({
+            start: now + 0.015,
+            dur: 0.12,
+            type: "sine",
+            freq: 165,
+            freqEnd: 68,
+            gain: 0.16,
+            attack: 0.015
+          });
+        }
+        break;
+      }
+
+      case "contact": {
+        const quality = ev.quality || "good";
+        const adv = typeof ev.adv === "number" ? ev.adv : undefined;
+        const isHR = adv === 4 || !!ev.isHR;
+
+        if (quality === "barreled") {
+          // SIGNATURE BARRELED SOUND: punchy ash crack + deep sub-bass drop + electric harmonic shimmer!
+          playWoodCrack(now, 1.18, 1.07);
+          playTone({
+            start: now,
+            dur: 0.27,
+            type: "sine",
+            freq: 90,
+            freqEnd: 38,
+            gain: 0.54,
+            attack: 0.003
+          });
+          playBarreledShimmer(now + 0.012);
+
+          if (isHR) {
+            playCrowdRoar(now + 0.12, 2.55, 0.33);
+            playChargeFanfare(now + 0.36, 0.19);
+            playFireworks(now + 0.68, 3);
+          } else if (adv != null && adv >= 2) {
+            playCrowdRoar(now + 0.10, 1.55, 0.26);
+          } else if (adv === 0) {
+            playCrowdSigh(now + 0.26, 0.72, 0.18);
+          } else {
+            playCrowdRoar(now + 0.10, 1.05, 0.18);
+          }
+        } else if (quality === "perfect" || quality === "good") {
+          const isPerfect = quality === "perfect";
+          playWoodCrack(now, isPerfect ? 1.02 : 0.86, isPerfect ? 1.03 : 0.97);
+
+          if (isHR) {
+            playCrowdRoar(now + 0.12, 2.45, 0.31);
+            playChargeFanfare(now + 0.38, 0.18);
+            playFireworks(now + 0.70, 3);
+          } else if (adv === 0) {
+            playCrowdSigh(now + 0.24, 0.70, 0.17);
+          } else if (adv != null && adv >= 2) {
+            playCrowdRoar(now + 0.10, 1.40, 0.23);
+          } else {
+            playCrowdRoar(now + 0.10, 0.95, 0.16);
+          }
+        } else {
+          // "early" or "late" jammed/end-cap weak wood thud
+          playWeakWoodThud(now);
+          if (adv === 0) {
+            playCrowdSigh(now + 0.18, 0.68, 0.17);
+          } else if (isHR) {
+            playCrowdRoar(now + 0.12, 2.2, 0.28);
+            playChargeFanfare(now + 0.38, 0.17);
+            playFireworks(now + 0.70, 3);
+          } else if (adv != null && adv >= 1) {
+            playCrowdRoar(now + 0.12, 0.80, 0.13);
+          }
+        }
+        break;
+      }
+
+      case "foul": {
+        const isTip = !!(ev.isTip || ev.tip);
+        const baseFreq = isTip ? 2400 : 1700;
+        const dur = isTip ? 0.048 : 0.072;
+        playNoiseBurst({
+          start: now,
+          dur: dur,
+          filterType: "bandpass",
+          freq: baseFreq,
+          freqEnd: baseFreq * 0.78,
+          q: isTip ? 7.0 : 5.0,
+          gain: isTip ? 0.36 : 0.42,
+          attack: 0.001
+        });
+        playTone({
+          start: now,
+          dur: dur * 0.95,
+          type: "triangle",
+          freq: baseFreq,
+          freqEnd: baseFreq * 0.82,
+          gain: isTip ? 0.22 : 0.26,
+          attack: 0.001
+        });
+        break;
+      }
+
+      case "whiff": {
+        playMittPop(now, 1.0);
+        if (ev.strikeout) {
+          playStrikeoutCadence(now + 0.15);
+          playCrowdSigh(now + 0.22, 0.95, 0.21);
+        }
+        break;
+      }
+
+      case "called_strike": {
+        playMittPop(now, 0.90);
+        // Subtle sharp umpire chime
+        playTone({
+          start: now + 0.06,
+          dur: 0.065,
+          type: "triangle",
+          freq: 880,
+          freqEnd: 880,
+          gain: 0.11,
+          attack: 0.003
+        });
+        playTone({
+          start: now + 0.105,
+          dur: 0.085,
+          type: "sine",
+          freq: 1318.5,
+          freqEnd: 1290,
+          gain: 0.10,
+          attack: 0.003
+        });
+        if (ev.strikeout) {
+          playStrikeoutCadence(now + 0.20);
+          playCrowdSigh(now + 0.26, 0.95, 0.20);
+        }
+        break;
+      }
+
+      case "ball": {
+        playMittPop(now, 0.58);
+        if (ev.walk) {
+          playWalkChime(now + 0.11);
+          playCrowdRoar(now + 0.14, 0.85, 0.14);
+        }
+        break;
+      }
+
+      case "walk": {
+        playWalkChime(now);
+        playCrowdRoar(now + 0.08, 0.90, 0.15);
+        break;
+      }
+
+      case "field_start": {
+        const isHR = !!(ev.isHR || ev.hr || ev.kind === "hr");
+        playWoodCrack(now, isHR ? 1.08 : 0.82, isHR ? 0.92 : 1.0);
+        if (isHR) {
+          playTone({
+            start: now,
+            dur: 0.30,
+            type: "sine",
+            freq: 105,
+            freqEnd: 38,
+            gain: 0.44,
+            attack: 0.003
+          });
+        }
+        break;
+      }
+
+      case "field_result": {
+        const outcome = ev.result || ev.outcome || ev.kind || ev.quality || "";
+        if (outcome === "out" || outcome === "snag" || outcome === "catch") {
+          playMittPop(now, 0.96);
+          playTone({
+            start: now + 0.05,
+            dur: 0.11,
+            type: "triangle",
+            freq: 659.25,
+            freqEnd: 987.77,
+            gain: 0.11,
+            attack: 0.005
+          });
+          playCrowdRoar(now + 0.07, 1.15, 0.23);
+        } else if (outcome === "cpu_k" || outcome === "strikeout") {
+          playMittPop(now, 1.0);
+          // Punchy strikeout cheer chime (rising major triad stab)
+          playOrganNote(587.33, now + 0.08, 0.10, 0.15); // D5
+          playOrganNote(739.99, now + 0.18, 0.10, 0.16); // F#5
+          playOrganNote(880.00, now + 0.28, 0.28, 0.18, { brass: true }); // A5
+          playCrowdRoar(now + 0.12, 1.10, 0.22);
+        } else if (outcome === "error" || outcome === "drop") {
+          // Muted dull thud
+          playNoiseBurst({
+            start: now,
+            dur: 0.085,
+            filterType: "lowpass",
+            freq: 380,
+            gain: 0.36,
+            attack: 0.002,
+            pink: true
+          });
+          playTone({
+            start: now,
+            dur: 0.08,
+            type: "sine",
+            freq: 118,
+            freqEnd: 52,
+            gain: 0.30,
+            attack: 0.002
+          });
+          playComicSadSigh(now + 0.09);
+          playCrowdSigh(now + 0.16, 0.95, 0.21);
+        } else if (outcome === "hr") {
+          // Deep boom + stadium groan
+          playTone({
+            start: now,
+            dur: 0.36,
+            type: "sine",
+            freq: 98,
+            freqEnd: 34,
+            gain: 0.48,
+            attack: 0.004
+          });
+          playNoiseBurst({
+            start: now,
+            dur: 0.34,
+            filterType: "lowpass",
+            freq: 460,
+            freqEnd: 140,
+            gain: 0.32,
+            attack: 0.005,
+            pink: true
+          });
+          playCrowdSigh(now + 0.14, 1.25, 0.26);
+        }
+        break;
+      }
+
+      case "half_end": {
+        // Classic nostalgic 5-note ballpark Hammond organ transition riff
+        const riff = [
+          { f: 392.00, t: 0.00, d: 0.12 }, // G4
+          { f: 440.00, t: 0.12, d: 0.12 }, // A4
+          { f: 523.25, t: 0.24, d: 0.12 }, // C5
+          { f: 587.33, t: 0.36, d: 0.14 }, // D5
+          { f: 523.25, t: 0.51, d: 0.44 }  // C5
+        ];
+        for (let i = 0; i < riff.length; i++) {
+          const n = riff[i];
+          playOrganNote(n.f, now + n.t, n.d, 0.16);
+        }
+        // Warm resolving harmony on final note
+        playOrganNote(349.23, now + 0.51, 0.44, 0.10, { noClick: true }); // F4
+        playOrganNote(440.00, now + 0.51, 0.44, 0.10, { noClick: true }); // A4
+        break;
+      }
+
+      case "game_over": {
+        if (ev.winner === "you") {
+          // Triumphant brassy organ fanfare + big crowd roar + fireworks!
+          const prog = [
+            { notes: [523.25, 659.25, 783.99], t: 0.00, d: 0.18 },
+            { notes: [587.33, 739.99, 880.00], t: 0.19, d: 0.16 },
+            { notes: [659.25, 783.99, 987.77], t: 0.36, d: 0.16 },
+            { notes: [523.25, 659.25, 783.99, 1046.50], t: 0.54, d: 0.85 }
+          ];
+          for (let i = 0; i < prog.length; i++) {
+            const ch = prog[i];
+            const perNoteVol = i === prog.length - 1 ? 0.13 : 0.11;
+            for (let j = 0; j < ch.notes.length; j++) {
+              playOrganNote(ch.notes[j], now + ch.t, ch.d, perNoteVol, {
+                brass: true,
+                noClick: j > 0
+              });
+            }
+          }
+          playCrowdRoar(now + 0.08, 3.1, 0.35);
+          playFireworks(now + 0.45, 5);
+        } else {
+          // Mellow minor organ sign-off for CPU win or tie
+          const minor = [
+            { f: 440.00, t: 0.00, d: 0.24 }, // A4
+            { f: 392.00, t: 0.25, d: 0.24 }, // G4
+            { f: 349.23, t: 0.50, d: 0.26 }, // F4
+            { f: 329.63, t: 0.78, d: 0.75 }  // E4
+          ];
+          for (let i = 0; i < minor.length; i++) {
+            const n = minor[i];
+            playOrganNote(n.f, now + n.t, n.d, 0.14, { lpFreq: 2100 });
+          }
+          // Soft A-minor chord pad on resolve
+          playOrganNote(220.00, now + 0.78, 0.75, 0.11, { lpFreq: 1600, noClick: true });
+          playOrganNote(261.63, now + 0.78, 0.75, 0.10, { lpFreq: 1600, noClick: true });
+          playCrowdSigh(now + 0.15, 1.15, 0.16);
+        }
+        break;
+      }
+
+      case "heckle": {
+        // Playful comical rising "Brrup!" speech-bubble pop (280Hz -> 640Hz -> 520Hz, 90ms)
+        playTone({
+          start: now,
+          dur: 0.09,
+          type: "sine",
+          freq: 280,
+          freqMid: 640,
+          freqEnd: 520,
+          midRatio: 0.62,
+          gain: 0.23,
+          attack: 0.006
+        });
+        // Subtle playful bubble overtone
+        playTone({
+          start: now + 0.008,
+          dur: 0.072,
+          type: "triangle",
+          freq: 560,
+          freqMid: 1280,
+          freqEnd: 1040,
+          midRatio: 0.60,
+          gain: 0.065,
+          attack: 0.005
+        });
+        break;
+      }
+
+      case "ui_click": {
+        // Clean modern tactile click (short 900Hz sine/triangle blip, 25ms)
+        playTone({
+          start: now,
+          dur: 0.025,
+          type: "sine",
+          freq: 920,
+          freqEnd: 880,
+          gain: 0.18,
+          attack: 0.002
+        });
+        playTone({
+          start: now,
+          dur: 0.022,
+          type: "triangle",
+          freq: 900,
+          freqEnd: 860,
+          gain: 0.09,
+          attack: 0.002
+        });
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
+  // --- Stadium Crowd Ambience Bed ---
+
+  function startAmbienceInternal() {
+    if (!ctx || !compressor || !pinkNoiseBuf || muted || !ambienceWanted) return;
+    if (ctx.state !== "running") return;
+    if (ambienceState) return;
+
+    try {
+      const now = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = pinkNoiseBuf;
+      src.loop = true;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(520, now);
+      bp.Q.setValueAtTime(0.85, now);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(1450, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(AMBIENCE_GAIN, now + 0.65);
+
+      // Gentle slow LFO breathing swell on both filter warmth and volume
+      const lfo = ctx.createOscillator();
+      lfo.type = "sine";
+      lfo.frequency.setValueAtTime(0.14, now);
+
+      const lfoFreqGain = ctx.createGain();
+      lfoFreqGain.gain.setValueAtTime(95, now);
+
+      const lfoAmpGain = ctx.createGain();
+      lfoAmpGain.gain.setValueAtTime(0.007, now);
+
+      lfo.connect(lfoFreqGain);
+      lfoFreqGain.connect(bp.frequency);
+
+      lfo.connect(lfoAmpGain);
+      lfoAmpGain.connect(gain.gain);
+
+      src.connect(bp);
+      bp.connect(lp);
+      lp.connect(gain);
+      gain.connect(compressor);
+
+      src.start(now, Math.random() * (NOISE_SECONDS * 0.5));
+      lfo.start(now);
+
+      ambienceState = { src, lfo, bp, lp, lfoFreqGain, lfoAmpGain, gain };
+    } catch (_) {
+      ambienceState = null;
+    }
+  }
+
+  function stopAmbienceInternal() {
+    const st = ambienceState;
+    if (!st) return;
+    ambienceState = null;
+
+    try {
+      const now = ctx ? ctx.currentTime : 0;
+      const stopAt = now + 0.22;
+      if (ctx) {
+        st.gain.gain.cancelScheduledValues(now);
+        st.gain.gain.setValueAtTime(Math.max(0.0001, st.gain.gain.value || AMBIENCE_GAIN), now);
+        st.gain.gain.linearRampToValueAtTime(0.0001, stopAt);
+      }
+      const nodes = [st.src, st.lfo, st.bp, st.lp, st.lfoFreqGain, st.lfoAmpGain, st.gain];
+      bindAutoCleanup(st.src, nodes);
+      try { st.src.stop(stopAt + 0.02); } catch (_) { safeDisconnect(nodes); }
+      try { st.lfo.stop(stopAt + 0.02); } catch (_) {}
+    } catch (_) {
+      safeDisconnect([st.src, st.lfo, st.bp, st.lp, st.lfoFreqGain, st.lfoAmpGain, st.gain]);
+    }
+  }
+
+  // --- Public API ---
+
+  function unlock() {
+    try {
+      const c = ensureContext();
+      if (!c) return;
+      if (c.state === "running") {
+        if (ambienceWanted && !muted) startAmbienceInternal();
+        return;
+      }
+      if (c.state === "suspended" && typeof c.resume === "function") {
+        const p = c.resume();
+        if (p && typeof p.then === "function") {
+          p.then(function () {
+            if (ambienceWanted && !muted && c.state === "running") {
+              startAmbienceInternal();
+            }
+          }).catch(function () {});
+        }
+      }
+    } catch (_) {}
+  }
+
+  function isMuted() {
+    return !!muted;
+  }
+
+  function setMuted(nextMuted) {
+    muted = !!nextMuted;
+    try {
+      if (typeof root.localStorage !== "undefined" && root.localStorage) {
+        root.localStorage.setItem(STORAGE_KEY, muted ? "1" : "0");
+      }
+    } catch (_) {}
+
+    try {
+      if (ctx && masterGain) {
+        const now = ctx.currentTime;
+        const current = masterGain.gain.value;
+        masterGain.gain.cancelScheduledValues(now);
+        masterGain.gain.setValueAtTime(current, now);
+        masterGain.gain.linearRampToValueAtTime(muted ? 0 : MASTER_GAIN, now + 0.04);
+      }
+      if (muted) {
+        stopAmbienceInternal();
+      } else if (ambienceWanted && ctx && ctx.state === "running") {
+        startAmbienceInternal();
+      }
+    } catch (_) {}
+  }
+
+  function toggleMute() {
+    setMuted(!muted);
+    return muted;
+  }
+
+  function setAmbience(active) {
+    ambienceWanted = !!active;
+    try {
+      if (ambienceWanted) {
+        if (!muted && ctx && ctx.state === "running") {
+          startAmbienceInternal();
+        }
+      } else {
+        stopAmbienceInternal();
+      }
+    } catch (_) {}
+  }
+
+  function play(ev) {
+    if (!ev || typeof ev !== "object" || !ev.type) return;
+    if (muted) return;
+
+    try {
+      const c = ensureContext();
+      if (!c) return;
+
+      if (c.state === "running") {
+        dispatchEvent(ev);
+        return;
+      }
+
+      if (c.state === "suspended" && typeof c.resume === "function") {
+        const reqTime = Date.now();
+        const p = c.resume();
+        if (p && typeof p.then === "function") {
+          p.then(function () {
+            if (!muted && c.state === "running" && Date.now() - reqTime < 120) {
+              try { dispatchEvent(ev); } catch (_) {}
+              if (ambienceWanted) startAmbienceInternal();
+            }
+          }).catch(function () {});
+        }
+      }
+    } catch (_) {}
+  }
+
+  const API = {
+    unlock,
+    isMuted,
+    setMuted,
+    toggleMute,
+    setAmbience,
+    play
+  };
+
+  root.GF_SFX = API;
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = API;
+  }
+})(typeof window !== "undefined" ? window : globalThis);

@@ -1,40 +1,140 @@
 'use strict';
 /**
  * Canvas helpers shared by the renderer: sharp full-window scaling, cached
- * layers, soft light, particles, text and panels. Drawing only; it never
- * touches game rules. Coordinates are stage units (the size given to begin()).
+ * layers, camera juice (shake, zoom pulse, hit-stop, screen flash), soft light,
+ * rich arcade particles (sparks, lightning bolts, shockwaves, stars, confetti,
+ * bat flips), text and panels. Drawing/VFX only; never touches game rules.
  */
 (function (root) {
   const TAU = Math.PI * 2;
   const MAX_PIXEL_RATIO = 2;
-  const MAX_PARTICLES = 420;
+  const MAX_PARTICLES = 720;
   const MAX_FRAME = 0.05;
+  const MAX_HITSTOP = 0.12;
   const calmQuery = root.matchMedia ? root.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
 
-  const view = { x: 0, y: 0, w: 0, h: 0, k: 1, t: 0, dt: 0, calm: false };
+  const view = { x: 0, y: 0, w: 0, h: 0, k: 1, t: 0, dt: 0, calm: false, shakeX: 0, shakeY: 0, zoom: 1 };
   const layers = new Map();
   const glows = new Map();
   const memory = new WeakMap();
   let parts = [];
+  let flashes = [];
+  let scheduled = [];
   let last = 0;
+
+  // Camera juice state
+  const camShake = { mag: 0, t: 0, dur: 0 };
+  const camZoom = { peak: 1, t: 0, dur: 0, cx: 480, cy: 462 };
+  let freezeT = 0;
+
+  /** Triggers a decaying camera shake (suppressed under prefers-reduced-motion). */
+  function shake(mag, dur) {
+    if (view.calm || !mag || !dur) return;
+    if (mag >= camShake.mag * (camShake.dur ? (camShake.t / camShake.dur) : 0)) {
+      camShake.mag = Math.min(24, mag);
+      camShake.dur = Math.max(0.05, dur);
+      camShake.t = camShake.dur;
+    }
+  }
+
+  /** Triggers a punch-in / smooth-out camera zoom centered on (cx, cy). */
+  function zoomPulse(scale, dur, cx, cy) {
+    if (view.calm || !scale || !dur) return;
+    camZoom.peak = clamp(scale, 0.92, 1.14);
+    camZoom.dur = Math.max(0.06, dur);
+    camZoom.t = camZoom.dur;
+    camZoom.cx = cx !== undefined ? cx : 480;
+    camZoom.cy = cy !== undefined ? cy : 462;
+  }
+
+  /** Triggers a crisp freeze-frame impact pause (capped at 0.12s). */
+  function hitStop(dur) {
+    if (view.calm || !dur) return;
+    freezeT = Math.min(MAX_HITSTOP, Math.max(freezeT, dur));
+  }
+
+  /** Returns true while a hit-stop freeze frame is active. */
+  function isFrozen() {
+    return freezeT > 0;
+  }
+
+  /** Queues a full-screen impact flash rendered by FX.post(ctx). */
+  function flash(color, alpha, dur) {
+    if (!dur) return;
+    const maxA = view.calm ? Math.min(0.12, alpha || 0.12) : clamp(alpha || 0.25, 0.02, 0.7);
+    if (flashes.length >= 4) flashes.shift();
+    flashes.push({ color: color || '#ffffff', alpha: maxA, t: dur, dur: Math.max(0.04, dur) });
+  }
 
   /**
    * Starts a frame. Sizes the canvas to the window and maps a vw x vh stage to
-   * its centre. The returned view covers the whole window, so backdrops can be
-   * drawn past the stage edges instead of leaving bars.
+   * its centre, applying active camera shake and zoom pulse.
    */
   function begin(ctx, vw, vh) {
     const c = ctx.canvas, ratio = Math.min(MAX_PIXEL_RATIO, root.devicePixelRatio || 1);
     const pw = Math.max(1, Math.round(root.innerWidth * ratio)), ph = Math.max(1, Math.round(root.innerHeight * ratio));
     if (c.width !== pw || c.height !== ph) { c.width = pw; c.height = ph; layers.clear(); }
     const now = performance.now() / 1000;
-    view.dt = Math.min(MAX_FRAME, last ? now - last : 0); last = now;
-    view.t += view.dt;
+    const rawDt = Math.min(MAX_FRAME, last ? Math.max(0, now - last) : 0);
+    last = now;
+    view.dt = rawDt;
+    view.t += rawDt;
     view.calm = calmQuery.matches;
+
+    // Step hit-stop freeze timer cleanly using real frame dt
+    if (freezeT > 0) freezeT = Math.max(0, freezeT - rawDt);
+
+    // Step camera shake
+    let sx = 0, sy = 0;
+    if (camShake.t > 0 && !view.calm) {
+      camShake.t = Math.max(0, camShake.t - rawDt);
+      const frac = camShake.dur > 0 ? camShake.t / camShake.dur : 0;
+      const amp = camShake.mag * frac * frac;
+      const phase = view.t * 68;
+      sx = (Math.sin(phase) * 0.65 + (Math.random() - 0.5) * 0.9) * amp;
+      sy = (Math.cos(phase * 1.27) * 0.65 + (Math.random() - 0.5) * 0.9) * amp;
+    } else {
+      camShake.t = 0;
+    }
+
+    // Step camera zoom pulse (fast punch-in over first 22%, smooth ease-out over rest)
+    let zoom = 1;
+    if (camZoom.t > 0 && !view.calm) {
+      camZoom.t = Math.max(0, camZoom.t - rawDt);
+      const p = 1 - (camZoom.dur > 0 ? camZoom.t / camZoom.dur : 1);
+      let env;
+      if (p < 0.22) {
+        const u = p / 0.22;
+        env = 1 - (1 - u) * (1 - u);
+      } else {
+        const u = (p - 0.22) / 0.78;
+        env = (1 - u) * (1 - u);
+      }
+      zoom = 1 + (camZoom.peak - 1) * env;
+    } else {
+      camZoom.t = 0;
+    }
+
+    // Step screen flashes
+    for (let i = flashes.length - 1; i >= 0; i--) {
+      flashes[i].t -= rawDt;
+      if (flashes[i].t <= 0) flashes.splice(i, 1);
+    }
+
     view.k = Math.min(pw / vw, ph / vh);
     view.w = pw / view.k; view.h = ph / view.k;
     view.x = (vw - view.w) / 2; view.y = (vh - view.h) / 2;
+    view.shakeX = sx; view.shakeY = sy; view.zoom = zoom;
+
+    // Apply base stage transform + zoom around anchor + shake
     ctx.setTransform(view.k, 0, 0, view.k, -view.x * view.k, -view.y * view.k);
+    if (zoom !== 1) {
+      ctx.translate(camZoom.cx, camZoom.cy);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-camZoom.cx, -camZoom.cy);
+    }
+    if (sx || sy) ctx.translate(sx, sy);
+
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.textBaseline = 'alphabetic';
     return view;
@@ -46,7 +146,7 @@
     if (!c) {
       const k = scale || view.k;
       c = document.createElement('canvas');
-      c.width = Math.ceil(w * k); c.height = Math.ceil(h * k);
+      c.width = Math.max(1, Math.ceil(w * k)); c.height = Math.max(1, Math.ceil(h * k));
       const g = c.getContext('2d');
       g.scale(k, k); g.lineJoin = 'round'; g.lineCap = 'round';
       paint(g, w, h);
@@ -164,12 +264,67 @@
   }
 
   /**
+   * Post-processing pass: draws active full-screen impact flashes and subtle
+   * stadium lighting vignette cleanly aligned to the full viewport.
+   */
+  function post(ctx) {
+    ctx.save();
+    ctx.setTransform(view.k, 0, 0, view.k, -view.x * view.k, -view.y * view.k);
+    // Subtle stadium edge vignette (deep twilight navy)
+    vignette(ctx, 0.34, '#050814');
+    // Subtle warm overhead floodlight bloom at very top edge
+    const bloom = layer('stadiumBloom', 256, 64, g => {
+      const gr = g.createLinearGradient(0, 0, 0, 64);
+      gr.addColorStop(0, 'rgba(255,244,210,0.08)');
+      gr.addColorStop(1, 'rgba(255,244,210,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, 256, 64);
+    }, 1);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(bloom, view.x, view.y, view.w, 120);
+
+    // Impact screen flashes
+    for (let i = 0; i < flashes.length; i++) {
+      const fl = flashes[i];
+      const f = clamp(fl.t / fl.dur, 0, 1);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = fl.alpha * f * f;
+      ctx.fillStyle = fl.color;
+      ctx.fillRect(view.x - 4, view.y - 4, view.w + 8, view.h + 8);
+    }
+    ctx.restore();
+  }
+
+  /** Builds jagged 5-segment bolt offsets for a lightning particle. */
+  function buildBoltOffsets(len, jitter) {
+    const pts = [[0, 0]];
+    const segs = 5;
+    for (let i = 1; i < segs; i++) {
+      const t = i / segs;
+      const spread = jitter * Math.sin(t * Math.PI);
+      pts.push([t * len, (Math.random() - 0.5) * 2 * spread]);
+    }
+    pts.push([len, (Math.random() - 0.5) * jitter * 0.4]);
+    return pts;
+  }
+
+  /**
    * Adds a particle. Fields: x, y, vx, vy, life, size, color, g (gravity),
-   * drag, grow, kind ('dot' | 'spark' | 'smoke' | 'chunk' | 'ring' | 'text'), str.
+   * drag, grow, kind ('dot' | 'spark' | 'smoke' | 'chunk' | 'ring' | 'text' |
+   * 'bolt' | 'shockwave' | 'star' | 'confetti' | 'bat'), str.
    */
   function emit(p) {
     if (parts.length >= MAX_PARTICLES) parts.shift();
-    p.max = p.life; p.rot = p.rot || Math.random() * TAU; p.spin = p.spin === undefined ? (Math.random() - 0.5) * 12 : p.spin;
+    p.max = p.life;
+    p.rot = p.rot !== undefined ? p.rot : Math.random() * TAU;
+    p.spin = p.spin === undefined ? (Math.random() - 0.5) * 12 : p.spin;
+    p.seed = p.seed !== undefined ? p.seed : Math.random() * 100;
+    if (p.kind === 'bolt') {
+      p.angle = p.angle !== undefined ? p.angle : Math.atan2(p.vy || 0, p.vx || 1);
+      p.len = p.len || (p.size || 3) * 18;
+      p.jitter = p.jitter || p.len * 0.24;
+      p.pts = buildBoltOffsets(p.len, p.jitter);
+      p.reboltT = 0.045;
+    }
     parts.push(p);
   }
 
@@ -178,37 +333,200 @@
     const count = view.calm ? Math.ceil(n / 3) : n;
     for (let i = 0; i < count; i++) {
       const a = Math.random() * TAU, v = speed * (0.35 + Math.random() * 0.65);
-      emit(Object.assign({}, base, { vx: Math.cos(a) * v + (base.vx || 0), vy: Math.sin(a) * v + (base.vy || 0),
-        life: base.life * (0.6 + Math.random() * 0.6), size: base.size * (0.6 + Math.random() * 0.8) }));
+      emit(Object.assign({}, base, {
+        vx: Math.cos(a) * v + (base.vx || 0),
+        vy: Math.sin(a) * v + (base.vy || 0),
+        life: base.life * (0.6 + Math.random() * 0.6),
+        size: base.size * (0.6 + Math.random() * 0.8)
+      }));
     }
+  }
+
+  /** Returns true if at least one active particle matches `kind`. */
+  function hasKind(kind) {
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i].kind === kind) return true;
+    }
+    return false;
+  }
+
+  /** Draws a 5-point star centered at (0, 0). */
+  function drawStarPath(ctx, outerR, innerR) {
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? outerR : innerR;
+      const a = -Math.PI / 2 + i * (Math.PI / 5);
+      if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+  }
+
+  /** Draws a detailed miniature wooden baseball bat for bat-flip VFX. */
+  function drawFlipBat(ctx, scale) {
+    const s = scale || 1;
+    ctx.scale(s, s);
+    // Subtle golden-white motion aura around spinning bat
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = 'rgba(255, 224, 130, 0.35)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 26, -0.7, 0.7);
+    ctx.stroke();
+    ctx.restore();
+
+    // Handle & tapered ash wood barrel centered around COM
+    // Knob at x = -28, barrel tip at x = +28
+    poly(ctx, [-27, -2.8, -24, -2.8, -23, -1.8, -6, -2.2, 16, -5.2, 26, -5.6, 29, -3.6, 29, 3.6, 26, 5.6, 16, 5.2, -6, 2.2, -23, 1.8, -24, 2.8, -27, 2.8]);
+    ink(ctx, fade(ctx, 0, -5, 0, 5, ['#f3cc82', '#d79e43', '#9e6a22']), 1.4, '#4e3010');
+
+    // Grip tape wrap on handle
+    ctx.fillStyle = '#1b263b';
+    ctx.fillRect(-23.5, -2.1, 15, 4.2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 0.8;
+    for (let gx = -21; gx <= -10; gx += 3.2) {
+      ctx.beginPath(); ctx.moveTo(gx, -2); ctx.lineTo(gx + 1.8, 2); ctx.stroke();
+    }
+    // Specular wood highlight along top barrel
+    ctx.strokeStyle = 'rgba(255, 250, 230, 0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(-2, -1.8); ctx.lineTo(24, -3.6); ctx.stroke();
+    // Brand ring near sweet spot
+    ctx.fillStyle = '#1565c0';
+    ctx.fillRect(6, -3.6, 3, 7.2);
   }
 
   /** Moves and draws all particles in the current coordinate space. */
   function particles(ctx) {
     const dt = view.dt;
+
+    // Step staggered VFX timers (e.g., stadium fireworks)
+    for (let i = scheduled.length - 1; i >= 0; i--) {
+      scheduled[i].delay -= dt;
+      if (scheduled[i].delay <= 0) {
+        const fn = scheduled[i].fn;
+        scheduled.splice(i, 1);
+        fn();
+      }
+    }
+
     parts = parts.filter(p => (p.life -= dt) > 0);
     for (const p of parts) {
       const drag = Math.exp(-(p.drag || 0) * dt);
-      p.vx = (p.vx || 0) * drag; p.vy = (p.vy || 0) * drag + (p.g || 0) * dt;
-      p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.spin * dt; p.size += (p.grow || 0) * dt;
-      const f = p.life / p.max, size = Math.max(0.1, p.size);
+      p.vx = (p.vx || 0) * drag;
+      p.vy = (p.vy || 0) * drag + (p.g || 0) * dt;
+      if (p.kind === 'confetti') {
+        p.x += (p.vx + Math.sin(p.life * 7.5 + p.seed) * 34) * dt;
+        p.y += p.vy * dt;
+      } else {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+      }
+      p.rot += p.spin * dt;
+      p.size += (p.grow || 0) * dt;
+
+      const f = clamp(p.life / p.max, 0, 1);
+      const size = Math.max(0.1, p.size);
       ctx.save();
+
       if (p.kind === 'spark') {
-        ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = Math.min(1, f * 1.6);
-        const len = Math.hypot(p.vx, p.vy) || 1, l = Math.min(26, len * 0.05 + size);
-        ctx.strokeStyle = p.color; ctx.lineWidth = size * f; ctx.lineCap = 'round';
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.min(1, f * 1.6);
+        const len = Math.hypot(p.vx, p.vy) || 1, l = Math.min(28, len * 0.055 + size);
+        ctx.strokeStyle = p.color; ctx.lineWidth = Math.max(0.8, size * f); ctx.lineCap = 'round';
         ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx / len * l, p.y - p.vy / len * l); ctx.stroke();
+
+      } else if (p.kind === 'bolt') {
+        // Jagged 5-segment glowing electric lightning bolt
+        p.reboltT -= dt;
+        if (p.reboltT <= 0 && !view.calm) {
+          p.pts = buildBoltOffsets(p.len * (0.85 + f * 0.35), p.jitter);
+          p.reboltT = 0.04;
+        }
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.angle);
+        const pts = p.pts || buildBoltOffsets(p.len || 48, 12);
+        // Outer electric glow stroke
+        ctx.globalAlpha = Math.min(1, f * 1.4) * 0.65;
+        ctx.strokeStyle = p.color || '#00e5ff';
+        ctx.lineWidth = Math.max(1.5, size * 2.2 * f);
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+        ctx.stroke();
+        // Hot white core
+        ctx.globalAlpha = Math.min(1, f * 1.8);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = Math.max(0.8, size * 0.75 * f);
+        ctx.stroke();
+
+      } else if (p.kind === 'shockwave') {
+        // Expanding crisp ring with soft inner glow
+        ctx.globalCompositeOperation = 'lighter';
+        const lw = Math.max(1, (p.width || 6) * f);
+        // Soft inner halo
+        ctx.globalAlpha = f * 0.32;
+        ctx.strokeStyle = p.color || '#ffd54f';
+        ctx.lineWidth = lw * 3.1;
+        disc(ctx, p.x, p.y, size);
+        ctx.stroke();
+        // Crisp outer rim
+        ctx.globalAlpha = Math.min(1, f * 1.35);
+        ctx.strokeStyle = p.coreColor || '#ffffff';
+        ctx.lineWidth = lw;
+        disc(ctx, p.x, p.y, size);
+        ctx.stroke();
+
+      } else if (p.kind === 'star') {
+        // Rotating 5-point golden/white star burst
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.min(1, f * 1.5);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        const r = size * (0.45 + f * 0.65);
+        drawStarPath(ctx, r, r * 0.44);
+        ctx.fillStyle = p.color || '#ffd54f';
+        ctx.fill();
+        drawStarPath(ctx, r * 0.52, r * 0.22);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+
+      } else if (p.kind === 'confetti') {
+        // Fluttering spinning stadium confetti rectangle
+        ctx.globalAlpha = Math.min(1, f * 2.4);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        const flutter = 0.25 + Math.abs(Math.cos(p.rot * 2.1 + p.seed)) * 0.75;
+        ctx.fillStyle = p.color || '#ffd54f';
+        ctx.fillRect(-size, -size * 0.5 * flutter, size * 2, size * flutter);
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ctx.fillRect(-size, -size * 0.5 * flutter, size * 2, size * 0.35 * flutter);
+
+      } else if (p.kind === 'bat') {
+        // Spinning wooden baseball bat in parabolic arc
+        ctx.globalAlpha = Math.min(1, f * 3);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        drawFlipBat(ctx, size);
+
       } else if (p.kind === 'smoke') {
         ctx.globalAlpha = f * (p.alpha || 0.35); ctx.fillStyle = p.color; disc(ctx, p.x, p.y, size); ctx.fill();
+
       } else if (p.kind === 'chunk') {
         ctx.globalAlpha = Math.min(1, f * 2.5); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
         ctx.fillStyle = p.color; ctx.fillRect(-size, -size * 0.6, size * 2, size * 1.2);
         ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(-size, 0, size * 2, size * 0.6);
+
       } else if (p.kind === 'ring') {
         ctx.globalAlpha = f; ctx.strokeStyle = p.color; ctx.lineWidth = (p.width || 5) * f; disc(ctx, p.x, p.y, size); ctx.stroke();
+
       } else if (p.kind === 'text') {
         ctx.globalAlpha = Math.min(1, f * 2);
         text(ctx, p.str, p.x, p.y, { size, color: p.color, line: 'rgba(0,0,0,.75)' });
+
       } else {
         ctx.globalAlpha = Math.min(1, f * 2); ctx.fillStyle = p.color; disc(ctx, p.x, p.y, size * (0.4 + f * 0.6)); ctx.fill();
       }
@@ -216,7 +534,146 @@
     }
   }
 
-  function clear() { parts = []; }
+  // ---------- High-Level Baseball VFX Presets ----------
 
-  root.FX = { TAU, view, begin, layer, mem, follow, rnd, lerp, clamp, ease, glow, shadow, ink, poly, disc, box, fade, text, bar, vignette, emit, burst, particles, clear };
+  /**
+   * Electric BARRELED! impact preset: camera shake, punch zoom, hit-stop,
+   * gold/cyan flash, dual shockwaves, 6 jagged lightning bolts, 36 sparks,
+   * star bursts, and an iconic spinning bat flip on HRs!
+   */
+  function barrelImpact(x, y, isHR) {
+    shake(isHR ? 14 : 10, isHR ? 0.36 : 0.28);
+    zoomPulse(isHR ? 1.055 : 1.045, isHR ? 0.34 : 0.26, x, y);
+    hitStop(isHR ? 0.085 : 0.06);
+    flash('#ffd54f', isHR ? 0.32 : 0.22, 0.20);
+    flash('#00e5ff', isHR ? 0.20 : 0.14, 0.15);
+
+    // Expanding shockwaves
+    emit({ x, y, vx: 0, vy: 0, size: 12, grow: isHR ? 320 : 250, width: 7, life: 0.42, color: '#ffd54f', coreColor: '#ffffff', kind: 'shockwave' });
+    emit({ x, y, vx: 0, vy: 0, size: 8, grow: isHR ? 220 : 180, width: 5, life: 0.34, color: '#00e5ff', coreColor: '#e0f7fa', kind: 'shockwave' });
+
+    // 6 jagged electric lightning bolts radiating outward
+    const boltCount = view.calm ? 3 : 6;
+    const boltColors = ['#00e5ff', '#ffd54f', '#80f5ff', '#ffe082', '#00e5ff', '#ffd54f'];
+    for (let i = 0; i < boltCount; i++) {
+      const baseA = (i / boltCount) * TAU + (Math.random() - 0.5) * 0.4;
+      emit({
+        x: x + Math.cos(baseA) * 6,
+        y: y + Math.sin(baseA) * 6,
+        vx: Math.cos(baseA) * 45,
+        vy: Math.sin(baseA) * 45,
+        angle: baseA,
+        len: (isHR ? 68 : 52) + Math.random() * 26,
+        jitter: 14,
+        size: 3.0,
+        life: 0.30 + Math.random() * 0.12,
+        color: boltColors[i % boltColors.length],
+        kind: 'bolt'
+      });
+    }
+
+    // 36 glowing sparks (20 gold + 16 electric cyan)
+    burst(20, isHR ? 360 : 290, { x, y, color: '#ffd54f', life: 0.58, size: 3.6, drag: 2.2, g: 140, kind: 'spark' });
+    burst(16, isHR ? 320 : 260, { x, y, color: '#00e5ff', life: 0.50, size: 3.0, drag: 2.5, g: 90, kind: 'spark' });
+
+    // Golden/white 5-point stars
+    burst(view.calm ? 3 : 8, isHR ? 240 : 190, { x, y, color: '#fff59d', life: 0.65, size: 7.5, drag: 2.0, g: 110, kind: 'star' });
+
+    // Dramatic spinning bat flip on Barreled Home Runs
+    if (isHR && !view.calm) {
+      emit({
+        x: x - 44,
+        y: y + 26,
+        vx: -62,
+        vy: -325,
+        g: 560,
+        drag: 0.25,
+        rot: -0.9,
+        spin: -11.5,
+        size: 1.08,
+        life: 1.55,
+        kind: 'bat'
+      });
+    }
+  }
+
+  /** Crisp solid contact preset: contact shockwave, sparks, stars & mild shake. */
+  function solidImpact(x, y, isHR) {
+    shake(isHR ? 8 : 4.5, isHR ? 0.24 : 0.16);
+    if (isHR) {
+      zoomPulse(1.03, 0.22, x, y);
+      hitStop(0.04);
+      flash('#ffe082', 0.18, 0.14);
+    }
+    emit({ x, y, vx: 0, vy: 0, size: 10, grow: isHR ? 230 : 165, width: 5, life: 0.30, color: isHR ? '#ffd54f' : '#fff8e1', coreColor: '#ffffff', kind: 'shockwave' });
+    burst(isHR ? 22 : 14, isHR ? 260 : 195, { x, y, color: isHR ? '#ffd54f' : '#fff59d', life: 0.45, size: 2.8, drag: 2.6, g: 120, kind: 'spark' });
+    burst(isHR ? 5 : 3, 150, { x, y, color: '#ffffff', life: 0.42, size: 5.5, drag: 2.4, kind: 'star' });
+  }
+
+  /** Launches 3 staggered colorful stadium firework bursts + fluttering confetti in the night sky. */
+  function fireworks(cx, cy) {
+    const baseX = cx !== undefined ? cx : 480;
+    const baseY = cy !== undefined ? cy : 76;
+    const palettes = [
+      ['#ffd54f', '#ff5252', '#fff9c4'],
+      ['#00e5ff', '#ff4081', '#e0f7fa'],
+      ['#69f0ae', '#ffd740', '#b388ff']
+    ];
+    const offsets = [
+      { dx: -155, dy: -10, delay: 0 },
+      { dx: 155, dy: -18, delay: 0.22 },
+      { dx: 0, dy: -32, delay: 0.46 }
+    ];
+    const confettiColors = ['#ffd54f', '#ff4081', '#00e5ff', '#69f0ae', '#ffffff', '#ff9100', '#b388ff'];
+
+    for (let i = 0; i < offsets.length; i++) {
+      const o = offsets[i];
+      const pal = palettes[i];
+      const fx = clamp(baseX + o.dx, 130, 830);
+      const fy = clamp(baseY + o.dy, 22, 135);
+      const launch = () => {
+        emit({ x: fx, y: fy, vx: 0, vy: 0, size: 6, grow: 150, width: 3.5, life: 0.36, color: pal[0], coreColor: '#ffffff', kind: 'shockwave' });
+        burst(24, 175, { x: fx, y: fy, color: pal[0], life: 1.05, size: 3.0, drag: 1.8, g: 95, kind: 'spark' });
+        burst(14, 145, { x: fx, y: fy, color: pal[1], life: 0.95, size: 2.6, drag: 2.0, g: 105, kind: 'spark' });
+        burst(view.calm ? 2 : 6, 115, { x: fx, y: fy, color: pal[2], life: 0.85, size: 5.5, drag: 1.9, g: 75, kind: 'star' });
+        const confCount = view.calm ? 6 : 16;
+        for (let c = 0; c < confCount; c++) {
+          const a = -Math.PI * 0.1 - Math.random() * Math.PI * 0.8;
+          const spd = 45 + Math.random() * 115;
+          emit({
+            x: fx + (Math.random() - 0.5) * 30,
+            y: fy + (Math.random() - 0.5) * 16,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd - 20,
+            g: 75,
+            drag: 1.2,
+            size: 3.6 + Math.random() * 2.2,
+            spin: (Math.random() - 0.5) * 10,
+            life: 2.2 + Math.random() * 1.1,
+            color: confettiColors[(i * 3 + c) % confettiColors.length],
+            kind: 'confetti'
+          });
+        }
+      };
+      if (o.delay <= 0) launch();
+      else scheduled.push({ delay: o.delay, fn: launch });
+    }
+  }
+
+  function clear() {
+    parts = [];
+    flashes = [];
+    scheduled = [];
+    camShake.t = 0;
+    camZoom.t = 0;
+    freezeT = 0;
+  }
+
+  root.FX = {
+    TAU, view, begin, layer, mem, follow, rnd, lerp, clamp, ease,
+    glow, shadow, ink, poly, disc, box, fade, text, bar, vignette,
+    emit, burst, particles, clear,
+    shake, zoomPulse, hitStop, isFrozen, flash, post, hasKind,
+    barrelImpact, solidImpact, fireworks
+  };
 })(window);
