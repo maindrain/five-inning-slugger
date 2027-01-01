@@ -1,0 +1,99 @@
+name: Test & Release Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional existing release tag to attach slug-city.apk (e.g. v0.4.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Lint & Headless Smoke Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Syntax check all JavaScript files
+        run: |
+          for f in game/js/*.js game/tests/*.js; do
+            node --check "$f"
+          done
+
+      - name: Run headless simulation smoke suite
+        run: node game/tests/smoke.js
+
+  build-apk:
+    name: Build & Attach Android APK
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag != '' && inputs.tag || github.ref }}
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Ensure Android SDK 35 & build-tools 35.0.0
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+          SDKMANAGER="${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -d "${SDK_DIR}/build-tools/35.0.0" || ! -f "${SDK_DIR}/platforms/android-35/android.jar" ]]; then
+            yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+            "${SDKMANAGER}" "platforms;android-35" "build-tools;35.0.0"
+          fi
+
+      - name: Build and sign slug-city.apk
+        run: ./scripts/build-apk.sh
+
+      - name: Upload slug-city.apk as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: slug-city-apk
+          path: dist/slug-city.apk
+          retention-days: 30
+
+      - name: Attach slug-city.apk to GitHub Release
+        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ inputs.tag }}"
+          if [[ -z "${TAG}" && "${{ github.event_name }}" == "release" ]]; then
+            TAG="${{ github.event.release.tag_name }}"
+          fi
+          if [[ -z "${TAG}" && "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          echo "Attaching dist/slug-city.apk to release tag: ${TAG}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/slug-city.apk --clobber
+          else
+            gh release create "${TAG}" dist/slug-city.apk \
+              --title "Slug City ${TAG}" \
+              --generate-notes
+          fi
