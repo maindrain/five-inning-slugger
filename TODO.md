@@ -20,6 +20,13 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) for the full 5-phase plan toward Slugger 
 - [x] Between-inning dugout buff minigames (Water Bottle Flip, Bubblegum Blow, Prize Wheel) awarding next-inning buffs.
 - [x] 9-player customizable roster (`GF_ROSTER`), Baseball 9 attributes, team/bat/appearance customizer, and live At-Bat player cards.
 
+## Phase 4 (Completed)
+- [x] **Diamond League** season mode (Rookie → Pro → Legend tiers, 6 rival clubs, standings, Slug Coins/XP, training shop & championships).
+- [x] **4 Distinct Ballparks** (Slug City Park, Sunset Sandlot, Harbor Bay Pier, Neon Skyline Dome) with unique wall dimensions, wind physics & turf speed.
+- [x] **Home Run Derby** (10 outs, Fireball 2× streak multiplier, distance & high-score tracking) + 3/5/9-inning & Mercy Rule setup.
+- [x] **1P & 2P Local Multiplayer** (`2P Pass & Play` with turn handoff + `2P Head-to-Head` simultaneous live pitcher vs batter).
+- [x] **Mobile Touchscreen & Remote Controllers** (virtual left thumbstick + contextual right arcade pad, HTML5 Gamepad API for P1+P2 with haptic rumble).
+- [x] **Android APK Wrapper** (`android/`, `scripts/build-apk.sh`) producing signed offline `slug-city.apk` for Android phones.
+
 ## Upcoming Phases
-- [ ] Phase 4: League/season progression, multiple ballparks, Home Run Derby & challenge modes.
-- [ ] Phase 5: Always-online Cloud Run hosting, global leaderboards, and 2P / multi-position online multiplayer.
+- [ ] Phase 5: Always-online Cloud Run hosting, global leaderboards, and online room multiplayer.

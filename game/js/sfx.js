@@ -18,6 +18,7 @@
   let muted = false;
   let ambienceWanted = false;
   let ambienceState = null; // { src, lfo, bp, lp, lfoFreqGain, lfoAmpGain, gain }
+  let silentBufferPrimed = false;
 
   // Restore persisted mute preference safely
   try {
@@ -93,9 +94,26 @@
     pinkNoiseBuf = pBuf;
   }
 
+  function resetAudioGraph() {
+    ctx = null;
+    compressor = null;
+    masterGain = null;
+    sfxBus = null;
+    whiteNoiseBuf = null;
+    pinkNoiseBuf = null;
+    ambienceState = null;
+    silentBufferPrimed = false;
+  }
+
   function ensureContext() {
-    if (ctx) return ctx;
-    const AudioCtx = root.AudioContext || root.webkitAudioContext;
+    if (ctx) {
+      if (ctx.state === "closed") {
+        resetAudioGraph();
+      } else {
+        return ctx;
+      }
+    }
+    const AudioCtx = root && (root.AudioContext || root.webkitAudioContext);
     if (!AudioCtx) return null;
     try {
       ctx = new AudioCtx();
@@ -120,12 +138,35 @@
       buildNoiseBuffers(ctx);
       return ctx;
     } catch (_) {
-      ctx = null;
-      compressor = null;
-      masterGain = null;
-      sfxBus = null;
+      resetAudioGraph();
       return null;
     }
+  }
+
+  // Play a 1-sample silent buffer on first user gesture to reliably unlock iOS/Android WebViews
+  function primeSilentBuffer(audioCtx, force) {
+    if (!audioCtx || (silentBufferPrimed && !force)) return;
+    try {
+      if (
+        typeof audioCtx.createBuffer !== "function" ||
+        typeof audioCtx.createBufferSource !== "function" ||
+        !audioCtx.destination
+      ) {
+        return;
+      }
+      const sr = audioCtx.sampleRate || 22050;
+      const silentBuf = audioCtx.createBuffer(1, 1, sr);
+      const src = audioCtx.createBufferSource();
+      src.buffer = silentBuf;
+      src.connect(audioCtx.destination);
+      bindAutoCleanup(src, [src]);
+      if (typeof src.start === "function") {
+        src.start(0);
+      } else if (typeof src.noteOn === "function") {
+        src.noteOn(0);
+      }
+      silentBufferPrimed = true;
+    } catch (_) {}
   }
 
   // --- Low-level Synthesis Building Blocks ---
@@ -1059,6 +1100,563 @@
         sustain: s.d * 0.52
       });
     }
+  }
+
+  // --- Phase 4 Composite Instruments (Home Run Derby, League, Shop, 2P Handoff, Mercy, Gamepad) ---
+
+  // Explosive Home Run Derby stadium cannon boom (scales smoothly with fireball / hot streaks)
+  function playDerbyCannonBoom(start, hotScale) {
+    const scale = clamp(hotScale != null ? hotScale : 1.0, 0.85, 1.35);
+
+    // 1. Sub-bass cannon chest-thump drop
+    playTone({
+      start: start,
+      dur: 0.42 + (scale - 1) * 0.18,
+      type: "sine",
+      freq: 118 + (scale - 1) * 28,
+      freqEnd: 29,
+      gain: Math.min(0.64, 0.55 * scale),
+      attack: 0.002
+    });
+
+    // 2. Mid-bass iron cannon punch
+    playTone({
+      start: start,
+      dur: 0.16,
+      type: "triangle",
+      freq: 215,
+      freqEnd: 56,
+      gain: Math.min(0.40, 0.31 * scale),
+      attack: 0.001
+    });
+
+    // 3. Sharp gunpowder muzzle crack
+    playNoiseBurst({
+      start: start,
+      dur: 0.045,
+      filterType: "highpass",
+      freq: 1850,
+      gain: Math.min(0.50, 0.42 * scale),
+      attack: 0.001
+    });
+
+    // 4. Explosive barrel blast body
+    playNoiseBurst({
+      start: start,
+      dur: 0.34,
+      filterType: "bandpass",
+      freq: 1350,
+      freqEnd: 220,
+      q: 1.1,
+      gain: Math.min(0.54, 0.46 * scale),
+      attack: 0.002,
+      pink: true
+    });
+
+    // 5. Deep open-stadium cannon tail rumble
+    playNoiseBurst({
+      start: start + 0.015,
+      dur: 0.52 + (scale - 1) * 0.25,
+      filterType: "lowpass",
+      freq: 360,
+      freqEnd: 82,
+      gain: Math.min(0.38, 0.29 * scale),
+      attack: 0.008,
+      linearDecay: true,
+      pink: true
+    });
+  }
+
+  // Shimmering Major-9th celebration arpeggio for Home Run Derby blasts
+  function playMaj9CelebrationArp(start, hotScale) {
+    const scale = clamp(hotScale != null ? hotScale : 1.0, 0.9, 1.35);
+    const isHot = scale > 1.08;
+    // Cmaj9 sparkle ladder: C5, E5, G5, B5, D6, E6 (+ G6 when blazing hot)
+    const notes = isHot
+      ? [523.25, 659.25, 783.99, 987.77, 1174.66, 1318.51, 1567.98]
+      : [523.25, 659.25, 783.99, 987.77, 1174.66, 1318.51];
+    const step = isHot ? 0.046 : 0.054;
+
+    for (let i = 0; i < notes.length; i++) {
+      const t = start + i * step;
+      const isLast = i === notes.length - 1;
+      const f = notes[i];
+      playTone({
+        start: t,
+        dur: isLast ? 0.58 : 0.25,
+        type: "triangle",
+        freq: f,
+        freqEnd: f * 1.006,
+        detune: i % 2 === 0 ? -4 : 4,
+        gain: (isLast ? 0.18 : 0.13) * Math.min(1.18, scale),
+        attack: 0.003
+      });
+      playTone({
+        start: t,
+        dur: isLast ? 0.50 : 0.20,
+        type: "sine",
+        freq: f * 2,
+        detune: i % 2 === 0 ? 5 : -5,
+        gain: (isLast ? 0.085 : 0.06) * Math.min(1.2, scale),
+        attack: 0.003
+      });
+    }
+
+    // Lush warm Hammond Cmaj9 chord bloom at the arpeggio apex
+    const apexT = start + (notes.length - 1) * step;
+    const bloom = [523.25, 783.99, 987.77, 1174.66];
+    for (let j = 0; j < bloom.length; j++) {
+      playOrganNote(bloom[j], apexT, 0.52, 0.085 * Math.min(1.2, scale), {
+        lpFreq: 4200,
+        noClick: j > 0
+      });
+    }
+
+    // Airy high-frequency stadium shimmer veil
+    playNoiseBurst({
+      start: start + 0.06,
+      dur: 0.42,
+      filterType: "bandpass",
+      freq: 3600,
+      freqEnd: 6800,
+      q: 2.2,
+      gain: 0.085 * Math.min(1.25, scale),
+      attack: 0.018
+    });
+  }
+
+  // Blazing flame ignition noise sweep + rising electric synth power chord for Fireball streak!
+  function playDerbyFireballIgnition(start, streak) {
+    const boost = clamp(1 + Math.max(0, (streak || 3) - 3) * 0.06, 1.0, 1.24);
+
+    // 1. Pressurized flame-burst sub punch
+    playTone({
+      start: start,
+      dur: 0.24,
+      type: "sine",
+      freq: 148,
+      freqEnd: 42,
+      gain: 0.44 * boost,
+      attack: 0.004
+    });
+
+    // 2. Blazing flame ignition bandpass sweep ("FWOOSH!")
+    playNoiseBurst({
+      start: start,
+      dur: 0.56,
+      filterType: "bandpass",
+      freq: 220,
+      freqMid: 2450,
+      freqEnd: 560,
+      midRatio: 0.35,
+      q: 1.25,
+      gain: 0.44 * boost,
+      attack: 0.024,
+      hold: 0.11,
+      pink: true
+    });
+
+    // 3. White-hot roaring torch upper flame sweep
+    playNoiseBurst({
+      start: start + 0.02,
+      dur: 0.46,
+      filterType: "bandpass",
+      freq: 1750,
+      freqMid: 4900,
+      freqEnd: 1350,
+      midRatio: 0.42,
+      q: 1.55,
+      gain: 0.22 * boost,
+      attack: 0.028
+    });
+
+    // 4. Sizzling ember crackle sparks
+    for (let i = 0; i < 6; i++) {
+      playNoiseBurst({
+        start: start + 0.07 + i * 0.065 + randRange(0, 0.025),
+        dur: randRange(0.018, 0.036),
+        filterType: "bandpass",
+        freq: randRange(3400, 6200),
+        q: 3.2,
+        gain: randRange(0.06, 0.11),
+        attack: 0.001
+      });
+    }
+
+    // 5. Rising electric synth power chord (Bb3-F4-Bb4-D5 swooping up into locked C4-G4-C5-E5!)
+    const voices = [
+      { f0: 233.08, f1: 261.63, g: 0.13 }, // Bb3 -> C4
+      { f0: 349.23, f1: 392.00, g: 0.13 }, // F4  -> G4
+      { f0: 466.16, f1: 523.25, g: 0.14 }, // Bb4 -> C5
+      { f0: 587.33, f1: 659.25, g: 0.11 }  // D5  -> E5
+    ];
+    for (let v = 0; v < voices.length; v++) {
+      const vc = voices[v];
+      // Detuned dual-sawtooth electric synth pair
+      playTone({
+        start: start + 0.06,
+        dur: 0.68,
+        type: "sawtooth",
+        freq: vc.f0,
+        freqMid: vc.f1,
+        freqEnd: vc.f1 * 1.004,
+        midRatio: 0.26,
+        detune: -9,
+        gain: vc.g * Math.min(1.15, boost),
+        attack: 0.022,
+        sustain: 0.34,
+        filterType: "lowpass",
+        filterFreq: 2700,
+        filterQ: 2.6
+      });
+      playTone({
+        start: start + 0.06,
+        dur: 0.68,
+        type: "sawtooth",
+        freq: vc.f0,
+        freqMid: vc.f1,
+        freqEnd: vc.f1 * 0.997,
+        midRatio: 0.26,
+        detune: 9,
+        gain: vc.g * 0.88 * Math.min(1.15, boost),
+        attack: 0.022,
+        sustain: 0.34,
+        filterType: "lowpass",
+        filterFreq: 2900,
+        filterQ: 2.4
+      });
+    }
+
+    // Electric upper-octave power harmonic zing
+    playTone({
+      start: start + 0.22,
+      dur: 0.44,
+      type: "triangle",
+      freq: 1046.50, // C6
+      freqEnd: 1054.0,
+      gain: 0.11,
+      attack: 0.008
+    });
+    playTone({
+      start: start + 0.25,
+      dur: 0.42,
+      type: "sine",
+      freq: 1567.98, // G6
+      freqEnd: 1575.0,
+      gain: 0.075,
+      attack: 0.008
+    });
+
+    // Hype crowd surge
+    playCrowdRoar(start + 0.14, 1.55, 0.27);
+  }
+
+  // Grand bronze stadium gong for Home Run Derby finale
+  function playStadiumGong(start, vol) {
+    if (!ctx || !sfxBus) return;
+    const v = vol != null ? vol : 0.34;
+    const dur = 1.85;
+    const baseFreq = 164.81 * randRange(0.99, 1.01); // Deep E3 bronze fundamental
+
+    // 1. Heavy felt mallet strike sub-thump
+    playTone({
+      start: start,
+      dur: 0.32,
+      type: "sine",
+      freq: 98,
+      freqEnd: 40,
+      gain: v * 1.25,
+      attack: 0.003
+    });
+    playNoiseBurst({
+      start: start,
+      dur: 0.14,
+      filterType: "lowpass",
+      freq: 620,
+      freqEnd: 160,
+      gain: v * 0.80,
+      attack: 0.003,
+      pink: true
+    });
+
+    // 2. FM bronze gong core (inharmonic 1.414x metallic swell)
+    const carrier = ctx.createOscillator();
+    const mod = ctx.createOscillator();
+    const modGain = ctx.createGain();
+    const env = ctx.createGain();
+
+    carrier.type = "sine";
+    carrier.frequency.setValueAtTime(baseFreq, start);
+    mod.type = "sine";
+    mod.frequency.setValueAtTime(baseFreq * 1.414, start);
+
+    modGain.gain.setValueAtTime(baseFreq * 0.9, start);
+    modGain.gain.linearRampToValueAtTime(baseFreq * 2.1, start + 0.09);
+    modGain.gain.exponentialRampToValueAtTime(Math.max(8, baseFreq * 0.14), start + dur);
+
+    env.gain.setValueAtTime(0.0001, start);
+    env.gain.linearRampToValueAtTime(v, start + 0.012);
+    env.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+
+    mod.connect(modGain);
+    modGain.connect(carrier.frequency);
+    carrier.connect(env);
+    env.connect(sfxBus);
+
+    const nodes = [carrier, mod, modGain, env];
+    bindAutoCleanup(carrier, nodes);
+
+    const stopAt = start + dur + 0.04;
+    mod.start(start);
+    carrier.start(start);
+    mod.stop(stopAt);
+    carrier.stop(stopAt);
+
+    // 3. Stacked inharmonic bronze partials
+    const partials = [
+      { ratio: 1.00, amp: 0.48, d: 1.80, atk: 0.008 },
+      { ratio: 1.41, amp: 0.36, d: 1.60, atk: 0.016 },
+      { ratio: 1.86, amp: 0.28, d: 1.38, atk: 0.022 },
+      { ratio: 2.39, amp: 0.22, d: 1.15, atk: 0.028 },
+      { ratio: 3.14, amp: 0.15, d: 0.92, atk: 0.032 },
+      { ratio: 4.08, amp: 0.10, d: 0.72, atk: 0.036 }
+    ];
+    for (let i = 0; i < partials.length; i++) {
+      const p = partials[i];
+      playTone({
+        start: start,
+        dur: p.d,
+        type: "sine",
+        freq: baseFreq * p.ratio,
+        freqEnd: baseFreq * p.ratio * 0.996,
+        gain: v * p.amp,
+        attack: p.atk
+      });
+    }
+
+    // 4. Shimmering metallic bronze wash
+    playNoiseBurst({
+      start: start + 0.02,
+      dur: 1.40,
+      filterType: "bandpass",
+      freq: 1150,
+      freqMid: 2700,
+      freqEnd: 880,
+      midRatio: 0.28,
+      q: 1.7,
+      gain: v * 0.36,
+      attack: 0.07,
+      pink: true
+    });
+  }
+
+  // Crisp crescendo marching/stadium snare roll into a crash downbeat
+  function playSnareRoll(start, dur, vol) {
+    const d = Math.max(0.24, dur || 0.46);
+    const v = vol != null ? vol : 0.30;
+    const strokes = 14;
+    const step = d / strokes;
+
+    for (let i = 0; i < strokes; i++) {
+      const progress = i / (strokes - 1);
+      const t = start + i * step + randRange(-0.0025, 0.0025);
+      const vel = (0.20 + progress * progress * 0.80) * v;
+
+      // Crisp snare wire buzz
+      playNoiseBurst({
+        start: Math.max(start, t),
+        dur: 0.032,
+        filterType: "bandpass",
+        freq: 2250 + progress * 650,
+        q: 1.5,
+        gain: vel * 0.88,
+        attack: 0.001
+      });
+      // Tight snare shell body tap
+      playTone({
+        start: Math.max(start, t),
+        dur: 0.026,
+        type: "triangle",
+        freq: 205,
+        freqEnd: 138,
+        gain: vel * 0.38,
+        attack: 0.001
+      });
+    }
+
+    // Accented downbeat snare + bass kick + crash cymbal splash!
+    const downbeat = start + d;
+    playNoiseBurst({
+      start: downbeat,
+      dur: 0.068,
+      filterType: "bandpass",
+      freq: 2600,
+      freqEnd: 1500,
+      q: 1.2,
+      gain: v * 1.15,
+      attack: 0.001
+    });
+    playTone({
+      start: downbeat,
+      dur: 0.14,
+      type: "sine",
+      freq: 112,
+      freqEnd: 44,
+      gain: v * 1.20,
+      attack: 0.002
+    });
+    // Shimmering crash cymbal splash
+    playNoiseBurst({
+      start: downbeat,
+      dur: 0.92,
+      filterType: "highpass",
+      freq: 3600,
+      freqEnd: 5200,
+      gain: v * 0.56,
+      attack: 0.004
+    });
+    playNoiseBurst({
+      start: downbeat,
+      dur: 0.72,
+      filterType: "bandpass",
+      freq: 5600,
+      freqEnd: 3800,
+      q: 1.1,
+      gain: v * 0.42,
+      attack: 0.003
+    });
+  }
+
+  // Triumphant brass/organ championship fanfare with snare roll (for league_win & trophy)
+  function playChampionshipFanfare(start, isTrophy) {
+    const rollDur = 0.46;
+    playSnareRoll(start, rollDur, 0.30);
+
+    const t0 = start + rollDur;
+    // Heroic stadium brass/organ progression
+    const calls = [
+      { notes: [392.00, 523.25], t: 0.00, d: 0.13, vol: 0.13 },                      // G4+C5
+      { notes: [523.25, 659.25], t: 0.14, d: 0.13, vol: 0.13 },                      // C5+E5
+      { notes: [659.25, 783.99], t: 0.28, d: 0.13, vol: 0.14 },                      // E5+G5
+      { notes: [523.25, 783.99, 1046.50], t: 0.42, d: 0.24, vol: 0.14 },             // C5+G5+C6
+      { notes: [349.23, 523.25, 698.46, 880.00], t: 0.68, d: 0.20, vol: 0.12 },      // F major
+      { notes: [392.00, 587.33, 783.99, 987.77], t: 0.89, d: 0.20, vol: 0.13 },      // G major
+      { notes: [261.63, 392.00, 523.25, 659.25, 783.99, 1046.50], t: 1.10, d: 1.05, vol: 0.12 } // Grand C major!
+    ];
+
+    for (let i = 0; i < calls.length; i++) {
+      const ch = calls[i];
+      for (let j = 0; j < ch.notes.length; j++) {
+        playOrganNote(ch.notes[j], t0 + ch.t, ch.d, ch.vol, {
+          brass: true,
+          lpFreq: i === calls.length - 1 ? 3400 : 2900,
+          noClick: j > 0
+        });
+      }
+    }
+
+    // Warm horn brass punch on the grand championship resolve chord
+    const hornResolve = [523.25, 783.99, 1046.50];
+    for (let h = 0; h < hornResolve.length; h++) {
+      playTone({
+        start: t0 + 1.10,
+        dur: 0.98,
+        type: "sawtooth",
+        freq: hornResolve[h],
+        freqEnd: hornResolve[h] * 1.003,
+        detune: h % 2 === 0 ? -5 : 5,
+        gain: 0.085,
+        attack: 0.025,
+        sustain: 0.58,
+        filterType: "lowpass",
+        filterFreq: 2300,
+        filterQ: 1.6
+      });
+    }
+
+    // Extra golden trophy sparkle cascade
+    if (isTrophy) {
+      const sparkle = [1046.50, 1318.51, 1567.98, 1975.53, 2093.00]; // C6-E6-G6-B6-C7
+      for (let s = 0; s < sparkle.length; s++) {
+        const st = t0 + 1.12 + s * 0.055;
+        playTone({
+          start: st,
+          dur: s === sparkle.length - 1 ? 0.62 : 0.28,
+          type: "triangle",
+          freq: sparkle[s],
+          freqEnd: sparkle[s] * 1.005,
+          gain: s === sparkle.length - 1 ? 0.14 : 0.10,
+          attack: 0.002
+        });
+        playTone({
+          start: st,
+          dur: s === sparkle.length - 1 ? 0.52 : 0.22,
+          type: "sine",
+          freq: sparkle[s] * 2,
+          gain: 0.05,
+          attack: 0.002
+        });
+      }
+    }
+
+    // Big stadium roar + championship fireworks
+    playCrowdRoar(t0 + 0.04, 3.25, 0.35);
+    playFireworks(t0 + 0.50, isTrophy ? 5 : 4);
+  }
+
+  // Deep commanding ballpark multi-reed stadium horn blast
+  function playStadiumHorn(start, dur, vol) {
+    const d = Math.max(0.35, dur || 0.92);
+    const v = vol != null ? vol : 0.26;
+    // Commanding Bb major stadium air-horn chord stack
+    const reeds = [
+      { f: 116.54, g: 0.44, det: -6 }, // Bb2
+      { f: 174.61, g: 0.38, det: 5 },  // F3
+      { f: 233.08, g: 0.42, det: -4 }, // Bb3
+      { f: 293.66, g: 0.28, det: 7 }   // D4
+    ];
+    for (let i = 0; i < reeds.length; i++) {
+      const r = reeds[i];
+      playTone({
+        start: start,
+        dur: d,
+        type: "sawtooth",
+        freq: r.f * 0.985,
+        freqMid: r.f,
+        freqEnd: r.f * 0.992,
+        midRatio: 0.10,
+        detune: r.det,
+        gain: v * r.g,
+        attack: 0.028,
+        sustain: d * 0.68,
+        filterType: "lowpass",
+        filterFreq: 1450,
+        filterQ: 1.9
+      });
+    }
+    // Deep sub-octave horn body (Bb1)
+    playTone({
+      start: start,
+      dur: d,
+      type: "triangle",
+      freq: 58.27,
+      freqEnd: 57.6,
+      gain: v * 0.46,
+      attack: 0.025,
+      sustain: d * 0.66
+    });
+    // Pressurized air-horn chiff & brass breath
+    playNoiseBurst({
+      start: start,
+      dur: d * 0.85,
+      filterType: "bandpass",
+      freq: 980,
+      freqEnd: 620,
+      q: 1.4,
+      gain: v * 0.24,
+      attack: 0.022,
+      pink: true
+    });
   }
 
   // --- Event Dispatcher ---
@@ -2515,6 +3113,442 @@
         break;
       }
 
+      // --- Phase 4 Home Run Derby, League Championship, Shop, 2P Handoff & Gamepad ---
+
+      case "derby_hr": {
+        const rawStreak = Number(ev.streak);
+        const streak = Number.isFinite(rawStreak) ? Math.max(0, rawStreak) : 0;
+        const isFireball = !!ev.fireball;
+        const isHot = isFireball || streak >= 3;
+        const streakBoost = streak >= 3 ? Math.min(0.22, (streak - 2) * 0.06) : 0;
+        const hotScale = 1.0 + (isFireball ? 0.16 : 0) + streakBoost;
+
+        // 1. Explosive Derby cannon boom
+        playDerbyCannonBoom(now, hotScale);
+
+        // Extra fiery crackle burst when launching a fireball or hot streak blast
+        if (isHot) {
+          playNoiseBurst({
+            start: now + 0.02,
+            dur: 0.36,
+            filterType: "bandpass",
+            freq: 520,
+            freqMid: 2600,
+            freqEnd: 920,
+            midRatio: 0.38,
+            q: 1.4,
+            gain: 0.24 * Math.min(1.25, hotScale),
+            attack: 0.015,
+            pink: true
+          });
+        }
+
+        // 2. Shimmering major-9th celebration arpeggio
+        playMaj9CelebrationArp(now + 0.09, hotScale);
+
+        // 3. Crowd roar surge + Derby fireworks
+        const crowdDur = isHot ? 2.65 : 1.95;
+        const crowdGain = clamp(0.29 + (hotScale - 1) * 0.22, 0.28, 0.37);
+        playCrowdRoar(now + 0.10, crowdDur, crowdGain);
+        playFireworks(now + 0.46, isHot ? 3 : 2);
+        break;
+      }
+
+      case "derby_fireball": {
+        const rawStreak = Number(ev.streak);
+        const streak = Number.isFinite(rawStreak) ? rawStreak : 3;
+        playDerbyFireballIgnition(now, streak);
+        break;
+      }
+
+      case "derby_out": {
+        // Crisp arcade low buzzer/horn thud (distinct from normal strikeout cadence)
+        const rawRem = Number(ev.remaining);
+        const isFinal = !!ev.final || (Number.isFinite(rawRem) && rawRem <= 0);
+        const dur = isFinal ? 0.38 : 0.28;
+
+        // 1. Heavy tactile arcade thud
+        playTone({
+          start: now,
+          dur: 0.12,
+          type: "sine",
+          freq: 118,
+          freqEnd: 42,
+          gain: 0.46,
+          attack: 0.002
+        });
+        playNoiseBurst({
+          start: now,
+          dur: 0.075,
+          filterType: "lowpass",
+          freq: 420,
+          freqEnd: 120,
+          gain: 0.30,
+          attack: 0.001,
+          pink: true
+        });
+
+        // 2. Crisp dissonant arcade low buzzer dyad (D3 + Eb3 + D2 sub)
+        playTone({
+          start: now + 0.006,
+          dur: dur,
+          type: "sawtooth",
+          freq: 146.83, // D3
+          freqEnd: 142.0,
+          gain: 0.22,
+          attack: 0.003,
+          sustain: dur * 0.68,
+          filterType: "lowpass",
+          filterFreq: 1180,
+          filterQ: 2.0
+        });
+        playTone({
+          start: now + 0.006,
+          dur: dur,
+          type: "square",
+          freq: 155.56, // Eb3 crunch
+          freqEnd: 149.5,
+          gain: 0.15,
+          attack: 0.003,
+          sustain: dur * 0.65,
+          filterType: "lowpass",
+          filterFreq: 960,
+          filterQ: 1.8
+        });
+        playTone({
+          start: now + 0.006,
+          dur: dur,
+          type: "triangle",
+          freq: 73.42, // D2 grounding sub
+          freqEnd: 70.0,
+          gain: 0.24,
+          attack: 0.003,
+          sustain: dur * 0.68
+        });
+
+        // 3. Buzzer horn reed rattle + brief subdued crowd sigh
+        playNoiseBurst({
+          start: now + 0.008,
+          dur: dur * 0.85,
+          filterType: "bandpass",
+          freq: 520,
+          freqEnd: 340,
+          q: 2.4,
+          gain: 0.15,
+          attack: 0.004,
+          pink: true
+        });
+        playCrowdSigh(now + 0.08, 0.52, 0.14);
+        break;
+      }
+
+      case "derby_end": {
+        // Grand stadium gong + celebratory organ cadence & crowd swell
+        const isRecord = !!(ev.newRecord || ev.highScore || ev.won);
+        playStadiumGong(now, 0.35);
+
+        // Celebratory Hammond organ cadence following the gong bloom
+        const cadence = [
+          { notes: [349.23, 440.00, 523.25], t: 0.36, d: 0.18, vol: 0.12 },              // F major
+          { notes: [392.00, 493.88, 587.33], t: 0.55, d: 0.18, vol: 0.13 },              // G major
+          { notes: [523.25, 659.25, 783.99, 1046.50], t: 0.75, d: 0.86, vol: 0.14 }      // C major resolve!
+        ];
+        for (let i = 0; i < cadence.length; i++) {
+          const ch = cadence[i];
+          for (let j = 0; j < ch.notes.length; j++) {
+            playOrganNote(ch.notes[j], now + ch.t, ch.d, ch.vol, {
+              brass: i === cadence.length - 1,
+              lpFreq: 3500,
+              noClick: j > 0
+            });
+          }
+        }
+
+        if (isRecord) {
+          playMaj9CelebrationArp(now + 0.82, 1.15);
+        }
+
+        playCrowdRoar(now + 0.16, 2.85, 0.34);
+        playFireworks(now + 0.68, isRecord ? 4 : 2);
+        break;
+      }
+
+      case "league_win": {
+        const isChamp = !!(ev.championship || ev.tier === "championship" || ev.trophy);
+        playChampionshipFanfare(now, isChamp);
+        break;
+      }
+
+      case "trophy": {
+        playChampionshipFanfare(now, true);
+        break;
+      }
+
+      case "coin_gain": {
+        // Sparkling retro-modern dual-tone coin chime (B5 -> E6)
+        const rawAmt = Number(ev.amount != null ? ev.amount : ev.count);
+        const isBig = !!ev.big || (Number.isFinite(rawAmt) && rawAmt >= 50);
+
+        // Crisp metallic coin-clink transient
+        playNoiseBurst({
+          start: now,
+          dur: 0.014,
+          filterType: "bandpass",
+          freq: 4800,
+          q: 3.6,
+          gain: 0.13,
+          attack: 0.001
+        });
+
+        // Note 1: bright B5 (987.77Hz)
+        playTone({
+          start: now,
+          dur: 0.085,
+          type: "sine",
+          freq: 987.77,
+          freqEnd: 991.0,
+          gain: 0.22,
+          attack: 0.002
+        });
+        playTone({
+          start: now,
+          dur: 0.070,
+          type: "triangle",
+          freq: 1975.53,
+          gain: 0.085,
+          attack: 0.002
+        });
+
+        // Note 2: sparkling E6 (1318.51Hz)
+        playTone({
+          start: now + 0.072,
+          dur: isBig ? 0.14 : 0.28,
+          type: "sine",
+          freq: 1318.51,
+          freqEnd: 1322.0,
+          gain: 0.24,
+          attack: 0.002
+        });
+        playTone({
+          start: now + 0.072,
+          dur: isBig ? 0.12 : 0.23,
+          type: "triangle",
+          freq: 2637.02,
+          gain: 0.09,
+          attack: 0.002
+        });
+
+        // Bonus sparkling 3rd high ping (B6) for big payouts
+        if (isBig) {
+          playTone({
+            start: now + 0.145,
+            dur: 0.30,
+            type: "sine",
+            freq: 1975.53,
+            freqEnd: 1984.0,
+            gain: 0.18,
+            attack: 0.002
+          });
+          playTone({
+            start: now + 0.145,
+            dur: 0.24,
+            type: "triangle",
+            freq: 3951.07,
+            gain: 0.06,
+            attack: 0.002
+          });
+        }
+        break;
+      }
+
+      case "upgrade_buy": {
+        // Power-up chord cascade with tactile purchase click & sparkling top bloom
+        const rawLevel = Number(ev.level != null ? ev.level : ev.tier);
+        const levelLift = Number.isFinite(rawLevel) ? clamp((rawLevel - 1) * 0.025, 0, 0.12) : 0;
+        const mul = 1 + levelLift;
+
+        // Tactile register confirm click
+        playNoiseBurst({
+          start: now,
+          dur: 0.016,
+          filterType: "bandpass",
+          freq: 3400,
+          q: 2.8,
+          gain: 0.16,
+          attack: 0.001
+        });
+        playTone({
+          start: now,
+          dur: 0.09,
+          type: "sine",
+          freq: 130.81, // C3 punch
+          freqEnd: 82.0,
+          gain: 0.20,
+          attack: 0.002
+        });
+
+        // Ascending power-up cascade (C5 -> E5 -> G5 -> A5 -> C6 -> E6)
+        const cascade = [523.25, 659.25, 783.99, 880.00, 1046.50, 1318.51];
+        for (let i = 0; i < cascade.length; i++) {
+          const t = now + i * 0.048;
+          const isLast = i === cascade.length - 1;
+          const f = cascade[i] * mul;
+          playTone({
+            start: t,
+            dur: isLast ? 0.48 : 0.18,
+            type: "triangle",
+            freq: f,
+            freqEnd: f * 1.005,
+            detune: i % 2 === 0 ? -4 : 4,
+            gain: isLast ? 0.20 : 0.145,
+            attack: 0.002
+          });
+          playTone({
+            start: t,
+            dur: isLast ? 0.42 : 0.15,
+            type: "sine",
+            freq: f * 2,
+            gain: isLast ? 0.085 : 0.06,
+            attack: 0.002
+          });
+        }
+
+        // Rich celebratory chord sustain at cascade top
+        const topT = now + (cascade.length - 1) * 0.048;
+        playOrganNote(523.25 * mul, topT, 0.44, 0.10, { lpFreq: 3800, noClick: true });
+        playOrganNote(783.99 * mul, topT, 0.44, 0.10, { lpFreq: 3800, noClick: true });
+        playOrganNote(1046.50 * mul, topT, 0.46, 0.12, { lpFreq: 4200, noClick: true });
+
+        // High power-up sparkle sweep
+        playNoiseBurst({
+          start: now + 0.12,
+          dur: 0.34,
+          filterType: "bandpass",
+          freq: 3200,
+          freqEnd: 6800,
+          q: 2.2,
+          gain: 0.085,
+          attack: 0.015
+        });
+        break;
+      }
+
+      case "handoff": {
+        // Snappy 2-tone turn-switch chime for 2P Pass-and-Play handoffs
+        const pTag = String(ev.player != null ? ev.player : "").toLowerCase();
+        const isP2 = ev.player === 2 || pTag === "2" || pTag === "p2" || pTag === "home";
+        const f1 = isP2 ? 587.33 : 523.25; // D5 or C5
+        const f2 = isP2 ? 880.00 : 783.99; // A5 or G5 (clean fifth jump)
+
+        // Subtle airy turn-switch tick
+        playNoiseBurst({
+          start: now,
+          dur: 0.036,
+          filterType: "bandpass",
+          freq: 1800,
+          freqEnd: 3200,
+          q: 1.8,
+          gain: 0.09,
+          attack: 0.003
+        });
+
+        // Tone 1 (snappy wood/marimba-like triangle + sine)
+        playTone({
+          start: now,
+          dur: 0.085,
+          type: "triangle",
+          freq: f1,
+          freqEnd: f1 * 1.003,
+          gain: 0.21,
+          attack: 0.002
+        });
+        playTone({
+          start: now,
+          dur: 0.075,
+          type: "sine",
+          freq: f1 * 2,
+          gain: 0.065,
+          attack: 0.002
+        });
+
+        // Tone 2 (bright resolved fifth)
+        playTone({
+          start: now + 0.082,
+          dur: 0.22,
+          type: "triangle",
+          freq: f2,
+          freqEnd: f2 * 1.004,
+          gain: 0.23,
+          attack: 0.002
+        });
+        playTone({
+          start: now + 0.082,
+          dur: 0.18,
+          type: "sine",
+          freq: f2 * 2,
+          gain: 0.08,
+          attack: 0.002
+        });
+        break;
+      }
+
+      case "mercy_rule": {
+        // Dramatic umpire bell + commanding stadium horn blast
+        playBoxingBell(now, 0.42, 0.34);
+        playBoxingBell(now + 0.16, 0.80, 0.38);
+        playStadiumHorn(now + 0.26, 0.96, 0.27);
+        playCrowdRoar(now + 0.18, 2.35, 0.30);
+        break;
+      }
+
+      case "controller_connect": {
+        // Clean pleasant 2-note glassy synth chime for Bluetooth/USB gamepad connect
+        const rawIdx = Number(ev.index != null ? ev.index : ev.slot);
+        const slot = Number.isFinite(rawIdx) ? clamp(Math.floor(rawIdx), 0, 3) : 0;
+        const slotMul = Math.pow(1.059463, slot); // gentle semitone lift per controller slot
+        const n1 = 659.25 * slotMul; // E5
+        const n2 = 987.77 * slotMul; // B5
+
+        // Note 1: smooth glassy ping
+        playTone({
+          start: now,
+          dur: 0.105,
+          type: "sine",
+          freq: n1,
+          freqEnd: n1 * 1.002,
+          gain: 0.20,
+          attack: 0.004
+        });
+        playTone({
+          start: now,
+          dur: 0.085,
+          type: "triangle",
+          freq: n1 * 2,
+          gain: 0.045,
+          attack: 0.004
+        });
+
+        // Note 2: warm resolving fifth
+        playTone({
+          start: now + 0.09,
+          dur: 0.28,
+          type: "sine",
+          freq: n2,
+          freqEnd: n2 * 1.002,
+          gain: 0.22,
+          attack: 0.004
+        });
+        playTone({
+          start: now + 0.09,
+          dur: 0.22,
+          type: "triangle",
+          freq: n2 * 2,
+          gain: 0.055,
+          attack: 0.004
+        });
+        break;
+      }
+
       default:
         break;
     }
@@ -2605,14 +3639,24 @@
     try {
       const c = ensureContext();
       if (!c) return;
-      if (c.state === "running") {
+      const state = c.state;
+      // Prime a 1-sample silent buffer on first gesture (and when waking from iOS "interrupted")
+      primeSilentBuffer(c, state === "interrupted");
+
+      if (state === "running") {
         if (ambienceWanted && !muted) startAmbienceInternal();
         return;
       }
-      if (c.state === "suspended" && typeof c.resume === "function") {
-        const p = c.resume();
+      if ((state === "suspended" || state === "interrupted") && typeof c.resume === "function") {
+        let p;
+        try {
+          p = c.resume();
+        } catch (_) {
+          p = null;
+        }
         if (p && typeof p.then === "function") {
           p.then(function () {
+            primeSilentBuffer(c, false);
             if (ambienceWanted && !muted && c.state === "running") {
               startAmbienceInternal();
             }
@@ -2681,12 +3725,17 @@
         return;
       }
 
-      if (c.state === "suspended" && typeof c.resume === "function") {
+      if ((c.state === "suspended" || c.state === "interrupted") && typeof c.resume === "function") {
         const reqTime = Date.now();
-        const p = c.resume();
+        let p;
+        try {
+          p = c.resume();
+        } catch (_) {
+          p = null;
+        }
         if (p && typeof p.then === "function") {
           p.then(function () {
-            if (!muted && c.state === "running" && Date.now() - reqTime < 120) {
+            if (!muted && c.state === "running" && Date.now() - reqTime < 150) {
               try { dispatchEvent(ev); } catch (_) {}
               if (ambienceWanted) startAmbienceInternal();
             }

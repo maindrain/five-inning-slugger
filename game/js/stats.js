@@ -39,7 +39,13 @@
     brawlsWon: 0,
     brawlsLost: 0,
     hbps: 0,
-    dugoutWins: 0
+    dugoutWins: 0,
+    derbyBest: 0,
+    derbyBestHrs: 0,
+    derbyLongest: 0,
+    leagueWins: 0,
+    leagueTitles: 0,
+    mpGames: 0
   };
 
   let memoryStore = null;
@@ -318,9 +324,60 @@
       const lhr = Number(gameStats.longestHr) || 0;
       if (ev > st.maxExitVelo) st.maxExitVelo = Math.round(ev);
       if (lhr > st.longestHr) st.longestHr = Math.round(lhr);
+      if (gameStats.isMultiplayer) st.mpGames++;
     }
 
     return save(st);
+  }
+
+  function recordDerby(st, derbySummary) {
+    let base;
+    let summary;
+    if (derbySummary === undefined && st && typeof st === "object" &&
+        ("score" in st || "hrs" in st || "longestHr" in st || "outsLeft" in st)) {
+      base = load();
+      summary = st;
+    } else {
+      base = normalize(st && typeof st === "object" ? st : load());
+      summary = derbySummary && typeof derbySummary === "object" ? derbySummary : {};
+    }
+
+    const score = Math.max(0, Math.round(Number(summary.score) || 0));
+    const hrs = Math.max(0, Math.round(Number(summary.hrs) || 0));
+    const longest = Math.max(0, Math.round(Number(summary.longestHr || summary.longest) || 0));
+
+    if (score > base.derbyBest) base.derbyBest = score;
+    if (hrs > base.derbyBestHrs) base.derbyBestHrs = hrs;
+    if (longest > base.derbyLongest) base.derbyLongest = longest;
+    if (longest > base.longestHr) base.longestHr = longest;
+
+    const saved = save(base);
+    if (derbySummary !== undefined && st && typeof st === "object") {
+      Object.assign(st, saved);
+    }
+    return saved;
+  }
+
+  function recordLeagueResult(st, res) {
+    let base;
+    let info;
+    if (res === undefined && st && typeof st === "object" &&
+        ("won" in st || "champion" in st)) {
+      base = load();
+      info = st;
+    } else {
+      base = normalize(st && typeof st === "object" ? st : load());
+      info = res && typeof res === "object" ? res : {};
+    }
+
+    if (info.won) base.leagueWins++;
+    if (info.champion) base.leagueTitles++;
+
+    const saved = save(base);
+    if (res !== undefined && st && typeof st === "object") {
+      Object.assign(st, saved);
+    }
+    return saved;
   }
 
   function battingAvg(stats) {
@@ -344,6 +401,8 @@
     save,
     recordPlay,
     recordGameEnd,
+    recordDerby,
+    recordLeagueResult,
     battingAvg,
     reset
   };

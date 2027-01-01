@@ -242,6 +242,106 @@
         "Gordy Glove", "Chaz Crusher"
       ]
     },
+    ballparks: [
+      {
+        id: "slug_city",
+        name: "SLUG CITY PARK",
+        subtitle: "Classic Dusk Broadcast",
+        wallMul: 1.0,
+        windX: 0.0,
+        windLabel: "CALM",
+        turfMul: 1.0,
+        dims: [330, 405, 330],
+        unlockCost: 0,
+        skyTop: "#0e1530",
+        skyMid: "#1e2e5c",
+        skyBot: "#d96b43",
+        wallColor: "#14532d",
+        accent: "#ffd54f"
+      },
+      {
+        id: "sandlot",
+        name: "SUNSET SANDLOT",
+        subtitle: "Short Porch · Hitter's Haven",
+        wallMul: 0.90,
+        windX: 0.14,
+        windLabel: "OUT 11 MPH",
+        turfMul: 1.05,
+        dims: [312, 390, 308],
+        unlockCost: 0,
+        skyTop: "#2c1230",
+        skyMid: "#8c2d3d",
+        skyBot: "#ff9e44",
+        wallColor: "#7c2d12",
+        accent: "#fb923c"
+      },
+      {
+        id: "harbor",
+        name: "HARBOR BAY PIER",
+        subtitle: "Deep Alleys · Ocean Crosswind",
+        wallMul: 1.08,
+        windX: -0.12,
+        windLabel: "CROSS 14 MPH",
+        turfMul: 0.96,
+        dims: [342, 418, 336],
+        unlockCost: 150,
+        skyTop: "#071a2f",
+        skyMid: "#0d3b66",
+        skyBot: "#38bdf8",
+        wallColor: "#0f3d56",
+        accent: "#38bdf8"
+      },
+      {
+        id: "dome",
+        name: "NEON SKYLINE DOME",
+        subtitle: "Fast Turf · Indoor Cyber Arena",
+        wallMul: 0.97,
+        windX: 0.0,
+        windLabel: "DOME (0 MPH)",
+        turfMul: 1.14,
+        dims: [326, 402, 326],
+        unlockCost: 250,
+        skyTop: "#090418",
+        skyMid: "#1d0f40",
+        skyBot: "#6d28d9",
+        wallColor: "#1e1b4b",
+        accent: "#e879f9"
+      }
+    ],
+    league: {
+      tiers: [
+        { id: "rookie", name: "ROOKIE LEAGUE", games: 6,  cpuSkill: 0.45, rewardWin: 60,  rewardLoss: 25, champBonus: 200 },
+        { id: "pro",    name: "PRO LEAGUE",    games: 8,  cpuSkill: 0.62, rewardWin: 95,  rewardLoss: 35, champBonus: 350 },
+        { id: "legend", name: "LEGEND LEAGUE", games: 10, cpuSkill: 0.80, rewardWin: 140, rewardLoss: 50, champBonus: 600 }
+      ],
+      rivals: [
+        { id: "meteors", name: "Metro Meteors",  short: "MET", ballpark: "slug_city", colors: ["#dc2626", "#f8fafc", "#7f1d1d", "#f87171"], skillOffset: -0.04 },
+        { id: "sharks",  name: "Harbor Sharks",  short: "SHK", ballpark: "harbor",    colors: ["#0284c7", "#e0f2fe", "#0c4a6e", "#38bdf8"], skillOffset:  0.00 },
+        { id: "bandits", name: "Sunset Bandits", short: "BAN", ballpark: "sandlot",   colors: ["#ea580c", "#fff7ed", "#7c2d12", "#fb923c"], skillOffset: -0.02 },
+        { id: "knights", name: "Neon Knights",   short: "KNI", ballpark: "dome",      colors: ["#9333ea", "#faf5ff", "#4c1d95", "#e879f9"], skillOffset:  0.04 },
+        { id: "hammers", name: "Iron Hammers",   short: "HAM", ballpark: "slug_city", colors: ["#475569", "#f1f5f9", "#1e293b", "#94a3b8"], skillOffset:  0.02 },
+        { id: "kings",   name: "Crown Kings",    short: "KNG", ballpark: "dome",      colors: ["#ca8a04", "#fefce8", "#713f12", "#facc15"], skillOffset:  0.07 }
+      ],
+      upgrades: [
+        { id: "power",    name: "TEAM POWER +3",    stat: "power",   amount: 3, cost: 120 },
+        { id: "contact",  name: "TEAM CONTACT +3",  stat: "contact", amount: 3, cost: 120 },
+        { id: "speed",    name: "TEAM SPEED +3",    stat: "speed",   amount: 3, cost: 100 },
+        { id: "pitching", name: "PITCH CONTROL +4", stat: "control", amount: 4, cost: 130 }
+      ]
+    },
+    derby: {
+      maxOuts: 10,
+      basePoints: 100,
+      streakBonus: 50,
+      fireballStreak: 3,
+      fireballMult: 2,
+      strikeRate: 0.98
+    },
+    modes: {
+      inningOptions: [3, 5, 9],
+      mercyLead: 10,
+      mercyMinInning: 3
+    },
     colors: {
       sky: "#7ec8e8",
       skyTop: "#2c6ea8",
