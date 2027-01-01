@@ -33,8 +33,22 @@
       windowFoul: 0.175,
       pci: {
         contact: { radius: 0.62, barrelRadius: 0.30, powerMul: 0.95, hrBoost: 0 },
-        power:   { radius: 0.42, barrelRadius: 0.24, powerMul: 1.18, hrBoost: 0.20 }
+        power:   { radius: 0.42, barrelRadius: 0.24, powerMul: 1.18, hrBoost: 0.20 },
+        bunt:    { radius: 0.78, barrelRadius: 0,    powerMul: 0.32, hrBoost: 0 }
       }
+    },
+    pitching: {
+      fightDur: 0.68,                  // seconds of active cursor-fight windup before release
+      flightDur: 0.56,                 // seconds ball flies to CPU batter
+      selectAutoSec: 5.5,              // auto-lock timer so headless bots / idle players never stall
+      staminaDrain: { fastball: 0.028, sinker: 0.026, slider: 0.024, curve: 0.022, changeup: 0.016 },
+      staminaRecover: 0.09,            // between innings
+      staminaMin: 0.15,
+      driftBase: { fastball: 1.55, sinker: 1.75, slider: 2.05, curve: 2.25, changeup: 1.45 },
+      dotRadius: 0.24,
+      goodRadius: 0.52,                // distance from target at release
+      cpuChaseRate: 0.32,
+      cpuTwoStrikeChaseRate: 0.48      // imperfect AI plate discipline
     },
     contact: {
       barreled: { power: 1.25, label: "BARRELED!", color: "#ffd43b" },
@@ -49,7 +63,27 @@
       window: 0.16,                    // seconds for perfect pickup
       good: 0.30,
       aiHitChance: 0.42,               // chance AI puts ball in play per PA
-      aiHomeRun: 0.10                  // of hits, fraction are HRs
+      aiHomeRun: 0.10,                 // of hits, fraction are HRs
+      fielderCoords: [
+        { role: "1B", x: 682, y: 368 },
+        { role: "2B", x: 576, y: 294 },
+        { role: "SS", x: 384, y: 294 },
+        { role: "3B", x: 278, y: 368 },
+        { role: "LF", x: 204, y: 266 },
+        { role: "CF", x: 480, y: 250 },
+        { role: "RF", x: 756, y: 266 }
+      ],
+      baseCoords: [[700, 392], [480, 262], [260, 392], [480, 520]], // 1B, 2B, 3B, HOME
+      moveSpeed: 215,                  // stage px/sec for mouse-steered fielder
+      catchRadius: 34,
+      diveRadius: 68,
+      diveDur: 0.42,
+      diveImpulse: 120,
+      throwSweetLo: 0.60,
+      throwSweetHi: 0.86,
+      throwOvercharge: 0.96,
+      throwChargeRate: 1.05,
+      throwTimeout: 2.6                // auto-release if player/bot doesn't hold/release in time
     },
     bases: { count: 3 },
     heckles: {
@@ -100,6 +134,36 @@
         "LEATHER FLASH!",
         "DENIED!",
         "GOLDEN GLOVE!"
+      ],
+      dot: [
+        "PAINTED THE CORNER!",
+        "ON THE BLACK!",
+        "SURGICAL PRECISION!",
+        "ABSOLUTE FILTH!"
+      ],
+      dive: [
+        "WEB GEM!",
+        "FULL EXTENSION!",
+        "HIGHLIGHT REEL GRAB!",
+        "ROBBED 'EM!"
+      ],
+      dp: [
+        "TWO FOR THE PRICE OF ONE!",
+        "TWIN KILLING!",
+        "AROUND THE HORN!",
+        "TURN TWO!"
+      ],
+      steal: [
+        "SWIPED IT!",
+        "SPEED KILLS!",
+        "BLINK AND YOU MISSED IT!",
+        "WHEELS ON THE BASEPATHS!"
+      ],
+      bunt: [
+        "SMALL BALL!",
+        "TEXTBOOK BUNT!",
+        "DEADENED IT!",
+        "MANUFACTURING RUNS!"
       ]
     },
     colors: {

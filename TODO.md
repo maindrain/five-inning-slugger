@@ -10,8 +10,12 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) for the full 5-phase plan toward Slugger 
 - [x] Top-notch broadcast graphics, articulated pitcher/batter/runner animations, and dugout heckling.
 - [x] Procedural Web Audio baseball SFX engine.
 
+## Phase 2 (Completed)
+- [x] Fast "cursor-fight" pitching with 5-pitch arsenal, pitcher stamina, and imperfect AI plate discipline.
+- [x] 0.3s snap-zoom interactive fielding with mouse-steered fielder, diving catches, ball-height/landing ring, and Hold-SPACE laser throwing meter.
+- [x] Small-ball batting & baserunning: bunting (`B`), base stealing (`S`), sacrifice flies, double plays, and authentic LOB tracking.
+
 ## Upcoming Phases
-- [ ] Phase 2: Fast "cursor-fight" pitching, snap-zoom interactive fielding, throwing meter, bunting & stealing.
 - [ ] Phase 3: HBP warnings & "Charge the Mound" brawl minigame, between-inning dugout buff minigames, 9-player roster & character customizer.
 - [ ] Phase 4: League/season progression, multiple ballparks, Home Run Derby & challenge modes.
 - [ ] Phase 5: Always-online Cloud Run hosting, global leaderboards, and 2P / multi-position online multiplayer.

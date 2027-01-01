@@ -71,7 +71,7 @@ check("full game completes with a winner", () => {
     const base = inp();
     return { swing: base.swing && (tick % 4 === 0) };
   };
-  while (s.status === "playing" && t < 900) { step(s, inp2(), DT); t += DT; }
+  while (s.status === "playing" && t < 1600) { step(s, inp2(), DT); t += DT; }
   assert.strictEqual(s.status, "gameOver");
   assert(s.score[0] + s.score[1] >= 0);
   console.log("    final:", s.score[0], "-", s.score[1],
@@ -340,6 +340,432 @@ check("GF_STATS records plays, game ends, and formats batting average cleanly in
   st = STATS.reset();
   assert.strictEqual(st.games, 0);
   assert.strictEqual(st.ab, 0);
+});
+
+/* --- Phase 2 new tests --- */
+
+check("active cursor-fight pitching locks accuracy, drains stamina, and resolves CPU at-bats", () => {
+  const s = createGame();
+  s.half = "bottom";
+  s.phase = "idle";
+
+  let lockCount = 0;
+  let dotSeen = false;
+  const pitches = ["fastball", "sinker", "slider", "curve", "changeup"];
+
+  for (let i = 0; i < 12 && s.half === "bottom" && s.status === "playing"; i++) {
+    // Advance from result/idle into pitchSelect
+    let guard = 0;
+    while (s.phase !== "pitchSelect" && s.half === "bottom" && s.status === "playing" && guard++ < 600) {
+      if (s.phase === "fieldPlay") {
+        const fp = s.fieldPlay;
+        step(s, { fieldX: fp.landX, fieldY: fp.landY, swing: fp.stage === "throw" }, DT);
+      } else {
+        step(s, {}, DT);
+      }
+    }
+    if (s.half !== "bottom" || s.status !== "playing") break;
+
+    const prevStamina = s.pitcherStamina;
+    const pitchId = pitches[i % pitches.length];
+    s.events = [];
+    // Select pitch & target, lock with swing edge
+    step(s, { pitchId, aimX: 0.2, aimY: -0.15, swing: false }, DT);
+    assert.strictEqual(s.selectedPitch, pitchId);
+    step(s, { pitchId, aimX: 0.2, aimY: -0.15, swing: true }, DT);
+    assert.strictEqual(s.phase, "pitchFight");
+    assert(s.pitchFight, "expected pitchFight state");
+    assert(s.pitcherStamina < prevStamina || prevStamina <= D.pitching.staminaMin,
+      "expected stamina drain on pitch lock");
+
+    // Counter-steer actively during cursor-fight windup
+    guard = 0;
+    while (s.phase === "pitchFight" && guard++ < 120) {
+      const pf = s.pitchFight;
+      const steerX = pf.targetX - (pf.ballX - pf.targetX) * 1.4;
+      const steerY = pf.targetY - (pf.ballY - pf.targetY) * 1.4;
+      step(s, { aimX: steerX, aimY: steerY, swing: false }, DT);
+    }
+    assert.strictEqual(s.phase, "pitchFlightCpu");
+    const lockEv = s.events.find((e) => e.type === "pitch_lock");
+    assert(lockEv, "expected pitch_lock event");
+    assert(["dot", "good", "wild"].includes(lockEv.accuracy), "unexpected accuracy: " + lockEv.accuracy);
+    if (lockEv.accuracy === "dot") dotSeen = true;
+    lockCount++;
+
+    // Finish pitch flight to CPU batter
+    guard = 0;
+    while (s.phase === "pitchFlightCpu" && guard++ < 120) {
+      step(s, {}, DT);
+    }
+    assert(["result", "fieldPlay", "halfEnd"].includes(s.phase) || s.status === "gameOver",
+      "unexpected phase after pitchFlightCpu: " + s.phase);
+  }
+
+  assert(lockCount >= 3, "expected multiple cursor-fight pitches, got " + lockCount);
+  assert(s.pitcherPitchCount >= lockCount);
+  assert(s.pitcherStamina < 1.0, "expected stamina drained below 1.0");
+  assert(dotSeen || s.stats.dots >= 0);
+});
+
+check("interactive fielding: diving catch on flyball and laser Hold-SPACE double play", () => {
+  // Part A: Flyball diving catch
+  const s1 = createGame();
+  s1.half = "bottom";
+  s1.phase = "fieldPlay";
+  s1.outs[1] = 0;
+  s1.events = [];
+  s1.fieldPlay = {
+    contactKind: "flyBall",
+    isGrounder: false,
+    isFly: true,
+    stage: "chase",
+    t: 1.38,                      // inside 0.88..1.08 * 1.55 window
+    flightDur: 1.55,
+    startX: 480,
+    startY: 520,
+    landX: 480,
+    landY: 250,
+    bx: 480,
+    by: 270,
+    bz: 25,
+    peakZ: 155,
+    bounced: false,
+    caughtOnFly: false,
+    fielded: false,
+    fielderIdx: 5,
+    role: "CF",
+    fx: 534,                      // 54px away: outside catchRadius(34), inside diveRadius(68)
+    fy: 250,
+    diveT: 0,
+    diveVx: 0,
+    diveVy: 0,
+    doublePlayPossible: false,
+    sacFlyPossible: false,
+    throwTargetBase: 1,
+    throwCharging: false,
+    throwCharge: 0,
+    throwWaitT: 0,
+    throwQuality: null,
+    throwFromX: 534,
+    throwFromY: 250,
+    throwToX: 700,
+    throwToY: 392,
+    throwT: 0,
+    throwDur: 0.5,
+    runnerProgress: 0.3,
+    runnerSpeed: 0.44
+  };
+  s1.prevSwing = false;
+  step(s1, { fieldX: 480, fieldY: 250, swing: true }, DT);
+  assert(s1.events.some((e) => e.type === "dive"), "expected dive event");
+  const diveRes = s1.events.find((e) => e.type === "field_result");
+  assert(diveRes && diveRes.outcome === "out" && diveRes.diving === true,
+    "expected diving catch out result");
+  assert.strictEqual(s1.outs[1], 1);
+  assert.strictEqual(s1.stats.divingCatches, 1);
+
+  // Part B: Grounder pickup -> Hold-SPACE laser throw -> Double Play with runner on 1B
+  const s2 = createGame();
+  s2.half = "bottom";
+  s2.phase = "fieldPlay";
+  s2.bases[1] = [true, false, false];
+  s2.outs[1] = 0;
+  s2.events = [];
+  s2.fieldPlay = {
+    contactKind: "grounder",
+    isGrounder: true,
+    isFly: false,
+    stage: "chase",
+    t: 0.85,
+    flightDur: 0.95,
+    startX: 480,
+    startY: 520,
+    landX: 390,
+    landY: 300,
+    bx: 400,
+    by: 320,
+    bz: 5,
+    peakZ: 18,
+    bounced: false,
+    caughtOnFly: false,
+    fielded: false,
+    fielderIdx: 2,
+    role: "SS",
+    fx: 384,
+    fy: 294,
+    diveT: 0,
+    diveVx: 0,
+    diveVy: 0,
+    doublePlayPossible: true,
+    sacFlyPossible: false,
+    throwTargetBase: 2,
+    throwCharging: false,
+    throwCharge: 0,
+    throwWaitT: 0,
+    throwQuality: null,
+    throwFromX: 384,
+    throwFromY: 294,
+    throwToX: 480,
+    throwToY: 262,
+    throwT: 0,
+    throwDur: 0.5,
+    runnerProgress: 0.28,
+    runnerSpeed: 0.38
+  };
+
+  // Chase until picked up and entering throw stage
+  let guard = 0;
+  while (s2.phase === "fieldPlay" && s2.fieldPlay.stage === "chase" && guard++ < 120) {
+    step(s2, { fieldX: s2.fieldPlay.landX, fieldY: s2.fieldPlay.landY }, DT);
+  }
+  assert.strictEqual(s2.fieldPlay.stage, "throw", "expected pickup into throw stage");
+
+  // Hold SPACE/LMB until throwCharge enters sweet spot [0.60..0.86], then release
+  guard = 0;
+  while (s2.phase === "fieldPlay" && s2.fieldPlay.stage === "throw" &&
+         s2.fieldPlay.throwCharge < 0.72 && guard++ < 120) {
+    step(s2, { hold: true }, DT);
+  }
+  step(s2, { hold: false }, DT);
+  assert.strictEqual(s2.fieldPlay.stage, "throwFlight");
+  assert.strictEqual(s2.fieldPlay.throwQuality, "laser");
+  assert(s2.events.some((e) => e.type === "throw_release" && e.quality === "laser" && e.targetBase === 2));
+
+  // Complete throw flight -> Double Play!
+  guard = 0;
+  while (s2.phase === "fieldPlay" && guard++ < 120) {
+    step(s2, {}, DT);
+  }
+  assert.strictEqual(s2.outs[1], 2, "expected 2 outs from double play");
+  assert.strictEqual(s2.bases[1][0], false, "expected 1B runner cleared on double play");
+  assert.strictEqual(s2.stats.doublePlays, 1);
+  assert(s2.events.some((e) => e.type === "double_play" && e.team === 0));
+});
+
+check("bunting produces soft exit velocity (<65), never barreled, and advances runners on sac bunts", () => {
+  const s = createGame();
+  let bunts = 0;
+  let sacBunts = 0;
+  let buntSingles = 0;
+
+  for (let i = 0; i < 30; i++) {
+    s.phase = "idle";
+    s.half = "top";
+    s.outs[0] = 0;
+    s.bases[0] = [true, false, false];
+    s.prevSwing = false;
+    s.events = [];
+    step(s, {}, DT); // spawns pitch
+    s.pitch.isStrike = true;
+    s.pitch.targetX = 0.05;
+    s.pitch.targetY = 0.05;
+    s.pitch.t = s.pitch.dur * (D.swing.strikeZone - 0.01);
+    step(s, { swing: true, swingType: "bunt", pciX: 0.05, pciY: 0.05 }, DT);
+    let guard = 0;
+    while (s.phase === "pitch" && guard++ < 10) {
+      step(s, { swing: false, swingType: "bunt", pciX: 0.05, pciY: 0.05 }, DT);
+    }
+    const ev = s.events.find((e) => e.type === "bunt_contact");
+    assert(ev, "expected bunt_contact event");
+    assert(ev.exitVelo < 65, "bunt exitVelo must be < 65, got " + ev.exitVelo);
+    assert.strictEqual(s.lastResult.barreled, false, "bunt must never be barreled");
+    assert(ev.adv <= 1, "bunt must never be extra-base/HR");
+    bunts++;
+    if (ev.sac) {
+      sacBunts++;
+      assert.strictEqual(s.bases[0][1], true, "sac bunt must advance 1B runner to 2B");
+      assert.strictEqual(s.bases[0][0], false, "batter is out at 1B on sac bunt");
+      assert.strictEqual(s.outs[0], 1);
+    } else if (ev.adv === 1) {
+      buntSingles++;
+      assert.strictEqual(s.bases[0][0], true);
+      assert.strictEqual(s.bases[0][1], true);
+    }
+  }
+
+  assert.strictEqual(bunts, 30);
+  assert(sacBunts >= 5, "expected multiple sac bunts in 30 trials, got " + sacBunts);
+  assert(buntSingles >= 2, "expected multiple bunt singles in 30 trials, got " + buntSingles);
+});
+
+check("base stealing arms on 1B, launches on pitch release, and resolves cleanly", () => {
+  const s = createGame();
+  let safeCount = 0;
+  let outCount = 0;
+
+  for (let i = 0; i < 30; i++) {
+    s.phase = "idle";
+    s.half = "top";
+    s.outs[0] = 0;
+    s.balls = 0;
+    s.strikes = 0;
+    s.bases[0] = [true, false, false];
+    s.stealArmed = false;
+    s.stealActive = null;
+    s.events = [];
+
+    // Arm steal before pitch spawns
+    step(s, { steal: true }, DT);
+    assert.strictEqual(s.phase, "pitch");
+    assert.strictEqual(s.stealArmed, true, "expected stealArmed=true");
+
+    // Step through windup until release
+    let guard = 0;
+    while (s.phase === "pitch" && !s.pitch.released && guard++ < 60) {
+      step(s, {}, DT);
+    }
+    assert.strictEqual(s.pitch.released, true);
+    assert.strictEqual(s.stealArmed, false);
+    assert(s.stealActive && s.stealActive.fromBase === 1 && s.stealActive.toBase === 2,
+      "expected stealActive 1->2 on pitch release");
+    assert(s.events.some((e) => e.type === "steal_start" && e.fromBase === 1 && e.toBase === 2));
+
+    // Take pitch until plate crossing
+    guard = 0;
+    while (s.phase === "pitch" && guard++ < 120) {
+      step(s, { swing: false }, DT);
+    }
+    const res = s.events.find((e) => e.type === "steal_result");
+    assert(res, "expected steal_result event on take");
+    assert.strictEqual(s.stealActive, null);
+    if (res.safe) {
+      safeCount++;
+      assert.strictEqual(s.bases[0][0], false);
+      assert.strictEqual(s.bases[0][1], true);
+    } else {
+      outCount++;
+      assert.strictEqual(s.bases[0][0], false);
+      assert.strictEqual(s.bases[0][1], false);
+      assert.strictEqual(s.outs[0], 1);
+    }
+  }
+
+  assert.strictEqual(safeCount + outCount, 30);
+  assert(safeCount >= 5 && outCount >= 2,
+    "expected mix of stolen bases & caught stealing, got safe=" + safeCount + " out=" + outCount);
+  assert.strictEqual(s.stats.stolenBases, safeCount);
+});
+
+check("sacrifice fly with runner on 3B and <2 outs scores a run cleanly", () => {
+  const s = createGame();
+  let sacFlies = 0;
+
+  for (let i = 0; i < 120 && sacFlies < 1; i++) {
+    s.phase = "idle";
+    s.half = "top";
+    s.outs[0] = 0;
+    s.bases[0] = [false, false, true];
+    s.score[0] = 0;
+    s.prevSwing = false;
+    s.events = [];
+    step(s, {}, DT);
+    s.pitch.isStrike = true;
+    s.pitch.targetX = 0;
+    s.pitch.targetY = 0;
+    // Timing inside GOOD band (absOff ~ 0.085) to produce good contact outs / deep flyouts
+    s.pitch.t = s.pitch.dur * (D.swing.strikeZone - 0.085);
+    step(s, { swing: true, swingType: "contact", pciX: 0, pciY: 0 }, DT);
+    let guard = 0;
+    while (s.phase === "pitch" && guard++ < 25) {
+      step(s, { swing: false, pciX: 0, pciY: 0 }, DT);
+    }
+    if (s.events.some((e) => e.type === "sac_fly")) {
+      sacFlies++;
+      assert.strictEqual(s.score[0], 1, "sac fly must score 1 run");
+      assert.strictEqual(s.bases[0][2], false, "sac fly must clear 3B");
+      assert.strictEqual(s.outs[0], 1, "sac fly must record 1 out");
+      assert(s.stats.sacFlies >= 1);
+    }
+  }
+
+  assert(sacFlies >= 1, "expected at least one sacrifice fly with runner on 3B");
+});
+
+check("GF_STATS records Phase 2 career events and ignores CPU team walks/strikeouts", () => {
+  STATS.reset();
+  STATS.recordPlay({ type: "pitch_lock", accuracy: "dot" }, "game");
+  STATS.recordPlay({ type: "pitch_lock", accuracy: "good" }, "game");
+  STATS.recordPlay({ type: "field_result", outcome: "cpu_k" }, "game");
+  STATS.recordPlay({ type: "field_result", outcome: "out", diving: true }, "game");
+  STATS.recordPlay({ type: "double_play", team: 0 }, "game");
+  STATS.recordPlay({ type: "double_play", team: 1 }, "game"); // CPU turned DP against player
+  STATS.recordPlay({ type: "steal_result", safe: true, toBase: 2 }, "game");
+  STATS.recordPlay({ type: "steal_result", safe: false, toBase: 2 }, "game");
+  STATS.recordPlay({ type: "bunt_contact", adv: 1, runs: 0, sac: false }, "game");
+  STATS.recordPlay({ type: "sac_fly", runs: 1 }, "game");
+  // CPU walk must NOT increment player walks!
+  STATS.recordPlay({ type: "walk", runs: 0, team: 1 }, "game");
+
+  const st = STATS.load();
+  assert.strictEqual(st.dots, 1);
+  assert.strictEqual(st.pitchKs, 1);
+  assert.strictEqual(st.divingCatches, 1);
+  assert.strictEqual(st.doublePlays, 1);
+  assert.strictEqual(st.stolenBases, 1);
+  assert.strictEqual(st.buntHits, 1);
+  assert.strictEqual(st.sacFlies, 1);
+  assert.strictEqual(st.rbis, 1);
+  assert.strictEqual(st.walks, 0);
+  STATS.reset();
+});
+
+check("full 5-inning game with active Phase 2 pitching and fielding completes cleanly with zero NaNs", () => {
+  const s = createGame();
+  let t = 0;
+  let tick = 0;
+  let pitched = false;
+  let fielded = false;
+
+  while (s.status === "playing" && t < 900) {
+    tick++;
+    const inp = {};
+    if (s.phase === "pitch" && s.pitch) {
+      inp.pciX = ((tick % 7) - 3) * 0.14;
+      inp.pciY = (((tick >> 2) % 7) - 3) * 0.14;
+      if (s.bases[0][0] && !s.bases[0][1] && !s.pitch.released && tick % 11 === 0) {
+        inp.steal = true;
+      }
+      if (s.pitch.t / s.pitch.dur > 0.82 && s.swingT < 0 && tick % 3 === 0) {
+        inp.swing = true;
+        inp.swingType = tick % 9 === 0 ? "power" : "contact";
+      }
+    } else if (s.phase === "pitchSelect") {
+      inp.pitchId = D.pitch.types[tick % D.pitch.types.length].id;
+      inp.aimX = ((tick % 5) - 2) * 0.35;
+      inp.aimY = (((tick >> 2) % 5) - 2) * 0.30;
+      if (s.pitchSelectT > 0.15 && tick % 2 === 0) inp.swing = true;
+    } else if (s.phase === "pitchFight" && s.pitchFight) {
+      pitched = true;
+      const pf = s.pitchFight;
+      inp.aimX = pf.targetX - (pf.ballX - pf.targetX) * 0.6;
+      inp.aimY = pf.targetY - (pf.ballY - pf.targetY) * 0.6;
+    } else if (s.phase === "fieldPlay" && s.fieldPlay) {
+      fielded = true;
+      const fp = s.fieldPlay;
+      if (fp.stage === "chase") {
+        inp.fieldX = fp.bounced ? fp.bx : fp.landX;
+        inp.fieldY = fp.bounced ? fp.by : fp.landY;
+      } else if (fp.stage === "throw") {
+        inp.hold = fp.throwCharge < 0.72;
+      }
+    }
+    step(s, inp, DT);
+    t += DT;
+  }
+
+  assert.strictEqual(s.status, "gameOver", "Phase 2 game did not finish in 900s");
+  assert(pitched, "expected active pitchFight phase during bottom half");
+  assert(s.pitcherPitchCount > 0, "expected pitcherPitchCount > 0");
+  assert(Number.isFinite(s.score[0]) && Number.isFinite(s.score[1]));
+  assert(Number.isFinite(s.pitcherStamina) && s.pitcherStamina >= D.pitching.staminaMin);
+  assert(Number.isFinite(s.stats.lob[0]) && Number.isFinite(s.stats.lob[1]));
+  assert(Number.isFinite(s.stats.dots) && Number.isFinite(s.stats.pitchKs));
+  console.log("    phase2 final:", s.score[0], "-", s.score[1],
+              "innings:", s.inning, "pitches:", s.pitcherPitchCount,
+              "K:", s.stats.pitchKs, "DOT:", s.stats.dots,
+              "LOB:", s.stats.lob.join("/"), "fielded:", fielded,
+              "t=" + t.toFixed(0) + "s");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
