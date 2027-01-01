@@ -164,6 +164,82 @@
         "TEXTBOOK BUNT!",
         "DEADENED IT!",
         "MANUFACTURING RUNS!"
+      ],
+      hbp: [
+        "WATCH IT!",
+        "HEY! THAT'S CHIN MUSIC!",
+        "THROW IT OVER THE PLATE!",
+        "UMP! WARN THE MOUND!"
+      ],
+      brawl: [
+        "CHARGE THE MOUND!",
+        "BENCHES ARE CLEARING!",
+        "DROP THE GLOVES!",
+        "WE GOT A DONNYBROOK!"
+      ],
+      dugout_win: [
+        "BOTTLE FLIP GOAT!",
+        "DUGOUT VIBES IMMACULATE!",
+        "LOCKED IN NOW!",
+        "RALLY CAPS ON!"
+      ],
+      dugout_pop: [
+        "POPPED ALL OVER HIS FACE!",
+        "GET A TOWEL!",
+        "STICKY SITUATION!",
+        "TOO MUCH AIR, ROOK!"
+      ]
+    },
+    brawl: {
+      hbpZoneX: 1.24,
+      maxDur: 16,
+      youMaxHp: 100,
+      cpuMaxHp: 100,
+      jabDmg: 14,
+      hookDmg: 22,
+      counterMul: 1.6,
+      cpuDmg: 16,
+      punchCooldown: 0.34,
+      stunDur: 0.32
+    },
+    dugout: {
+      games: ["bottle_flip", "bubblegum", "wheel"],
+      autoTimeout: 6.5,
+      buffs: {
+        barrel_boost:  { id: "barrel_boost",  label: "+6% BARREL ZONE",    short: "BARREL +6%",   contactMul: 1.06, barrelMul: 1.15, powerBonus: 0, controlMul: 1.0,  hrBoost: 0.04, inningsLeft: 1 },
+        power_boost:   { id: "power_boost",   label: "+8% POWER SURGE",    short: "POWER +8%",    contactMul: 1.0,  barrelMul: 1.0,  powerBonus: 5, controlMul: 1.0,  hrBoost: 0.12, inningsLeft: 1 },
+        control_boost: { id: "control_boost", label: "+15% PITCH CONTROL", short: "CONTROL +15%", contactMul: 1.0,  barrelMul: 1.0,  powerBonus: 0, controlMul: 0.85, hrBoost: 0,    inningsLeft: 1 },
+        hot_bat:       { id: "hot_bat",       label: "HOT BAT +10% HR",    short: "HOT BAT!",     contactMul: 1.08, barrelMul: 1.12, powerBonus: 4, controlMul: 1.0,  hrBoost: 0.10, inningsLeft: 1 },
+        seeds:         { id: "seeds",         label: "SUNFLOWER SEEDS",    short: "SEEDS +1",     contactMul: 1.02, barrelMul: 1.0,  powerBonus: 1, controlMul: 1.0,  hrBoost: 0,    inningsLeft: 1 }
+      }
+    },
+    customizer: {
+      teamColors: [
+        ["royal",     "ROYAL BLUE",      "#1d63dc", "#f1f5f9", "#0e3b8c", "#60a5fa"],
+        ["teal",      "MARINER TEAL",    "#00838f", "#f1f5f9", "#004d57", "#4dd0e1"],
+        ["crimson",   "CARDINAL RED",    "#c62828", "#f8fafc", "#7f0000", "#ff8a80"],
+        ["gold",      "SLUGGER GOLD",    "#d97706", "#fef9c3", "#78350f", "#fde047"],
+        ["emerald",   "OAKLAND GREEN",   "#15803d", "#f1f5f9", "#052e16", "#69f0ae"],
+        ["purple",    "MOUNTAIN PURPLE", "#6d28d9", "#f8fafc", "#3b0764", "#c4b5fd"],
+        ["pinstripe", "BRONX NAVY",      "#1e293b", "#f8fafc", "#0f172a", "#94a3b8"],
+        ["cyber",     "NEON CYBER",      "#0284c7", "#0f172a", "#082f49", "#00e5ff"]
+      ],
+      batStyles: [
+        { id: "ash",           name: "CLASSIC ASH",   top: "#e6c387", mid: "#c89d54", bot: "#966d2e", grip: "#231c18" },
+        { id: "maple_black",   name: "BLACK MAPLE",   top: "#3b3f4a", mid: "#22252d", bot: "#111318", grip: "#c62828" },
+        { id: "gold_slugger",  name: "GOLD SLUGGER",  top: "#fff099", mid: "#f5be2e", bot: "#b47b08", grip: "#1c1917" },
+        { id: "electric_cyan", name: "ELECTRIC CYAN", top: "#80f6ff", mid: "#00bcd4", bot: "#006064", grip: "#0f172a" }
+      ],
+      skinTones: ["#f5d0b5", "#f1c9a5", "#d9a074", "#b5784d", "#8d5b3c", "#5e3a24"],
+      facialHairs: ["none", "goatee", "mustache", "beard"],
+      eyewears: ["none", "shades", "eyeblack"],
+      stances: ["balanced", "open", "closed", "crouched"],
+      funNames: [
+        "Dingus Dingerson", "Babe Blitz", "Manny Masher", "Ace Maverick",
+        "Slider Sam", "Bucky Barrel", "Ricky Rockets", "Tater Tot",
+        "Flash Gordon", "Duke Diamond", "Hondo Hammer", "Clutch Carter",
+        "Ziggy Zoom", "Boomer Brooks", "Slick Rick", "Jett Jackson",
+        "Gordy Glove", "Chaz Crusher"
       ]
     },
     colors: {

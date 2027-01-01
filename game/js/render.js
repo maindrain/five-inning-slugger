@@ -90,6 +90,300 @@
     return "#64b5f6";
   }
 
+  // ---------- Phase 3: Team Palettes, Bat Finishes & Player Appearance ----------
+
+  const DEFAULT_TEAM_PALETTES = [
+    { name: "ROYAL",   colors: ["#1d63dc", "#f1f5f9", "#0e3b8c", "#60a5fa"] },
+    { name: "EMERALD", colors: ["#16a34a", "#f8fafc", "#0f5132", "#4ade80"] },
+    { name: "SUNSET",  colors: ["#ea580c", "#f8fafc", "#9a3412", "#fdba74"] },
+    { name: "PURPLE",  colors: ["#7c3aed", "#f8fafc", "#4c1d95", "#c4b5fd"] },
+    { name: "TEAL",    colors: ["#0891b2", "#f8fafc", "#164e63", "#67e8f9"] },
+    { name: "GOLD",    colors: ["#d97706", "#fefce8", "#78350f", "#fde047"] },
+    { name: "CRIMSON", colors: ["#dc2626", "#f8fafc", "#7f1d1d", "#fca5a5"] },
+    { name: "ONYX",    colors: ["#1e293b", "#f1f5f9", "#020617", "#38bdf8"] }
+  ];
+
+  const DEFAULT_SKIN_TONES = ["#fde2c8", "#f1c9a5", "#d8a478", "#b97f52", "#8d5524", "#5c3317"];
+
+  const BAT_FINISHES = {
+    ash:           { label: "ASH WOOD",      grad: ["#f5d38c", "#d89c40", "#9c671e"], stroke: "#543412", grip: "#1e293b", sheen: "rgba(255,252,235,0.52)", shimmer: null },
+    maple_black:   { label: "BLACK MAPLE",   grad: ["#4b5563", "#1f2937", "#0b0f19"], stroke: "#030712", grip: "#b91c1c", sheen: "rgba(255,255,255,0.40)", shimmer: null },
+    gold_slugger:  { label: "GOLD SLUGGER",  grad: ["#fff8c4", "#ffd54f", "#b87400"], stroke: "#6d4300", grip: "#111827", sheen: "rgba(255,255,255,0.88)", shimmer: "#ffd54f" },
+    electric_cyan: { label: "ELECTRIC CYAN", grad: ["#b2fef7", "#00e5ff", "#006064"], stroke: "#00363a", grip: "#0f172a", sheen: "rgba(224,255,255,0.92)", shimmer: "#00e5ff" }
+  };
+
+  function getRoster(s, ui) {
+    if (s && s.roster) return s.roster;
+    if (ui && ui.roster) return ui.roster;
+    if (root.GF_ROSTER && typeof root.GF_ROSTER.load === "function") {
+      try { return root.GF_ROSTER.load(); } catch (_) {}
+    }
+    return null;
+  }
+
+  function normalizePaletteEntry(entry) {
+    if (!entry) return null;
+    if (Array.isArray(entry) && entry.length >= 3) {
+      return [entry[0], entry[1] || "#f1f5f9", entry[2], entry[3] || entry[0]];
+    }
+    if (typeof entry === "object") {
+      if (Array.isArray(entry.colors) && entry.colors.length >= 3) {
+        return [entry.colors[0], entry.colors[1] || "#f1f5f9", entry.colors[2], entry.colors[3] || entry.accent || entry.colors[0]];
+      }
+      if (entry.primary || entry.shirt || entry.main) {
+        return [
+          entry.primary || entry.shirt || entry.main,
+          entry.pants || entry.secondary || "#f1f5f9",
+          entry.cap || entry.dark || entry.primary || entry.shirt || YOU[2],
+          entry.accent || entry.trim || entry.light || entry.primary || YOU[3]
+        ];
+      }
+    }
+    return null;
+  }
+
+  function getTeamPaletteList() {
+    const D = getData();
+    const src = D && D.customizer && (D.customizer.teamColors || D.customizer.palettes || D.customizer.colors);
+    if (Array.isArray(src) && src.length >= 4) {
+      return src.map((item, i) => ({
+        name: (item && item.name) || (DEFAULT_TEAM_PALETTES[i] && DEFAULT_TEAM_PALETTES[i].name) || ("TEAM " + (i + 1)),
+        colors: normalizePaletteEntry(item) || (DEFAULT_TEAM_PALETTES[i % DEFAULT_TEAM_PALETTES.length].colors)
+      }));
+    }
+    return DEFAULT_TEAM_PALETTES;
+  }
+
+  function getTeamColors(s, ui) {
+    const roster = getRoster(s, ui);
+    if (roster && root.GF_ROSTER && typeof root.GF_ROSTER.getTeamPalette === "function") {
+      try {
+        const pal = normalizePaletteEntry(root.GF_ROSTER.getTeamPalette(roster));
+        if (pal) return pal;
+      } catch (_) {}
+    }
+    if (roster) {
+      const idx = roster.teamColorIdx !== undefined ? roster.teamColorIdx
+        : (roster.colorIdx !== undefined ? roster.colorIdx
+        : (roster.paletteIdx !== undefined ? roster.paletteIdx : -1));
+      if (idx >= 0) {
+        const list = getTeamPaletteList();
+        const item = list[idx % list.length];
+        if (item && item.colors) return item.colors;
+      }
+      if (roster.teamColor && typeof roster.teamColor === "string") {
+        const list = getTeamPaletteList();
+        const found = list.find(p => p.colors[0].toLowerCase() === roster.teamColor.toLowerCase());
+        if (found) return found.colors;
+        return [roster.teamColor, "#f1f5f9", roster.teamCap || "#0f172a", roster.teamAccent || roster.teamColor];
+      }
+    }
+    return YOU;
+  }
+
+  function getBatColors(s, ui, batStyleOverride) {
+    const roster = getRoster(s, ui);
+    const raw = batStyleOverride
+      || (s && s.currentBatter && s.currentBatter.batStyle)
+      || (roster && roster.batStyle)
+      || "ash";
+    const key = String(raw).toLowerCase();
+    return BAT_FINISHES[key] || BAT_FINISHES.ash;
+  }
+
+  function getSkinToneList() {
+    const D = getData();
+    const src = D && D.customizer && D.customizer.skinTones;
+    if (Array.isArray(src) && src.length > 0) {
+      return src.map((x, i) => (typeof x === "string" ? x : (x && (x.hex || x.color)) || DEFAULT_SKIN_TONES[i % DEFAULT_SKIN_TONES.length]));
+    }
+    return DEFAULT_SKIN_TONES;
+  }
+
+  function getSkinColor(skinIdx) {
+    if (typeof skinIdx === "string" && skinIdx.charAt(0) === "#") return skinIdx;
+    const tones = getSkinToneList();
+    const idx = Number.isFinite(Number(skinIdx)) ? Math.max(0, Math.min(tones.length - 1, Number(skinIdx) | 0)) : 1;
+    return tones[idx] || "#f1c9a5";
+  }
+
+  function getAppearance(entity) {
+    if (!entity || typeof entity !== "object") return null;
+    const src = (entity.appearance && typeof entity.appearance === "object") ? entity.appearance : entity;
+    return {
+      skin: src.skin !== undefined ? src.skin : (entity.skin !== undefined ? entity.skin : 1),
+      facialHair: String(src.facialHair || entity.facialHair || "none").toLowerCase(),
+      eyewear: String(src.eyewear || entity.eyewear || "none").toLowerCase(),
+      stance: String(src.stance || entity.stance || "balanced").toLowerCase()
+    };
+  }
+
+  function computeOVR(player) {
+    if (!player) return 75;
+    if (player.ovr !== undefined) return Math.round(player.ovr);
+    const c = player.contact !== undefined ? player.contact : (player.stats && player.stats.contact) || 75;
+    const p = player.power !== undefined ? player.power : (player.stats && player.stats.power) || 75;
+    const e = player.eye !== undefined ? player.eye : (player.stats && player.stats.eye) || 75;
+    const sp = player.speed !== undefined ? player.speed : (player.stats && player.stats.speed) || 75;
+    return Math.round((c * 0.30 + p * 0.32 + e * 0.20 + sp * 0.18));
+  }
+
+  /**
+   * Renders facial hair (goatee, mustache, beard) & eyewear (shades, eyeblack)
+   * onto a character head centered at (cx, cy) with radius r.
+   * facingDir: 0 = front-facing (pitcher/bubblegum), +1 = facing right (batter/brawler).
+   */
+  function drawFacialDetails(ctx, cx, cy, r, appearance, facingDir) {
+    if (!appearance) return;
+    const hair = String(appearance.facialHair || "none").toLowerCase();
+    const eye = String(appearance.eyewear || "none").toLowerCase();
+    const dir = facingDir || 0;
+    const fx = cx + dir * r * 0.30; // shifted slightly toward facing edge for 3/4 profile
+    const eyeY = cy - r * 0.14;
+    const mouthY = cy + r * 0.36;
+
+    ctx.save();
+    // 1. Facial Hair (rendered cleanly over lower jaw/mouth)
+    if (hair === "beard") {
+      ctx.fillStyle = "#2b1d14";
+      ctx.strokeStyle = "#160e09";
+      ctx.lineWidth = Math.max(0.8, r * 0.08);
+      ctx.beginPath();
+      if (dir === 0) {
+        ctx.arc(cx, cy + r * 0.12, r * 0.94, 0.12, Math.PI - 0.12);
+        ctx.quadraticCurveTo(cx, cy + r * 0.42, cx + r * 0.92, cy + r * 0.22);
+      } else {
+        ctx.moveTo(cx - r * 0.18, cy + r * 0.10);
+        ctx.quadraticCurveTo(cx + r * 0.30, cy + r * 0.30, cx + r * 0.92, cy + r * 0.15);
+        ctx.quadraticCurveTo(cx + r * 1.02, cy + r * 0.96, cx + r * 0.22, cy + r * 1.05);
+        ctx.quadraticCurveTo(cx - r * 0.34, cy + r * 0.88, cx - r * 0.18, cy + r * 0.10);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (hair === "goatee") {
+      // Crisp sculpted chin goatee (Jarodactyl's signature!)
+      ctx.fillStyle = "#261911";
+      ctx.strokeStyle = "#120b07";
+      ctx.lineWidth = Math.max(0.7, r * 0.07);
+      if (dir === 0) {
+        // Neat mustache bridge + sculpted chin patch
+        FX.disc(ctx, cx, mouthY + r * 0.26, r * 0.34, r * 0.40);
+        ctx.fill(); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cx - r * 0.32, mouthY - r * 0.04);
+        ctx.quadraticCurveTo(cx, mouthY - r * 0.18, cx + r * 0.32, mouthY - r * 0.04);
+        ctx.lineWidth = Math.max(1.4, r * 0.16);
+        ctx.strokeStyle = "#261911";
+        ctx.stroke();
+      } else {
+        // 3/4 profile crisp goatee wrapping mouth & chin
+        ctx.beginPath();
+        ctx.moveTo(fx - r * 0.10, mouthY - r * 0.04);
+        ctx.quadraticCurveTo(fx + r * 0.28, mouthY - r * 0.16, fx + r * 0.56, mouthY + r * 0.02);
+        ctx.quadraticCurveTo(fx + r * 0.54, cy + r * 0.98, fx + r * 0.12, cy + r * 0.98);
+        ctx.quadraticCurveTo(fx - r * 0.16, cy + r * 0.72, fx - r * 0.10, mouthY - r * 0.04);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+      }
+    } else if (hair === "mustache") {
+      // Classic bold handlebar / slugger stache
+      ctx.strokeStyle = "#261911";
+      ctx.lineCap = "round";
+      ctx.lineWidth = Math.max(1.6, r * 0.22);
+      ctx.beginPath();
+      if (dir === 0) {
+        ctx.moveTo(cx - r * 0.46, mouthY + r * 0.04);
+        ctx.quadraticCurveTo(cx - r * 0.20, mouthY - r * 0.16, cx, mouthY - r * 0.02);
+        ctx.quadraticCurveTo(cx + r * 0.20, mouthY - r * 0.16, cx + r * 0.46, mouthY + r * 0.04);
+      } else {
+        ctx.moveTo(fx - r * 0.22, mouthY + r * 0.05);
+        ctx.quadraticCurveTo(fx + r * 0.16, mouthY - r * 0.16, fx + r * 0.58, mouthY + r * 0.04);
+      }
+      ctx.stroke();
+    }
+
+    // 2. Eyewear (Shades or Classic Eye-Black)
+    if (eye === "shades") {
+      // Cool reflective sporty wraparound sunglasses
+      if (dir === 0) {
+        const lw = r * 0.78, lh = r * 0.34;
+        FX.box(ctx, cx - lw, eyeY - lh * 0.5, lw * 2, lh, lh * 0.42);
+        FX.ink(ctx, "#0b1220", Math.max(0.9, r * 0.09), "#38bdf8");
+        // Reflective cyan/gold lens sheen
+        ctx.strokeStyle = "rgba(125, 249, 255, 0.78)";
+        ctx.lineWidth = Math.max(1.0, r * 0.11);
+        ctx.beginPath();
+        ctx.moveTo(cx - lw * 0.74, eyeY + lh * 0.22); ctx.lineTo(cx - lw * 0.24, eyeY - lh * 0.28);
+        ctx.moveTo(cx + lw * 0.18, eyeY + lh * 0.22); ctx.lineTo(cx + lw * 0.68, eyeY - lh * 0.28);
+        ctx.stroke();
+      } else {
+        const sx = fx - r * 0.22, sy = eyeY - r * 0.18, sw = r * 0.92, sh = r * 0.36;
+        // Temple arm back toward ear
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = Math.max(1.2, r * 0.13);
+        ctx.beginPath(); ctx.moveTo(cx - r * 0.52, eyeY - r * 0.04); ctx.lineTo(sx + 2, eyeY - r * 0.02); ctx.stroke();
+        // Wraparound lens frame
+        FX.box(ctx, sx, sy, sw, sh, sh * 0.42);
+        FX.ink(ctx, "#09101f", Math.max(0.9, r * 0.09), "#38bdf8");
+        // Specular diagonal lens reflection
+        ctx.strokeStyle = "rgba(125, 249, 255, 0.85)";
+        ctx.lineWidth = Math.max(1.0, r * 0.12);
+        ctx.beginPath();
+        ctx.moveTo(sx + sw * 0.22, sy + sh * 0.82); ctx.lineTo(sx + sw * 0.56, sy + sh * 0.18);
+        ctx.moveTo(sx + sw * 0.62, sy + sh * 0.82); ctx.lineTo(sx + sw * 0.82, sy + sh * 0.25);
+        ctx.stroke();
+      }
+    } else if (eye === "eyeblack") {
+      // Classic twin dark charcoal grease stripes under eyes
+      ctx.fillStyle = "#111827";
+      if (dir === 0) {
+        FX.box(ctx, cx - r * 0.56, eyeY + r * 0.06, r * 0.38, r * 0.15, 1.2); ctx.fill();
+        FX.box(ctx, cx + r * 0.18, eyeY + r * 0.06, r * 0.38, r * 0.15, 1.2); ctx.fill();
+      } else {
+        FX.box(ctx, fx - r * 0.08, eyeY + r * 0.08, r * 0.42, r * 0.15, 1.2); ctx.fill();
+        FX.box(ctx, fx + r * 0.40, eyeY + r * 0.08, r * 0.30, r * 0.14, 1.2); ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Paints the tapered baseball bat with the player's selected Bat Finish & animated shimmer. */
+  function drawCustomBat(ctx, batColors, t) {
+    const bc = batColors || BAT_FINISHES.ash;
+    const calm = FX.view.calm;
+
+    if (bc.shimmer && !calm) {
+      FX.glow(ctx, 34, 0, 22, bc.shimmer, 0.26 + 0.10 * Math.sin((t || 0) * 6));
+    }
+
+    FX.poly(ctx, [-4, -2.6, 14, -2.4, 46, -5.6, 53, -4.4, 54, 0, 53, 4.4, 46, 5.6, 14, 2.4, -4, 2.6]);
+    FX.ink(ctx, FX.fade(ctx, 0, -5, 0, 5, bc.grad), 1.6, bc.stroke);
+
+    // Grip tape wrap
+    ctx.fillStyle = bc.grip;
+    ctx.fillRect(-2, -2.3, 15, 4.6);
+
+    // Specular sheen line
+    ctx.strokeStyle = bc.sheen;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(15, -2.4); ctx.lineTo(48, -4.2); ctx.stroke();
+
+    // Animated metallic/electric shimmer band on Gold Slugger & Electric Cyan!
+    if (bc.shimmer && !calm) {
+      const scan = 16 + (((t || 0) * 34) % 34);
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = "rgba(255,255,255,0.85)";
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(scan, -4.4);
+      ctx.lineTo(scan + 5, 4.4);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   /** Preserves game.js's contract while capturing canvas reference for toStage(). */
   function init(canvas) {
     canvasEl = canvas;
@@ -599,13 +893,15 @@
     ctx.restore();
 
     // 3. Live Animated Cheering Crowd Rows (lower front stands)
+    const youColors = getTeamColors(s, ui);
     const msg = s.msg || "";
     const isHype = !s._title && (
+      s.phase === "brawl" ||
       (s.lastResult && (s.lastResult.barreled || s.lastResult.quality === "barreled") && s.msgT > 0) ||
-      (/HOME RUN|TRIPLE|DOUBLE|YOU WIN|WEB GEM|STOLEN BASE|DOUBLE PLAY|SACRIFICE FLY|PAINTED CORNER/i.test(msg) && (s.msgT > 0 || s.status === "gameOver"))
+      (/HOME RUN|TRIPLE|DOUBLE|YOU WIN|WEB GEM|STOLEN BASE|DOUBLE PLAY|SACRIFICE FLY|PAINTED CORNER|BRAWL WON|EJECTED|CHARGE THE MOUND|BUFF|UNLOCKED/i.test(msg) && (s.msgT > 0 || s.status === "gameOver"))
     );
     const cheerAmp = calm ? 0 : (isHype ? 6.5 : 1.1);
-    const shirts = ["#e53935", "#1e88e5", "#fdd835", "#ffffff", "#43a047", "#fb8c00", "#26c6da", "#ab47bc"];
+    const shirts = ["#e53935", youColors[0], "#fdd835", "#ffffff", "#43a047", "#fb8c00", "#26c6da", "#ab47bc"];
     ctx.save();
     for (let row = 0; row < 2; row++) {
       const baseY = 174 + row * 11;
@@ -632,6 +928,13 @@
     }
     ctx.restore();
 
+    // 3b. Live Team-Colored Accent on YOUR Dugout Roof & Jumbotron Left Crest
+    if (youColors[0] !== YOU[0]) {
+      paintDugout(ctx, 36, 444, 1, youColors[0], "YOU DUGOUT");
+      ctx.fillStyle = youColors[0];
+      ctx.fillRect(357, 30, 4, 82);
+    }
+
     // 4. Center-Field Live Stadium Jumbotron (364..596, 30..112)
     drawJumbotron(ctx, s, ui, t);
   }
@@ -640,6 +943,7 @@
     const jx = 364, jy = 30, jw = 232, jh = 82;
     const calm = FX.view.calm;
     const pulse = calm ? 1 : 0.72 + 0.28 * Math.sin(t * 9);
+    const youColors = getTeamColors(s, ui);
     const msg = s.msg || "";
     const lr = s.lastResult;
     const lrBarreled = Boolean(lr && (lr.barreled || lr.quality === "barreled"));
@@ -655,7 +959,12 @@
 
     // Determine jumbotron banner mode
     let mode = "score";
-    if (s._title) mode = "title";
+    if (s._title || s._customizer || ui.screen === "customizer") mode = "title";
+    else if (s.phase === "brawl" || (/CHARGE THE MOUND/i.test(msg) && s.msgT > 0)) mode = "brawl";
+    else if (/BRAWL WON|EJECTED/i.test(msg) && s.msgT > 0) mode = "brawl_win";
+    else if (/KO'D|KNOCKED OUT|NEW PITCHER/i.test(msg) && s.msgT > 0) mode = "brawl_ko";
+    else if (/UMPIRE WARNING|BOTH BENCHES WARNED|WARNED!/i.test(msg) && s.msgT > 0) mode = "warning";
+    else if (s.activeBuff && (s.phase === "dugoutGame" || (/DUGOUT BUFF|BUFF ACTIVE|BUFF UNLOCKED|UNLOCKED:/i.test(msg) && s.msgT > 0))) mode = "buff";
     else if (lrBarreled && s.msgT > 0) mode = "barrel";
     else if (/HOME RUN/i.test(msg) && s.msgT > 0) mode = "hr";
     else if (/DOUBLE PLAY/i.test(msg) && s.msgT > 0) mode = "dp";
@@ -668,7 +977,58 @@
     else if (/WALK|BALL FOUR/i.test(msg) && s.msgT > 0) mode = "walk";
     else if (s.mode === "bp") mode = "bp";
 
-    if (mode === "barrel") {
+    if (mode === "brawl") {
+      ctx.fillStyle = FX.fade(ctx, jx, jy, jx + jw, jy + jh, ["#450712", "#6e1308", "#3a0610"]);
+      ctx.fillRect(jx, jy, jw, jh);
+      FX.glow(ctx, jx + jw * 0.5, jy + jh * 0.5, 96, "#ff5252", 0.45 * pulse);
+      FX.text(ctx, "🥊 CHARGE THE MOUND! 🥊", jx + jw * 0.5, jy + 32, { size: 17.5, weight: 900, font: FONT, color: "#ffd54f", line: "#2b0308", width: 3.4, fit: jw - 12 });
+      FX.text(ctx, "BENCHES CLEARING · 1v1 SHOWDOWN!", jx + jw * 0.5, jy + 62, { size: 10.5, weight: 900, font: FONT, color: "#ff8a80", fit: jw - 14 });
+      ctx.strokeStyle = `rgba(255, 82, 82, ${(0.55 + 0.45 * pulse).toFixed(2)})`;
+      ctx.lineWidth = 3.2;
+      ctx.strokeRect(jx + 2, jy + 2, jw - 4, jh - 4);
+
+    } else if (mode === "warning") {
+      ctx.fillStyle = FX.fade(ctx, jx, jy, jx + jw, jy + jh, ["#3d1d04", "#5c1111", "#3d1d04"]);
+      ctx.fillRect(jx, jy, jw, jh);
+      FX.glow(ctx, jx + jw * 0.5, jy + jh * 0.5, 92, "#ffab40", 0.40 * pulse);
+      FX.text(ctx, "⚠️ UMPIRE WARNING! ⚠️", jx + jw * 0.5, jy + 32, { size: 18, weight: 900, font: FONT, color: "#ffd54f", line: "#2b0a04", width: 3.2, fit: jw - 12 });
+      FX.text(ctx, "NEXT HBP TRIGGERS A MOUND BRAWL!", jx + jw * 0.5, jy + 62, { size: 10, weight: 900, font: FONT, color: "#ffcc80", fit: jw - 14 });
+      ctx.strokeStyle = `rgba(255, 171, 64, ${(0.55 + 0.45 * pulse).toFixed(2)})`;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(jx + 2, jy + 2, jw - 4, jh - 4);
+
+    } else if (mode === "brawl_win") {
+      ctx.fillStyle = FX.fade(ctx, jx, jy, jx + jw, jy + jh, ["#072e1c", "#2d2a06", "#072e1c"]);
+      ctx.fillRect(jx, jy, jw, jh);
+      FX.glow(ctx, jx + jw * 0.5, jy + jh * 0.5, 96, "#69f0ae", 0.42 * pulse);
+      FX.text(ctx, "🏆 BRAWL WON! EJECTED!", jx + jw * 0.5, jy + 32, { size: 18, weight: 900, font: FONT, color: "#ffd54f", line: "#052010", width: 3.2, fit: jw - 12 });
+      FX.text(ctx, "CROWD GOES WILD · BATTER TOSSED!", jx + jw * 0.5, jy + 62, { size: 10.5, weight: 900, font: FONT, color: "#b9f6ca", fit: jw - 14 });
+      ctx.strokeStyle = `rgba(105, 240, 174, ${(0.55 + 0.45 * pulse).toFixed(2)})`;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(jx + 2, jy + 2, jw - 4, jh - 4);
+
+    } else if (mode === "brawl_ko") {
+      ctx.fillStyle = FX.fade(ctx, jx, jy, jx + jw, jy + jh, ["#380812", "#4d1808", "#2d060e"]);
+      ctx.fillRect(jx, jy, jw, jh);
+      FX.glow(ctx, jx + jw * 0.5, jy + jh * 0.5, 92, "#ff5252", 0.40 * pulse);
+      FX.text(ctx, "💥 KO'D! NEW PITCHER!", jx + jw * 0.5, jy + 32, { size: 19, weight: 900, font: FONT, color: "#ff7066", line: "#1f0408", width: 3.2, fit: jw - 12 });
+      FX.text(ctx, "BULLPEN CALLED · SHAKE IT OFF!", jx + jw * 0.5, jy + 62, { size: 10.5, weight: 900, font: FONT, color: "#ffccbc", fit: jw - 14 });
+      ctx.strokeStyle = "#ff5252";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(jx + 2, jy + 2, jw - 4, jh - 4);
+
+    } else if (mode === "buff") {
+      ctx.fillStyle = FX.fade(ctx, jx, jy, jx + jw, jy + jh, ["#062236", "#292205", "#062236"]);
+      ctx.fillRect(jx, jy, jw, jh);
+      FX.glow(ctx, jx + jw * 0.5, jy + jh * 0.5, 95, "#ffd54f", 0.38 * pulse);
+      FX.text(ctx, "⚡ DUGOUT BUFF ACTIVE! ⚡", jx + jw * 0.5, jy + 32, { size: 17.5, weight: 900, font: FONT, color: "#ffd54f", line: "#051929", width: 3.2, fit: jw - 12 });
+      const bLbl = (s.activeBuff && (s.activeBuff.label || s.activeBuff.name || s.activeBuff.desc)) || "INNING BOOST ENGAGED!";
+      FX.text(ctx, String(bLbl).toUpperCase(), jx + jw * 0.5, jy + 62, { size: 11.5, weight: 900, font: FONT, color: "#80f5ff", fit: jw - 14 });
+      ctx.strokeStyle = `rgba(0, 229, 255, ${(0.55 + 0.45 * pulse).toFixed(2)})`;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(jx + 2, jy + 2, jw - 4, jh - 4);
+
+    } else if (mode === "barrel") {
       ctx.fillStyle = FX.fade(ctx, jx, jy, jx + jw, jy + jh, ["#07243b", "#1c1340", "#3b2307"]);
       ctx.fillRect(jx, jy, jw, jh);
       FX.glow(ctx, jx + jw * 0.5, jy + jh * 0.5, 95, "#00e5ff", 0.35 * pulse);
@@ -794,12 +1154,17 @@
       FX.text(ctx, `INNING ${halfSym}${inn}   ·   ${s.balls || 0}-${s.strikes || 0}   ·   ${(s.outs && s.outs[s.half === "top" ? 0 : 1]) || 0} OUT`, jx + jw * 0.5, jy + 10.5, {
         size: 10, weight: 900, font: FONT, color: "#ffd54f", fit: jw - 12
       });
-      // Score columns
+      // Score columns (YOU box tinted with custom team color!)
       const sc0 = s.score ? s.score[0] : 0;
       const sc1 = s.score ? s.score[1] : 0;
-      FX.box(ctx, jx + 12, jy + 26, 94, 34, 4); ctx.fillStyle = "rgba(29,99,220,0.38)"; ctx.fill();
+      ctx.save();
+      FX.box(ctx, jx + 12, jy + 26, 94, 34, 4);
+      ctx.fillStyle = youColors[0];
+      ctx.globalAlpha = 0.44;
+      ctx.fill();
+      ctx.restore();
       FX.box(ctx, jx + 126, jy + 26, 94, 34, 4); ctx.fillStyle = "rgba(214,40,57,0.38)"; ctx.fill();
-      FX.text(ctx, "YOU", jx + 36, jy + 44, { size: 13, weight: 900, font: FONT, color: "#93c5fd" });
+      FX.text(ctx, "YOU", jx + 36, jy + 44, { size: 13, weight: 900, font: FONT, color: youColors[3] || "#93c5fd" });
       FX.text(ctx, String(sc0), jx + 88, jy + 44, { size: 22, weight: 900, font: FONT, color: "#ffffff" });
       FX.text(ctx, "CPU", jx + 150, jy + 44, { size: 13, weight: 900, font: FONT, color: "#fca5a5" });
       FX.text(ctx, String(sc1), jx + 202, jy + 44, { size: 22, weight: 900, font: FONT, color: "#ffffff" });
@@ -954,7 +1319,8 @@
 
   function drawDefense(ctx, s, t, ui) {
     const calm = FX.view.calm;
-    const defColors = (s.half !== "top" && s.mode !== "bp") ? YOU : CPU;
+    const youColors = getTeamColors(s, ui);
+    const defColors = (s.half !== "top" && s.mode !== "bp") ? youColors : CPU;
     const hbTarget = s.hitBall ? getHitBallTarget(s) : null;
     const isFieldPlay = s.phase === "fieldPlay" && Boolean(s.fieldPlay);
     const fp = isFieldPlay ? s.fieldPlay : null;
@@ -1094,10 +1460,11 @@
     ctx.restore();
   }
 
-  function drawBaserunners(ctx, s, t) {
+  function drawBaserunners(ctx, s, t, ui) {
     const calm = FX.view.calm;
+    const youColors = getTeamColors(s, ui);
     const team = s.half !== "top" && s.mode !== "bp" ? 1 : 0;
-    const offColors = team === 0 ? YOU : CPU;
+    const offColors = team === 0 ? youColors : CPU;
     const activeRunners = Array.isArray(s.runners) ? s.runners : [];
     const occupiedByAnim = { 1: false, 2: false, 3: false };
 
@@ -1118,7 +1485,7 @@
       const rx = FX.lerp(a[0], b[0], segT);
       const ry = FX.lerp(a[1], b[1], segT);
       const dir = b[0] >= a[0] ? 1 : -1;
-      const rColors = (r.team === 1) ? CPU : (r.team === 0 ? YOU : offColors);
+      const rColors = (r.team === 1) ? CPU : (r.team === 0 ? youColors : offColors);
       drawMiniRunner(ctx, rx, ry, rColors, t * 18 + i * 2.1, dir, true);
     }
 
@@ -1156,7 +1523,7 @@
           }
         }
         FX.glow(ctx, rx, ry - 12, 22, "#ffd54f", 0.28);
-        drawMiniRunner(ctx, rx, ry, YOU, t * 24, dir, true);
+        drawMiniRunner(ctx, rx, ry, youColors, t * 24, dir, true);
       }
     }
 
@@ -1214,9 +1581,12 @@
   // 3. MULTI-STAGE ARTICULATED PITCHER, BATTER, CATCHER & UMPIRE
   // =========================================================================
 
-  function drawPitcher(ctx, frac, wf, colors, active) {
+  function drawPitcher(ctx, frac, wf, colors, active, opts) {
     const x = MOUND.x, y = MOUND.y;
     const windup = wf || 0.26;
+    const appearance = opts ? getAppearance(opts.appearance || opts) : null;
+    const skinCol = appearance ? getSkinColor(appearance.skin) : "#f1c9a5";
+    const num = opts && opts.num !== undefined ? opts.num : null;
     ctx.save();
     ctx.translate(x, y);
 
@@ -1285,11 +1655,14 @@
     ctx.translate(stride * 0.12, -23 + stride * 0.28);
     ctx.rotate(torsoLean);
 
-    // Jersey torso with subtle piping
+    // Jersey torso with subtle piping & optional jersey number
     FX.box(ctx, -11, -24, 22, 26, 7);
     FX.ink(ctx, colors[0], 1.6, INK);
     ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 1.4;
     ctx.beginPath(); ctx.moveTo(-2, -22); ctx.lineTo(-2, 0); ctx.stroke();
+    if (num !== null && num !== "") {
+      FX.text(ctx, String(num), 2, -10, { size: 10.5, weight: 900, font: FONT, color: "rgba(255,255,255,0.92)", line: "rgba(0,0,0,0.45)", width: 1.6 });
+    }
 
     // Throwing arm (whips over top)
     const shX = 9, shY = -19;
@@ -1297,7 +1670,7 @@
     const handY = shY + Math.sin(armAng) * 18;
     ctx.strokeStyle = colors[0]; ctx.lineWidth = 5.2;
     ctx.beginPath(); ctx.moveTo(shX, shY); ctx.lineTo(handX, handY); ctx.stroke();
-    FX.disc(ctx, handX, handY, 3.2); ctx.fillStyle = "#f1c9a5"; ctx.fill();
+    FX.disc(ctx, handX, handY, 3.2); ctx.fillStyle = skinCol; ctx.fill();
 
     // Release flash glow right at hand release
     if (releaseFlash > 0 && !FX.view.calm) {
@@ -1311,8 +1684,11 @@
     ctx.beginPath(); ctx.moveTo(-9, -18); ctx.lineTo(glX, glY); ctx.stroke();
     FX.disc(ctx, glX, glY, 6.2); FX.ink(ctx, "#8a5a2e", 1.5, "#4a2c10");
 
-    // Head & cap with brim
-    FX.disc(ctx, 0, -31, 7.2); FX.ink(ctx, "#f1c9a5", 1.5, INK);
+    // Head, custom facial details & cap with brim
+    FX.disc(ctx, 0, -31, 7.2); FX.ink(ctx, skinCol, 1.5, INK);
+    if (appearance) {
+      drawFacialDetails(ctx, 0, -31, 7.2, appearance, 0);
+    }
     ctx.fillStyle = colors[2];
     FX.disc(ctx, 0, -35, 7.8, 4.8); ctx.fill();
     ctx.fillRect(-5, -35, 12, 2.8);
@@ -1321,8 +1697,20 @@
   }
 
   function drawBatter(ctx, x, y, opts) {
-    const { colors, flip, swing, load, swingMode, batFlip, t, num } = opts;
+    const { colors, flip, swing, load, swingMode, batFlip, t, num, batStyle } = opts;
+    const appearance = getAppearance(opts.appearance || opts.player);
+    const skinCol = appearance ? getSkinColor(appearance.skin) : "#f1c9a5";
+    const stance = appearance ? appearance.stance : "balanced";
+    const batColors = typeof batStyle === "object" && batStyle && batStyle.grad ? batStyle : getBatColors(null, null, batStyle);
     const calm = FX.view.calm;
+
+    // Stance modifiers (crouched, open, closed, balanced)
+    const crouchY = stance === "crouched" ? 6.5 : 0;
+    const stanceLegSpread = stance === "crouched" ? 3.5 : (stance === "open" ? 2.5 : (stance === "closed" ? -2.5 : 0));
+    const stanceTorsoRot = stance === "crouched" ? 0.11 : (stance === "open" ? -0.09 : (stance === "closed" ? 0.12 : 0));
+    const stanceBatAngOff = stance === "open" ? -0.14 : (stance === "closed" ? 0.12 : (stance === "crouched" ? -0.06 : 0));
+    const stanceHandOffY = stance === "crouched" ? 3.5 : (stance === "open" ? -2.5 : 0);
+
     ctx.save();
     ctx.translate(x, y);
     if (flip) ctx.scale(-1, 1);
@@ -1332,7 +1720,7 @@
     const waggle = calm ? 0 : Math.sin(t * 4.4) * 0.11;
 
     // Ground shadow
-    FX.shadow(ctx, 0, 5, 28, 7, 0.34);
+    FX.shadow(ctx, 0, 5, 28 + Math.max(0, stanceLegSpread), 7, 0.34);
 
     // Kinematics
     const isSwinging = swing >= 0;
@@ -1344,25 +1732,27 @@
     const strideLift = (!isSwinging && load > 0.15) ? Math.sin(load * Math.PI) * 7 : 0;
 
     // Back leg
+    const legTop = -31 + crouchY + breathe * 0.4;
+    const legH = 33 - crouchY * 0.85;
     ctx.fillStyle = colors[1];
-    FX.box(ctx, -14 - load * 2, -31 + breathe * 0.4, 11, 33, 4.5);
+    FX.box(ctx, -14 - load * 2 - stanceLegSpread, legTop, 11, legH, 4.5);
     FX.ink(ctx, colors[1], 1.5, INK);
     // Front leg (lifts during stride, braces firm during swing)
-    FX.box(ctx, 2 + strideX * 0.55, -31 - strideLift + breathe * 0.4, 11, 33, 4.5);
+    FX.box(ctx, 2 + strideX * 0.55 + stanceLegSpread, legTop - strideLift, 11, legH, 4.5);
     FX.ink(ctx, colors[1], 1.5, INK);
     // Stirrup stripes
     ctx.fillStyle = colors[0];
-    ctx.fillRect(-13 - load * 2, -9, 9, 4);
-    ctx.fillRect(3 + strideX * 0.55, -9 - strideLift, 9, 4);
+    ctx.fillRect(-13 - load * 2 - stanceLegSpread, -9, 9, 4);
+    ctx.fillRect(3 + strideX * 0.55 + stanceLegSpread, -9 - strideLift, 9, 4);
     // Cleats
     ctx.fillStyle = "#111827";
-    FX.disc(ctx, -8 - load * 2, 3, 8, 3.8); ctx.fill();
-    FX.disc(ctx, 8 + strideX * 0.55, 3 - strideLift, 8, 3.8); ctx.fill();
+    FX.disc(ctx, -8 - load * 2 - stanceLegSpread, 3, 8, 3.8); ctx.fill();
+    FX.disc(ctx, 8 + strideX * 0.55 + stanceLegSpread, 3 - strideLift, 8, 3.8); ctx.fill();
 
     // Articulated Torso & Head
     ctx.save();
-    ctx.translate(strideX * 0.18, -30 + breathe);
-    ctx.rotate(batFlip ? -0.10 : hipTwist * 0.55);
+    ctx.translate(strideX * 0.18, -30 + crouchY + breathe);
+    ctx.rotate(batFlip ? -0.10 : (hipTwist * 0.55 + (isSwinging ? stanceTorsoRot * (1 - whip) : stanceTorsoRot)));
 
     // Athletic jersey with shoulder piping & number
     FX.box(ctx, -16, -40, 32, 42, 10);
@@ -1376,8 +1766,11 @@
     FX.text(ctx, String(num || "7"), flip ? 1 : -1, -17, { size: 17, weight: 900, font: FONT, color: "rgba(255,255,255,0.92)", line: "rgba(0,0,0,0.4)", width: 2 });
     ctx.restore();
 
-    // Head & batting helmet with earflap + brim
-    FX.disc(ctx, 1, -50, 10.5); FX.ink(ctx, "#f1c9a5", 1.8, INK);
+    // Head, custom facial details & batting helmet with earflap + brim
+    FX.disc(ctx, 1, -50, 10.5); FX.ink(ctx, skinCol, 1.8, INK);
+    if (appearance) {
+      drawFacialDetails(ctx, 1, -50, 10.5, appearance, 1);
+    }
     // Helmet shell
     FX.disc(ctx, 0, -54, 12, 9); FX.ink(ctx, colors[2], 1.8, INK);
     // Earflap & front brim
@@ -1394,10 +1787,10 @@
       ctx.moveTo(-11, -30); ctx.lineTo(-16, -12);
       ctx.moveTo(11, -30); ctx.lineTo(16, -14);
       ctx.stroke();
-      FX.disc(ctx, -16, -11, 4.2); ctx.fillStyle = "#f1c9a5"; ctx.fill();
+      FX.disc(ctx, -16, -11, 4.2); ctx.fillStyle = skinCol; ctx.fill();
       FX.disc(ctx, 16, -13, 4.2); ctx.fill();
     } else if (swingMode === "bunt") {
-      // Bunting Stance: squared around facing the pitcher, wooden bat held horizontally across strike zone!
+      // Bunting Stance: squared around facing the pitcher, bat held horizontally across strike zone!
       const push = isSwinging ? Math.sin(whip * Math.PI) * 11 : 0;
       const tilt = isSwinging ? -0.14 * whip : -0.05;
       const bHandX = 8 + push * 0.45;
@@ -1412,29 +1805,24 @@
       ctx.moveTo(11, -30); ctx.lineTo(tHandX, tHandY);
       ctx.stroke();
 
-      // Horizontal bat across the front of the strike zone
+      // Horizontal custom bat across the front of the strike zone
       ctx.save();
       ctx.translate(bHandX - 4, bHandY);
       ctx.rotate(tilt);
       if (isSwinging && sw > 0.1 && sw < 0.8 && !calm) {
         FX.glow(ctx, 32, 0, 22, "#69f0ae", 0.42);
       }
-      FX.poly(ctx, [-4, -2.6, 14, -2.4, 46, -5.6, 53, -4.4, 54, 0, 53, 4.4, 46, 5.6, 14, 2.4, -4, 2.6]);
-      FX.ink(ctx, FX.fade(ctx, 0, -5, 0, 5, ["#f5d38c", "#d89c40", "#9c671e"]), 1.6, "#543412");
-      ctx.fillStyle = "#1e293b";
-      ctx.fillRect(-2, -2.3, 15, 4.6);
-      ctx.strokeStyle = "rgba(255,252,235,0.5)"; ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.moveTo(15, -2.4); ctx.lineTo(48, -4.2); ctx.stroke();
+      drawCustomBat(ctx, batColors, t);
       // Split bunting hands: bottom hand on grip, top hand choked up near barrel trademark
       FX.disc(ctx, 4, 0, 4.6); FX.ink(ctx, "#f8fafc", 1.2, INK);
       FX.disc(ctx, 24, 0, 4.6); FX.ink(ctx, "#f8fafc", 1.2, INK);
       ctx.restore();
     } else {
       // Bat & articulated arms
-      const baseAng = -2.28 - load * 0.34 + waggle;
+      const baseAng = -2.28 + stanceBatAngOff - load * 0.34 + waggle;
       const batAng = isSwinging ? FX.lerp(baseAng, 1.38, whip) : baseAng;
-      const handX = isSwinging ? FX.lerp(4 - load * 6, 18, Math.sin(whip * Math.PI)) : (4 - load * 6);
-      const handY = isSwinging ? FX.lerp(-30, -25, whip) : (-31 - load * 2);
+      const handX = isSwinging ? FX.lerp(4 - load * 6, 18, Math.sin(whip * Math.PI)) : (4 - load * 6 + (stance === "closed" ? -3 : 0));
+      const handY = isSwinging ? FX.lerp(-30 + stanceHandOffY, -25, whip) : (-31 + stanceHandOffY - load * 2);
 
       // Motion-arc swing trail behind the bat (electric cyan Contact / fiery gold-orange Power)
       if (isSwinging && sw > 0.12 && sw < 0.86 && !calm) {
@@ -1461,19 +1849,11 @@
       ctx.moveTo(10, -30); ctx.lineTo(handX + 2, handY + 2);
       ctx.stroke();
 
-      // Bat & batting gloves
+      // Custom Bat & batting gloves
       ctx.save();
       ctx.translate(handX, handY);
       ctx.rotate(batAng);
-      // Tapered ash wooden bat with dark grip tape
-      FX.poly(ctx, [-4, -2.6, 14, -2.4, 46, -5.6, 53, -4.4, 54, 0, 53, 4.4, 46, 5.6, 14, 2.4, -4, 2.6]);
-      FX.ink(ctx, FX.fade(ctx, 0, -5, 0, 5, ["#f5d38c", "#d89c40", "#9c671e"]), 1.6, "#543412");
-      // Grip tape wrap
-      ctx.fillStyle = "#1e293b";
-      ctx.fillRect(-2, -2.3, 15, 4.6);
-      // Specular wood sheen
-      ctx.strokeStyle = "rgba(255,252,235,0.5)"; ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.moveTo(15, -2.4); ctx.lineTo(48, -4.2); ctx.stroke();
+      drawCustomBat(ctx, batColors, t);
       // Batting gloves gripping handle
       FX.disc(ctx, 2, 0, 4.8); FX.ink(ctx, "#f8fafc", 1.2, INK);
       FX.disc(ctx, 8, 0, 4.6); FX.ink(ctx, "#f8fafc", 1.2, INK);
@@ -1816,6 +2196,33 @@
     }
 
     ctx.save();
+    // 0. Phase 3: Translucent Crimson HBP "BEAN ZONE" warning strip on right inside edge (x >= 1.24, next to CPU batter!)
+    {
+      const bzX = SZ.cx + 1.24 * (SZ.w * 0.5);
+      const bzY = SZ.cy - SZ.h * 0.5;
+      const bzW = 28, bzH = SZ.h;
+      const inBean = aimX >= 1.20;
+      const warnPulse = FX.view.calm ? 1 : (0.7 + 0.3 * Math.sin(t * (s.hbpWarned ? 12 : 6)));
+      ctx.save();
+      FX.box(ctx, bzX, bzY, bzW, bzH, 5);
+      ctx.fillStyle = inBean
+        ? `rgba(229, 57, 53, ${(0.34 * warnPulse).toFixed(2)})`
+        : `rgba(229, 57, 53, ${(0.16 * warnPulse).toFixed(2)})`;
+      ctx.fill();
+      ctx.strokeStyle = inBean ? "#ff5252" : (s.hbpWarned ? "rgba(255, 82, 82, 0.72)" : "rgba(255, 82, 82, 0.42)");
+      ctx.lineWidth = inBean ? 1.8 : 1.1;
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // Vertical "BEAN ZONE" label inside strip
+      ctx.translate(bzX + bzW * 0.5, bzY + bzH * 0.5);
+      ctx.rotate(-Math.PI * 0.5);
+      FX.text(ctx, s.hbpWarned ? "BRAWL ZONE!" : "BEAN ZONE", 0, 0.5, {
+        size: 8.5, weight: 900, font: FONT, color: inBean ? "#ffd54f" : "#ff8a80", line: INK, width: 2
+      });
+      ctx.restore();
+    }
+
     // 1. Subtle curved Preview Break Arrow showing how the selected pitch breaks into target!
     const bLen = Math.hypot(bx, by);
     if (bLen > 0.04) {
@@ -2391,6 +2798,7 @@
     const x = v.x + 14, y = v.y + 12;
     const isBP = s.mode === "bp";
     const team = s.half !== "top" && !isBP ? 1 : 0;
+    const youColors = getTeamColors(s, ui);
 
     ctx.save();
     if (isBP) {
@@ -2433,10 +2841,10 @@
       ctx.fillStyle = "rgba(255,255,255,0.07)";
       ctx.fillRect(x + 10, y + 1, w - 20, 2);
 
-      // Team rows (YOU royal blue, CPU crimson)
+      // Team rows (YOU custom team color, CPU crimson)
       const youBat = s.half === "top";
       FX.box(ctx, x + 7, y + 7, 134, 28, 6);
-      FX.ink(ctx, YOU[0], youBat ? 1.5 : 0, "#93c5fd");
+      FX.ink(ctx, youColors[0], youBat ? 1.5 : 0, youColors[3] || "#93c5fd");
       FX.box(ctx, x + 7, y + 41, 134, 28, 6);
       FX.ink(ctx, CPU[0], !youBat ? 1.5 : 0, "#fca5a5");
 
@@ -2540,8 +2948,106 @@
         FX.ink(ctx, badgeBg, 1.4, badgeRim);
         FX.text(ctx, badgeTxt, x + 260, radarY + 12.5, { size: 11, weight: 900, font: FONT, color: badgeFg, fit: 80 });
       }
+      radarY += 28;
     }
+
+    // Phase 3: Compact Broadcast At-Bat / Pitcher Info Card + Active Dugout Buff Pill (left edge, clear of strike zone!)
+    drawPlayerInfoAndBuff(ctx, s, ui, x + 2, radarY, youColors);
     ctx.restore();
+  }
+
+  /** Phase 3: Sleek left-edge At-Bat Batter Card (with CON/PWR/SPD mini bars) or Pitcher Card (with ⚠️ WARNED badge) + Active Buff Pill. */
+  function drawPlayerInfoAndBuff(ctx, s, ui, x, startY, youColors) {
+    const isBP = s.mode === "bp";
+    const batting = isBP || s.half === "top";
+    const roster = getRoster(s, ui);
+    let cy = startY;
+    const cardW = 248;
+
+    if (batting) {
+      const lineup = roster && Array.isArray(roster.lineup) ? roster.lineup : null;
+      const batter = s.currentBatter || (lineup && lineup[(s.lineupIdx || 0) % lineup.length]) || null;
+      if (batter) {
+        const bNum = batter.num !== undefined ? batter.num : 7;
+        const bName = String(batter.name || "SLUGGER").toUpperCase();
+        const bPos = String(batter.pos || "DH").toUpperCase();
+        const con = FX.clamp((batter.contact !== undefined ? batter.contact : (batter.stats && batter.stats.contact)) || 75, 0, 99);
+        const pwr = FX.clamp((batter.power !== undefined ? batter.power : (batter.stats && batter.stats.power)) || 75, 0, 99);
+        const spd = FX.clamp((batter.speed !== undefined ? batter.speed : (batter.stats && batter.stats.speed)) || 75, 0, 99);
+
+        const ch = 46;
+        FX.box(ctx, x, cy, cardW, ch, 9);
+        FX.ink(ctx, "rgba(8, 14, 28, 0.88)", 1.2, youColors[3] || "rgba(96,165,250,0.45)");
+        // Left team color accent bar
+        FX.box(ctx, x + 4, cy + 5, 4, ch - 10, 2);
+        ctx.fillStyle = youColors[0]; ctx.fill();
+
+        FX.text(ctx, `#${bNum} ${bName}  ·  ${bPos}`, x + 14, cy + 14.5, {
+          size: 11, weight: 900, font: FONT, align: "left", color: "#f8fafc", fit: cardW - 22
+        });
+
+        // Tiny crisp CON / PWR / SPD mini stat bars
+        const stats = [
+          ["CON", con, "#38bdf8"],
+          ["PWR", pwr, "#ff9800"],
+          ["SPD", spd, "#69f0ae"]
+        ];
+        const segW = (cardW - 22) / 3;
+        for (let i = 0; i < stats.length; i++) {
+          const sx = x + 14 + i * segW;
+          const [lbl, val, col] = stats[i];
+          FX.text(ctx, lbl, sx, cy + 29, { size: 8, weight: 900, font: FONT, align: "left", color: "#94a3b8" });
+          FX.text(ctx, String(Math.round(val)), sx + segW - 8, cy + 29, { size: 8.5, weight: 900, font: FONT, align: "right", color: col });
+          FX.box(ctx, sx, cy + 35, segW - 8, 5, 2.5);
+          ctx.fillStyle = "rgba(255,255,255,0.12)"; ctx.fill();
+          FX.box(ctx, sx, cy + 35, Math.max(4, (segW - 8) * (val / 99)), 5, 2.5);
+          ctx.fillStyle = col; ctx.fill();
+        }
+        cy += ch + 5;
+      }
+    } else {
+      const pitcher = s.currentPitcher || (roster && roster.pitcher) || { num: 34, name: "ACE MAVERICK", pos: "SP" };
+      const pNum = pitcher.num !== undefined ? pitcher.num : 34;
+      const pName = String(pitcher.name || "ACE MAVERICK").toUpperCase();
+      const pPos = String(pitcher.pos || "SP").toUpperCase();
+      const warned = Boolean(s.hbpWarned);
+      const ch = 28;
+      const pulse = FX.view.calm ? 1 : (0.68 + 0.32 * Math.sin(FX.view.t * 10));
+
+      FX.box(ctx, x, cy, cardW, ch, 8);
+      FX.ink(ctx, "rgba(8, 14, 28, 0.88)", 1.2, warned ? `rgba(255, 82, 82, ${(0.55 + 0.45 * pulse).toFixed(2)})` : (youColors[3] || "rgba(96,165,250,0.45)"));
+      FX.box(ctx, x + 4, cy + 5, 4, ch - 10, 2);
+      ctx.fillStyle = youColors[0]; ctx.fill();
+
+      FX.text(ctx, `#${pNum} ${pName} · ${pPos}`, x + 14, cy + 14.5, {
+        size: 10.2, weight: 900, font: FONT, align: "left", color: "#f8fafc", fit: warned ? (cardW - 94) : (cardW - 22)
+      });
+
+      if (warned) {
+        FX.glow(ctx, x + cardW - 36, cy + 14, 20, "#ff5252", 0.38 * pulse);
+        FX.box(ctx, x + cardW - 70, cy + 5, 65, 18, 9);
+        FX.ink(ctx, "rgba(213, 0, 0, 0.92)", 1.1, "#ff8a80");
+        FX.text(ctx, "⚠ WARNED", x + cardW - 37.5, cy + 14.5, { size: 8.2, weight: 900, font: FONT, color: "#fff8e1" });
+      }
+      cy += ch + 5;
+    }
+
+    // Active Dugout Buff glowing gold/cyan pill right below Player Card!
+    if (s.activeBuff) {
+      const b = s.activeBuff;
+      const bText = b.label
+        ? String(b.label)
+        : (b.name ? String(b.name) : (b.desc ? String(b.desc) : "INNING BOOST"));
+      const fullLbl = /^⚡|^🔥|^🎯|^⚾/.test(bText) ? bText.toUpperCase() : ("⚡ BUFF: " + bText.toUpperCase());
+      const pulse = FX.view.calm ? 1 : (0.72 + 0.28 * Math.sin(FX.view.t * 7.5));
+      const bh = 23;
+      FX.glow(ctx, x + cardW * 0.5, cy + bh * 0.5, cardW * 0.45, "#ffd54f", 0.24 * pulse);
+      FX.box(ctx, x, cy, cardW, bh, 11.5);
+      FX.ink(ctx, FX.fade(ctx, x, cy, x + cardW, cy, ["rgba(14, 42, 68, 0.94)", "rgba(56, 38, 8, 0.94)", "rgba(14, 42, 68, 0.94)"]), 1.5, "#ffd54f");
+      FX.text(ctx, fullLbl, x + cardW * 0.5, cy + bh * 0.5 + 0.5, {
+        size: 10.5, weight: 900, font: FONT, color: "#ffe082", line: INK, width: 2, fit: cardW - 18
+      });
+    }
   }
 
   function drawTopRightControls(ctx, s, ui) {
@@ -2641,10 +3147,11 @@
         radius: 12, fontSize: 9.5
       });
 
+      const youColors = getTeamColors(s, ui);
       const roleW = 86;
       const rx = menuX - 8 - roleW;
       FX.box(ctx, rx, y + 34, roleW, 24, 12);
-      FX.ink(ctx, batting ? YOU[0] : CPU[0], 1.4, "rgba(255,255,255,0.45)");
+      FX.ink(ctx, batting ? youColors[0] : CPU[0], 1.4, "rgba(255,255,255,0.45)");
       FX.text(ctx, batting ? "YOU BAT" : "YOU FIELD", rx + roleW * 0.5, y + 46.5, { size: 10, weight: 900, font: FONT, color: "#fff" });
     }
   }
@@ -2706,11 +3213,35 @@
       });
     }
 
+    // Phase 3: Cheeky "💥 BEAN [X]" button above right end of Pitch Arsenal bar!
+    {
+      const warned = Boolean(s.hbpWarned);
+      const bw = warned ? 168 : 132;
+      const bh = warned ? 34 : 28;
+      const bx = startX + totalW - bw;
+      const by = y - bh - 7;
+      if (warned && !FX.view.calm) {
+        const pulse = 0.65 + 0.35 * Math.sin(FX.view.t * 11);
+        FX.glow(ctx, bx + bw * 0.5, by + bh * 0.5, bw * 0.55, "#ff5252", 0.42 * pulse);
+      }
+      drawButton(ctx, {
+        id: "bean_pitch",
+        x: bx, y: by, w: bw, h: bh,
+        label: "💥 BEAN [X]",
+        sub: warned ? "⚠️ 1 MORE = BRAWL!" : null,
+        style: "danger",
+        active: warned,
+        hover: hover === "bean_pitch",
+        radius: 12,
+        fontSize: 11.5
+      });
+    }
+
     // Crisp bottom hint pill
-    FX.box(ctx, 212, 572, 536, 22, 11);
+    FX.box(ctx, 200, 572, 560, 22, 11);
     FX.ink(ctx, "rgba(8, 14, 28, 0.86)", 1.1, "rgba(255,255,255,0.18)");
-    FX.text(ctx, "Aim Target in/out of Zone  ·  CLICK / SPACE to Pitch  ·  1-5 Select Pitch", 480, 583.5, {
-      size: 11, weight: 800, font: FONT, color: "#cbd5e1", fit: 516
+    FX.text(ctx, "Aim Target in/out of Zone  ·  CLICK / SPACE to Pitch  ·  1-5 Select Pitch  ·  X Bean", 480, 583.5, {
+      size: 10.8, weight: 800, font: FONT, color: "#cbd5e1", fit: 540
     });
     ctx.restore();
   }
@@ -2953,7 +3484,7 @@
     const col = barreled ? "#ffd54f" : isHR ? "#ffd54f" : (isBad && !/DOUBLE PLAY|WEB GEM|CAUGHT BY/i.test(msg)) ? "#ff7066" : isGood ? "#69f0ae" : "#e2e8f0";
     const alpha = FX.clamp((s.msgT || 0) * 3.2, 0, 1);
 
-    const bannerY = s.phase === "fieldPlay" ? 168 : 150;
+    const bannerY = s.phase === "fieldPlay" ? 184 : 152;
 
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -3055,25 +3586,1058 @@
   }
 
   // =========================================================================
-  // 7. POLISHED TITLE SCREEN & ESPN-STYLE GAME OVER BOX SCORE SCREEN
+  // 7. PHASE 3: MOUND BRAWL ARENA, DUGOUT MINIGAMES & ROSTER CUSTOMIZER
+  // =========================================================================
+
+  /** Articulated close-up arcade boxer rendered on the pitcher's mound during 1v1 Brawl. */
+  function drawBrawlFighter(ctx, x, y, opts) {
+    const {
+      colors, facing, isCPU, duck, windupT, punchT, punchType, stunT,
+      appearance, num, t
+    } = opts;
+    const calm = FX.view.calm;
+    const skinCol = appearance ? getSkinColor(appearance.skin) : "#f1c9a5";
+    const bob = calm ? 0 : Math.sin(t * 7.5 + (isCPU ? 2.1 : 0)) * 3.0;
+    const duckOff = duck ? 26 : 0;
+    const stunLean = stunT > 0 ? -0.26 * Math.min(1, stunT * 3) : 0;
+    const windupFrac = windupT > 0 ? FX.clamp(1 - windupT / 0.55, 0, 1) : 0;
+    const punchFrac = punchT > 0 ? Math.sin(FX.clamp(punchT / 0.24, 0, 1) * Math.PI) : 0;
+    const isHook = punchType === "hook" || punchType === "counter";
+    const isCounter = punchType === "counter";
+
+    ctx.save();
+    ctx.translate(x, y);
+    // Dramatic mound ground shadow
+    FX.shadow(ctx, 0, 8, 46, 12, 0.44);
+    ctx.scale(facing * 1.48, 1.48);
+
+    // Subtle ducking cyan aura
+    if (duck && !calm) {
+      FX.glow(ctx, 0, -28, 34, "#00e5ff", 0.28);
+    }
+
+    // Athletic boxing legs (crouch low on duck!)
+    const kneeY = -28 + duckOff * 0.58;
+    ctx.strokeStyle = colors[1]; ctx.lineWidth = 10.5;
+    ctx.beginPath();
+    ctx.moveTo(-11, kneeY); ctx.lineTo(-17, 2);
+    ctx.moveTo(11, kneeY);  ctx.lineTo(18, 2);
+    ctx.stroke();
+    ctx.fillStyle = colors[0];
+    ctx.fillRect(-20, -7, 8, 4);
+    ctx.fillRect(13, -7, 8, 4);
+    ctx.fillStyle = "#111827";
+    FX.disc(ctx, -17, 3, 9, 4.2); ctx.fill();
+    FX.disc(ctx, 19, 3, 9, 4.2); ctx.fill();
+
+    // Articulated upper body
+    ctx.save();
+    ctx.translate(punchFrac * 10 - (stunT > 0 ? 7 : 0), kneeY + bob * 0.55);
+    ctx.rotate((duck ? 0.18 : 0.04) + stunLean + (windupT > 0 ? -0.18 : 0) + (punchFrac * (isHook ? 0.24 : 0.12)));
+
+    // Back arm (hook / power hand)
+    const backPullX = windupT > 0 ? (-18 - windupFrac * 10) : (isHook && punchFrac > 0 ? (18 + punchFrac * 40) : 10);
+    const backPullY = windupT > 0 ? (-24 + windupFrac * 4) : (isHook && punchFrac > 0 ? (-30 - punchFrac * 4) : -22);
+    if (windupT > 0 && !calm) {
+      // Flashing red/gold CPU windup telegraph glow!
+      const wp = 0.65 + 0.35 * Math.sin(t * 22);
+      FX.glow(ctx, backPullX, backPullY, 26, "#ff5252", 0.55 * wp);
+      FX.glow(ctx, backPullX, backPullY, 16, "#ffd54f", 0.45 * wp);
+    }
+    ctx.strokeStyle = colors[0]; ctx.lineWidth = 7.5;
+    ctx.beginPath(); ctx.moveTo(-6, -32); ctx.lineTo(backPullX, backPullY); ctx.stroke();
+    if (isHook && punchFrac > 0.15 && !calm) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = isCounter ? "#ffd54f" : "#ff9100";
+      ctx.lineWidth = isCounter ? 10 : 7;
+      ctx.beginPath(); ctx.moveTo(8, -28); ctx.lineTo(backPullX, backPullY); ctx.stroke();
+      ctx.restore();
+    }
+    FX.disc(ctx, backPullX, backPullY, isHook && punchFrac > 0 ? 8.2 : 6.4);
+    FX.ink(ctx, isCounter ? "#ffd54f" : (windupT > 0 ? "#ff5252" : "#f8fafc"), 1.6, INK);
+
+    // Jersey torso + unflipped jersey number
+    FX.box(ctx, -16, -40, 32, 42, 10);
+    FX.ink(ctx, colors[0], 2, INK);
+    ctx.strokeStyle = colors[3] || "rgba(255,255,255,0.4)";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(-12, -36); ctx.lineTo(12, -36); ctx.stroke();
+    ctx.save();
+    if (facing < 0) ctx.scale(-1, 1);
+    FX.text(ctx, String(num || (isCPU ? "24" : "34")), 0, -17, {
+      size: 16, weight: 900, font: FONT, color: "rgba(255,255,255,0.94)", line: "rgba(0,0,0,0.45)", width: 2
+    });
+    ctx.restore();
+
+    // Head + facial hair / eyewear + cap or helmet
+    FX.disc(ctx, 1, -51, 11.2);
+    FX.ink(ctx, skinCol, 1.8, INK);
+    if (appearance) {
+      drawFacialDetails(ctx, 1, -51, 11.2, appearance, 1);
+    }
+    if (isCPU) {
+      // CPU batting helmet
+      FX.disc(ctx, 0, -55, 12.6, 9.2); FX.ink(ctx, colors[2], 1.8, INK);
+      FX.box(ctx, 2, -57, 15, 4.2, 2); FX.ink(ctx, colors[2], 1.2, INK);
+    } else {
+      // Pitcher's baseball cap
+      FX.disc(ctx, 0, -56, 12.0, 7.6); FX.ink(ctx, colors[2], 1.8, INK);
+      FX.box(ctx, 2, -57, 16, 3.8, 1.8); FX.ink(ctx, colors[2], 1.2, INK);
+    }
+
+    // Front lead arm (left jab / guard)
+    const isJab = !isHook && punchFrac > 0;
+    const leadX = isJab ? (16 + punchFrac * 42) : (duck ? 15 : 18);
+    const leadY = isJab ? (-33 - punchFrac * 3) : (duck ? -40 : -32);
+    if (isJab && punchFrac > 0.15 && !calm) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = "#00e5ff";
+      ctx.lineWidth = 6.5;
+      ctx.beginPath(); ctx.moveTo(8, -32); ctx.lineTo(leadX, leadY); ctx.stroke();
+      ctx.restore();
+    }
+    ctx.strokeStyle = colors[0]; ctx.lineWidth = 7.2;
+    ctx.beginPath(); ctx.moveTo(8, -32); ctx.lineTo(leadX, leadY); ctx.stroke();
+    FX.disc(ctx, leadX, leadY, isJab ? 7.8 : 6.4);
+    FX.ink(ctx, "#f8fafc", 1.6, INK);
+
+    // Hit-recoil flash + dizzy stars when stunned!
+    if (stunT > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      FX.glow(ctx, 2, -32, 30, "#ff5252", 0.45);
+      ctx.restore();
+      if (!calm) {
+        for (let k = 0; k < 3; k++) {
+          const ang = t * 8 + k * (FX.TAU / 3);
+          const sx = Math.cos(ang) * 16;
+          const sy = -68 + Math.sin(ang) * 5;
+          FX.disc(ctx, sx, sy, 3.0);
+          FX.ink(ctx, "#ffd54f", 0.8, INK);
+        }
+      }
+    }
+
+    // Telegraph "!" diamond above CPU head when winding up!
+    if (windupT > 0) {
+      ctx.save();
+      if (facing < 0) ctx.scale(-1, 1);
+      const bobEx = calm ? 0 : Math.sin(t * 24) * 2.5;
+      FX.glow(ctx, 0, -82 + bobEx, 18, "#ffd54f", 0.55);
+      FX.poly(ctx, [0, -94 + bobEx, 12, -82 + bobEx, 0, -70 + bobEx, -12, -82 + bobEx]);
+      FX.ink(ctx, "#ff3b30", 1.8, "#ffd54f");
+      FX.text(ctx, "!", 0, -81.5 + bobEx, { size: 15, weight: 900, font: FONT, color: "#fffde7" });
+      ctx.restore();
+    }
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  /** World-space 1v1 Mound Brawl Arena visuals (spotlight vignette, dirt ring, articulated fighters, floating hit text). */
+  function drawBrawlWorld(ctx, s, ui, t) {
+    const b = s.brawl;
+    if (!b) return;
+    const v = FX.view;
+    const youColors = getTeamColors(s, ui);
+    const pitcher = s.currentPitcher || (getRoster(s, ui) && getRoster(s, ui).pitcher) || { num: 34 };
+
+    // Atmospheric radial vignette spotlighting the pitcher's mound!
+    ctx.save();
+    const spot = ctx.createRadialGradient(480, 390, 80, 480, 390, 470);
+    spot.addColorStop(0, "rgba(255, 220, 140, 0.08)");
+    spot.addColorStop(0.55, "rgba(8, 12, 26, 0.42)");
+    spot.addColorStop(1, "rgba(4, 6, 16, 0.80)");
+    ctx.fillStyle = spot;
+    ctx.fillRect(v.x - 40, v.y - 40, v.w + 80, v.h + 80);
+
+    // Sculpted close-up mound dirt fighting ring
+    FX.disc(ctx, 480, 444, 290, 56);
+    ctx.fillStyle = "rgba(182, 118, 64, 0.42)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 213, 79, 0.35)";
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Fighter screen positions
+    const youX = 480 + FX.clamp(b.youX !== undefined ? b.youX : -0.42, -0.95, 0.95) * 260;
+    const cpuX = 480 + FX.clamp(b.cpuX !== undefined ? b.cpuX : 0.42, -0.95, 0.95) * 260;
+    const fy = 435;
+
+    drawBrawlFighter(ctx, youX, fy, {
+      colors: youColors,
+      facing: 1,
+      isCPU: false,
+      duck: Boolean(b.youDuck && (typeof b.youDuck === "boolean" ? b.youDuck : b.youDuck > 0)),
+      windupT: 0,
+      punchT: b.youPunchT || 0,
+      punchType: b.youPunchType || "jab",
+      stunT: b.youStunT || 0,
+      appearance: getAppearance(pitcher),
+      num: pitcher.num !== undefined ? pitcher.num : 34,
+      t
+    });
+
+    drawBrawlFighter(ctx, cpuX, fy, {
+      colors: CPU,
+      facing: -1,
+      isCPU: true,
+      duck: Boolean(b.cpuDuck),
+      windupT: b.cpuWindupT || 0,
+      punchT: b.cpuPunchT || 0,
+      punchType: b.cpuPunchType || "hook",
+      stunT: b.cpuStunT || 0,
+      appearance: { skin: 2, facialHair: "beard", eyewear: "eyeblack" },
+      num: "24",
+      t
+    });
+
+    // Floating comic hit text ("COUNTER KO BLAST!", "HEAVY HOOK!", etc.)
+    if (b.lastHitText && (b.lastHitT === undefined || b.lastHitT > 0)) {
+      const a = b.lastHitT !== undefined ? FX.clamp(b.lastHitT * 2.5, 0, 1) : 1;
+      const isCrit = /COUNTER|KO|BLAST|CRUSH/i.test(b.lastHitText);
+      const tx = (youX + cpuX) * 0.5;
+      const ty = 266 - (1 - a) * 18;
+      ctx.save();
+      ctx.globalAlpha = a;
+      if (isCrit) FX.glow(ctx, tx, ty, 70, "#ffd54f", 0.40);
+      FX.text(ctx, String(b.lastHitText).toUpperCase(), tx, ty, {
+        size: isCrit ? 30 : 24, weight: 900, font: FONT,
+        color: isCrit ? "#ffd54f" : "#fff176", line: "#260508", width: 5, fit: 420
+      });
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  /** Unshaken Top Fight HUD (dual HP bars, VS crest, timer, COUNTER WINDOW!) & Bottom Clickable Brawl Controls Bar. */
+  function drawBrawlHud(ctx, s, ui, t) {
+    const b = s.brawl;
+    if (!b) return;
+    const hover = ui.hoverBtn || null;
+    const youColors = getTeamColors(s, ui);
+    const pulse = FX.view.calm ? 1 : (0.72 + 0.28 * Math.sin(t * 12));
+
+    const youMax = Math.max(1, b.youMaxHp || 100);
+    const cpuMax = Math.max(1, b.cpuMaxHp || 100);
+    const youPct = FX.clamp((b.youHp !== undefined ? b.youHp : youMax) / youMax, 0, 1);
+    const cpuPct = FX.clamp((b.cpuHp !== undefined ? b.cpuHp : cpuMax) / cpuMax, 0, 1);
+    const pName = String(b.pitcherName || (s.currentPitcher && s.currentPitcher.name) || "ACE MAVERICK").toUpperCase();
+    const cName = String(b.batterName || "CPU BATTER #24").toUpperCase();
+    const timeLeft = Math.max(0, Math.ceil(
+      b.maxDur !== undefined && b.t !== undefined ? (b.maxDur - b.t)
+      : (b.timer !== undefined ? b.timer : (b.timeLeft !== undefined ? b.timeLeft : 16))
+    ));
+
+    ctx.save();
+    // 1. Dual Arcade Fighter Health Bar Plate positioned cleanly BELOW the Center-Field Jumbotron (y=118)
+    const py = 118;
+    FX.box(ctx, 36, py, 888, 68, 16);
+    FX.ink(ctx, "rgba(8, 13, 28, 0.90)", 2, "rgba(255, 213, 79, 0.45)");
+
+    // Left bar: YOU (drains toward center)
+    const barW = 360, barH = 22, barY = py + 28;
+    const lx = 54;
+    FX.text(ctx, `YOU · ${pName}`, lx + 4, py + 15, { size: 12.5, weight: 900, font: FONT, align: "left", color: youColors[3] || "#93c5fd", fit: 280 });
+    FX.text(ctx, `${Math.round(youPct * 100)}%`, lx + barW - 4, py + 15, { size: 12, weight: 900, font: FONT, align: "right", color: "#ffffff" });
+    FX.box(ctx, lx, barY, barW, barH, 11);
+    FX.ink(ctx, "#111827", 1.6, "rgba(255,255,255,0.28)");
+    if (youPct > 0) {
+      const fw = (barW - 4) * youPct;
+      ctx.save();
+      FX.box(ctx, lx + 2, barY + 2, barW - 4, barH - 4, 9);
+      ctx.clip();
+      ctx.fillStyle = FX.fade(ctx, lx, barY, lx + barW, barY, [youColors[3] || "#60a5fa", youColors[0]]);
+      ctx.fillRect(lx + 2 + (barW - 4 - fw), barY + 2, fw, barH - 4);
+      ctx.fillStyle = "rgba(255,255,255,0.24)";
+      ctx.fillRect(lx + 2 + (barW - 4 - fw), barY + 2, fw, (barH - 4) * 0.4);
+      ctx.restore();
+    }
+
+    // Right bar: CPU (drains toward center)
+    const rx = 546;
+    FX.text(ctx, cName, rx + barW - 4, py + 15, { size: 12.5, weight: 900, font: FONT, align: "right", color: "#fca5a5", fit: 280 });
+    FX.text(ctx, `${Math.round(cpuPct * 100)}%`, rx + 4, py + 15, { size: 12, weight: 900, font: FONT, align: "left", color: "#ffffff" });
+    FX.box(ctx, rx, barY, barW, barH, 11);
+    FX.ink(ctx, "#111827", 1.6, "rgba(255,255,255,0.28)");
+    if (cpuPct > 0) {
+      const fw = (barW - 4) * cpuPct;
+      ctx.save();
+      FX.box(ctx, rx + 2, barY + 2, barW - 4, barH - 4, 9);
+      ctx.clip();
+      ctx.fillStyle = FX.fade(ctx, rx, barY, rx + barW, barY, ["#ff5252", "#b71c1c"]);
+      ctx.fillRect(rx + 2, barY + 2, fw, barH - 4);
+      ctx.fillStyle = "rgba(255,255,255,0.24)";
+      ctx.fillRect(rx + 2, barY + 2, fw, (barH - 4) * 0.4);
+      ctx.restore();
+    }
+
+    // Center Glowing "VS" Medallion & Countdown Timer
+    FX.glow(ctx, 480, py + 34, 40, "#ffd54f", 0.36 * pulse);
+    FX.disc(ctx, 480, py + 30, 26);
+    FX.ink(ctx, FX.fade(ctx, 480, py + 4, 480, py + 56, ["#4a1212", "#141d36"]), 2.6, "#ffd54f");
+    FX.text(ctx, "VS", 480, py + 25, { size: 16, weight: 900, font: FONT, color: "#ffd54f", line: INK, width: 2.5 });
+    FX.text(ctx, `${timeLeft}s`, 480, py + 43, { size: 12, weight: 900, font: FONT, color: timeLeft <= 5 ? "#ff5252" : "#ffffff" });
+
+    // Flashing "⚡ COUNTER WINDOW!" badge whenever b.counterWindowT > 0!
+    if ((b.counterWindowT || 0) > 0) {
+      const cwY = py + 76;
+      FX.glow(ctx, 480, cwY + 14, 120, "#ffd54f", 0.45 * pulse);
+      FX.box(ctx, 358, cwY, 244, 28, 14);
+      FX.ink(ctx, FX.fade(ctx, 358, cwY, 602, cwY, ["#00b8d4", "#ffab00", "#00b8d4"]), 2.2, "#ffffff");
+      FX.text(ctx, "⚡ COUNTER WINDOW! ⚡", 480, cwY + 14.5, { size: 14, weight: 900, font: FONT, color: "#07101f" });
+    }
+
+    // 2. Bottom Brawl Controls Bar + Clickable JAB / HOOK / DUCK micro-buttons!
+    FX.box(ctx, 134, 514, 692, 74, 16);
+    FX.ink(ctx, "rgba(8, 14, 28, 0.92)", 1.6, "rgba(255,255,255,0.24)");
+    FX.text(ctx, "A/D: Weave  ·  S: Duck (Counter!)  ·  LMB / J: Left Jab  ·  RMB / K: Right Hook", 480, 530, {
+      size: 12, weight: 900, font: FONT, color: "#e2e8f0", fit: 660
+    });
+
+    const isDucking = Boolean(b.youDuck && (typeof b.youDuck === "boolean" ? b.youDuck : b.youDuck > 0));
+    const bw = 136, bh = 34, bgap = 16;
+    const bStartX = 480 - (3 * bw + 2 * bgap) * 0.5;
+    drawButton(ctx, {
+      id: "brawl_jab",
+      x: bStartX, y: 546, w: bw, h: bh,
+      label: "JAB [J]",
+      style: "secondary",
+      hover: hover === "brawl_jab",
+      radius: 12, fontSize: 13
+    });
+    drawButton(ctx, {
+      id: "brawl_hook",
+      x: bStartX + bw + bgap, y: 546, w: bw, h: bh,
+      label: "HOOK [K]",
+      style: "power",
+      hover: hover === "brawl_hook",
+      radius: 12, fontSize: 13
+    });
+    drawButton(ctx, {
+      id: "brawl_duck",
+      x: bStartX + (bw + bgap) * 2, y: 546, w: bw, h: bh,
+      label: "DUCK [S]",
+      style: "primary",
+      active: isDucking,
+      hover: hover === "brawl_duck",
+      radius: 12, fontSize: 13
+    });
+    ctx.restore();
+  }
+
+  /** Animated Between-Inning Dugout Buff Minigame Overlay ("bottle_flip", "bubblegum", "wheel"). */
+  function drawDugoutMinigame(ctx, s, ui, t) {
+    const dg = s.dugoutGame;
+    if (!dg) return;
+    const v = FX.view;
+    const hover = ui.hoverBtn || null;
+    const calm = FX.view.calm;
+    const pulse = calm ? 1 : (0.72 + 0.28 * Math.sin(t * 8));
+    const youColors = getTeamColors(s, ui);
+    const kind = String(dg.kind || dg.type || dg.game || "bottle_flip").toLowerCase();
+
+    ctx.save();
+    // Subtle translucent backdrop dim
+    ctx.fillStyle = "rgba(5, 10, 22, 0.58)";
+    ctx.fillRect(v.x, v.y, v.w, v.h);
+
+    // Main Showcase Modal Card (190, 96, 580, 410)
+    const cx = 190, cy = 96, cw = 580, ch = 410;
+    FX.box(ctx, cx, cy, cw, ch, 20);
+    FX.ink(ctx, "rgba(10, 18, 36, 0.94)", 2.4, "rgba(255, 213, 79, 0.65)");
+
+    // Header gradient bar
+    FX.box(ctx, cx + 6, cy + 6, cw - 12, 42, 14);
+    ctx.fillStyle = FX.fade(ctx, cx, cy + 6, cx + cw, cy + 6, [youColors[2] || "#0e3b8c", youColors[0], "#1e293b"]);
+    ctx.fill();
+    FX.text(ctx, "⚾ DUGOUT BREAK — EARN AN INNING BUFF!", cx + 20, cy + 27.5, {
+      size: 14.5, weight: 900, font: FONT, align: "left", color: "#fff8e1", line: INK, width: 2.5, fit: cw - 140
+    });
+
+    // Clickable SKIP [ESC] button
+    drawButton(ctx, {
+      id: "dugout_skip",
+      x: cx + cw - 104, y: cy + 13, w: 88, h: 28,
+      label: "SKIP [ESC]",
+      style: "glass",
+      hover: hover === "dugout_skip",
+      radius: 12, fontSize: 10
+    });
+
+    // Countdown Timer Bar directly under header
+    const maxT = Math.max(0.1, dg.maxTime || dg.dur || dg.maxTimer || 8);
+    const remFrac = dg.timer !== undefined
+      ? FX.clamp(dg.timer / maxT, 0, 1)
+      : (dg.t !== undefined ? FX.clamp(1 - dg.t / maxT, 0, 1) : 1);
+    FX.bar(ctx, cx + 18, cy + 56, cw - 36, 9, remFrac, remFrac < 0.28 ? ["#ff8a80", "#e53935"] : ["#80f5ff", "#ffd54f"]);
+
+    // Inner Play Arena Viewport
+    const ix = cx + 18, iy = cy + 74, iw = cw - 36, ih = 278;
+    FX.box(ctx, ix, iy, iw, ih, 14);
+    FX.ink(ctx, "rgba(7, 13, 26, 0.85)", 1.3, "rgba(255,255,255,0.14)");
+
+    let promptText = "SPACE / CLICK to Play!";
+
+    if (kind === "bottle_flip" || kind === "bottle") {
+      // 1. WATER BOTTLE FLIP
+      promptText = "SPACE / CLICK in Gold to Land the Flip → +6% BARREL ZONE!";
+
+      // Dugout wall planks backdrop
+      ctx.save();
+      FX.box(ctx, ix + 1, iy + 1, iw - 2, ih - 2, 13);
+      ctx.clip();
+      ctx.fillStyle = FX.fade(ctx, 0, iy, 0, iy + ih, ["#13203b", "#1e293b", "#0f172a"]);
+      ctx.fillRect(ix, iy, iw, ih);
+      // Team stripe on dugout wall
+      ctx.fillStyle = youColors[0];
+      ctx.globalAlpha = 0.28;
+      ctx.fillRect(ix, iy + 36, iw, 16);
+      ctx.globalAlpha = 1;
+
+      // Wooden dugout bench at y = iy + 196
+      const benchY = iy + 196;
+      FX.box(ctx, ix + 34, benchY, iw - 68, 22, 6);
+      FX.ink(ctx, FX.fade(ctx, 0, benchY, 0, benchY + 22, ["#b87a44", "#8a5628"]), 1.8, "#3e220b");
+      // Bench legs
+      ctx.fillStyle = "#5c3617";
+      ctx.fillRect(ix + 70, benchY + 22, 16, 62);
+      ctx.fillRect(ix + iw - 86, benchY + 22, 16, 62);
+      // Target landing pad on bench
+      FX.glow(ctx, 480, benchY + 4, 38, "#ffd54f", 0.28 * pulse);
+      FX.disc(ctx, 480, benchY + 4, 32, 7);
+      ctx.strokeStyle = "#ffd54f"; ctx.lineWidth = 2; ctx.stroke();
+
+      // Bottle animation position & rotation
+      const rawBY = dg.bottleY || 0;
+      const liftPx = rawBY > 2.5 ? rawBY : rawBY * 128;
+      const rot = dg.bottleRot || 0;
+      const bx = 480;
+      const by = benchY - 30 - liftPx;
+      // Ground shadow shrinks as bottle climbs
+      const shScale = FX.clamp(1 - liftPx / 190, 0.35, 1);
+      FX.shadow(ctx, bx, benchY + 4, 22 * shScale, 5.5 * shScale, 0.38 * shScale);
+
+      // Stylized translucent blue water bottle with water inside
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(rot);
+      // Bottle silhouette (bottom at +30, cap at -32)
+      FX.box(ctx, -15, -18, 30, 48, 8);
+      FX.ink(ctx, "rgba(186, 230, 253, 0.34)", 1.8, "#bae6fd");
+      // Sloshing water inside lower 45%
+      ctx.save();
+      FX.box(ctx, -13, -16, 26, 44, 6);
+      ctx.clip();
+      ctx.fillStyle = FX.fade(ctx, 0, 4, 0, 28, ["rgba(56, 189, 248, 0.82)", "rgba(2, 132, 199, 0.92)"]);
+      ctx.fillRect(-16, 7, 32, 24);
+      ctx.restore();
+      // Label wrapper
+      ctx.fillStyle = youColors[0];
+      ctx.fillRect(-15, -5, 30, 12);
+      FX.text(ctx, "H2O", 0, 1.5, { size: 7.5, weight: 900, font: FONT, color: "#ffffff" });
+      // Tapered bottle neck & bright blue cap
+      FX.poly(ctx, [-12, -18, -7, -26, 7, -26, 12, -18]);
+      FX.ink(ctx, "rgba(224, 242, 254, 0.45)", 1.5, "#bae6fd");
+      FX.box(ctx, -8, -33, 16, 8, 2.5);
+      FX.ink(ctx, "#0284c7", 1.5, "#082f49");
+      // Specular plastic highlight
+      ctx.strokeStyle = "rgba(255,255,255,0.65)"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-9, -12); ctx.lineTo(-9, 22); ctx.stroke();
+      ctx.restore();
+
+      // Sweeping timing meter with glowing emerald/gold LAND ZONE (0.40..0.62)
+      const mw = 400, mx = 480 - mw * 0.5, my = iy + 240, mh = 18;
+      FX.box(ctx, mx, my, mw, mh, 9);
+      FX.ink(ctx, "#0b1222", 1.4, "rgba(255,255,255,0.28)");
+      const lzX = mx + mw * 0.40, lzW = mw * 0.22;
+      FX.glow(ctx, lzX + lzW * 0.5, my + mh * 0.5, lzW * 0.7, "#ffd54f", 0.34 * pulse);
+      FX.box(ctx, lzX, my - 2, lzW, mh + 4, 6);
+      ctx.fillStyle = FX.fade(ctx, lzX, my, lzX + lzW, my, ["#69f0ae", "#ffd54f", "#69f0ae"]);
+      ctx.fill();
+      FX.text(ctx, "LAND ZONE", lzX + lzW * 0.5, my + mh * 0.5 + 0.5, { size: 9, weight: 900, font: FONT, color: "#07101f" });
+
+      const mPos = FX.clamp(dg.meterPos !== undefined ? dg.meterPos : (dg.cursor !== undefined ? dg.cursor : (dg.meter || 0.5)), 0, 1);
+      const nx = mx + mw * mPos;
+      FX.box(ctx, nx - 4, my - 5, 8, mh + 10, 4);
+      FX.ink(ctx, "#ffffff", 1.8, INK);
+      ctx.restore();
+
+    } else if (kind === "bubblegum" || kind === "gum") {
+      // 2. BUBBLEGUM BLOW
+      promptText = "HOLD SPACE / F / CLICK — Release in Gold → +8% POWER!";
+      const roster = getRoster(s, ui);
+      const batter = s.currentBatter || (roster && roster.lineup && roster.lineup[0]) || null;
+      const app = getAppearance(batter) || { skin: 1, facialHair: "none", eyewear: "none" };
+      const skinCol = getSkinColor(app.skin);
+      const bSize = FX.clamp(dg.bubbleSize || 0, 0, 1.15);
+      const popped = Boolean(dg.popped);
+
+      // Left-center Close-Up Batter Portrait
+      const fx = 344, fy = iy + 150, fr = 44;
+      ctx.save();
+      // Shoulders / Jersey collar
+      FX.box(ctx, fx - 54, fy + 34, 108, 52, 22);
+      FX.ink(ctx, youColors[0], 2.2, INK);
+      // Neck & Head
+      FX.box(ctx, fx - 14, fy + 24, 28, 22, 6);
+      FX.ink(ctx, skinCol, 1.8, INK);
+      FX.disc(ctx, fx, fy, fr);
+      FX.ink(ctx, skinCol, 2.2, INK);
+      // Eyes (if not covered by shades)
+      if (app.eyewear !== "shades") {
+        FX.disc(ctx, fx - 15, fy - 7, 4.5); ctx.fillStyle = "#111827"; ctx.fill();
+        FX.disc(ctx, fx + 15, fy - 7, 4.5); ctx.fill();
+        FX.disc(ctx, fx - 13.5, fy - 8.5, 1.5); ctx.fillStyle = "#ffffff"; ctx.fill();
+        FX.disc(ctx, fx + 16.5, fy - 8.5, 1.5); ctx.fill();
+      }
+      // Custom Facial Hair & Eyewear!
+      drawFacialDetails(ctx, fx, fy, fr, app, 0);
+      // Team Baseball Cap
+      FX.disc(ctx, fx, fy - 24, fr * 1.04, 26);
+      FX.ink(ctx, youColors[2], 2.2, INK);
+      FX.box(ctx, fx - 44, fy - 28, 88, 11, 5);
+      FX.ink(ctx, youColors[0], 1.8, INK);
+
+      if (popped) {
+        // Hilarious pink bubblegum splatter all over batter's face!
+        const splats = [
+          [-18, 8, 16, 12], [14, 14, 18, 13], [0, 22, 22, 14],
+          [-26, -6, 10, 8], [24, -4, 12, 9], [2, -2, 14, 10]
+        ];
+        for (let i = 0; i < splats.length; i++) {
+          const [dx, dy, rx, ry] = splats[i];
+          FX.disc(ctx, fx + dx, fy + dy, rx, ry);
+          FX.ink(ctx, i % 2 === 0 ? "#ff80ab" : "#ff4081", 1.2, "#ad1457");
+        }
+        FX.text(ctx, "SPLAT!", fx, fy + 16, { size: 16, weight: 900, font: FONT, color: "#fff0f6", line: "#880e4f", width: 3 });
+      } else {
+        // Puckered cheeks & inflating glossy pink bubblegum bubble!
+        const puff = bSize * 6;
+        if (puff > 0.5) {
+          FX.disc(ctx, fx - 24, fy + 14, 8 + puff * 0.4, 7 + puff * 0.3);
+          ctx.fillStyle = "rgba(255, 138, 128, 0.28)"; ctx.fill();
+          FX.disc(ctx, fx + 24, fy + 14, 8 + puff * 0.4, 7 + puff * 0.3);
+          ctx.fill();
+        }
+        const wobX = (!calm && bSize >= 0.82) ? Math.sin(t * 48) * (bSize - 0.78) * 16 : 0;
+        const wobY = (!calm && bSize >= 0.82) ? Math.cos(t * 53) * (bSize - 0.78) * 14 : 0;
+        const br = 8 + bSize * 68;
+        const bx = fx + 12 + bSize * 38 + wobX;
+        const by = fy + 22 + wobY;
+        const bubGrad = ctx.createRadialGradient(bx - br * 0.32, by - br * 0.32, br * 0.08, bx, by, br);
+        bubGrad.addColorStop(0, "rgba(255, 235, 244, 0.92)");
+        bubGrad.addColorStop(0.45, "rgba(255, 128, 171, 0.82)");
+        bubGrad.addColorStop(0.88, "rgba(236, 64, 122, 0.86)");
+        bubGrad.addColorStop(1, "rgba(173, 20, 87, 0.92)");
+        if (bSize >= 0.70) FX.glow(ctx, bx, by, br * 1.25, bSize > 0.95 ? "#ff5252" : "#ffd54f", 0.35 * pulse);
+        FX.disc(ctx, bx, by, br);
+        ctx.fillStyle = bubGrad; ctx.fill();
+        ctx.strokeStyle = bSize > 0.95 ? "#ff5252" : "#fce4ec";
+        ctx.lineWidth = bSize > 0.85 ? 2.4 : 1.6;
+        ctx.stroke();
+        // Glossy curved bubble highlight
+        ctx.strokeStyle = "rgba(255,255,255,0.85)";
+        ctx.lineWidth = Math.max(2, br * 0.09);
+        ctx.beginPath();
+        ctx.arc(bx, by, br * 0.68, -2.5, -1.5);
+        ctx.stroke();
+      }
+
+      // Right-Side Radial Sweet-Zone Gauge (0.70..0.96 gold MAX POWER!, >0.97 red POP!)
+      const gx = 610, gy = iy + 150, gr = 68;
+      const startA = Math.PI * 0.78;
+      const sweepA = Math.PI * 1.44;
+      // Track background
+      ctx.strokeStyle = "rgba(255,255,255,0.12)"; ctx.lineWidth = 14;
+      ctx.beginPath(); ctx.arc(gx, gy, gr, startA, startA + sweepA); ctx.stroke();
+      // Building cyan zone (0..0.70)
+      ctx.strokeStyle = "#00b8d4"; ctx.lineWidth = 12;
+      ctx.beginPath(); ctx.arc(gx, gy, gr, startA, startA + sweepA * 0.70); ctx.stroke();
+      // Gold MAX POWER sweet zone (0.70..0.96)
+      ctx.strokeStyle = "#ffd54f"; ctx.lineWidth = 15;
+      ctx.beginPath(); ctx.arc(gx, gy, gr, startA + sweepA * 0.70, startA + sweepA * 0.96); ctx.stroke();
+      // Red POP danger zone (0.96..1.00)
+      ctx.strokeStyle = "#ff5252"; ctx.lineWidth = 15;
+      ctx.beginPath(); ctx.arc(gx, gy, gr, startA + sweepA * 0.96, startA + sweepA); ctx.stroke();
+
+      // Live needle
+      const needleA = startA + sweepA * FX.clamp(bSize, 0, 1);
+      ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(gx, gy);
+      ctx.lineTo(gx + Math.cos(needleA) * (gr - 6), gy + Math.sin(needleA) * (gr - 6));
+      ctx.stroke();
+      FX.disc(ctx, gx, gy, 7); FX.ink(ctx, "#ffd54f", 1.8, INK);
+
+      const inSweet = !popped && bSize >= 0.70 && bSize <= 0.96;
+      FX.text(ctx, popped ? "POP!" : `${Math.round(bSize * 100)}%`, gx, gy + 36, {
+        size: 20, weight: 900, font: FONT, color: popped ? "#ff5252" : (inSweet ? "#ffd54f" : "#80f5ff")
+      });
+      FX.text(ctx, popped ? "TOO BIG!" : (inSweet ? "MAX POWER!" : "70–96% GOLD"), gx, gy + 56, {
+        size: 10, weight: 900, font: FONT, color: popped ? "#ff8a80" : (inSweet ? "#69f0ae" : "#94a3b8")
+      });
+      ctx.restore();
+
+    } else {
+      // 3. DUGOUT PRIZE WHEEL ("wheel")
+      promptText = "SPACE / CLICK to Spin for Next-Inning Buff!";
+      const wx = 480, wy = iy + 144, wr = 108;
+      const defaultSlices = [
+        { label: "BARREL +6%", color: "#00acc1" },
+        { label: "POWER +8%",  color: "#f57c00" },
+        { label: "CONTROL +15%", color: "#7c4dff" },
+        { label: "HOT BAT!",   color: "#fbc02d" },
+        { label: "SEEDS",      color: "#475569" }
+      ];
+      const slices = Array.isArray(dg.slices) && dg.slices.length >= 3 ? dg.slices : defaultSlices;
+      const n = slices.length;
+      const sliceA = FX.TAU / n;
+      const ang = dg.wheelAngle || 0;
+
+      ctx.save();
+      FX.glow(ctx, wx, wy, wr * 1.25, "#ffd54f", 0.24 * pulse);
+      // Outer metallic stadium bezel
+      FX.disc(ctx, wx, wy, wr + 9);
+      FX.ink(ctx, "#1e293b", 3, "#ffd54f");
+
+      // Rotating 5-slice wheel
+      ctx.save();
+      ctx.translate(wx, wy);
+      ctx.rotate(ang);
+      for (let i = 0; i < n; i++) {
+        const a0 = i * sliceA - Math.PI * 0.5;
+        const a1 = a0 + sliceA;
+        const sl = slices[i];
+        const col = sl.color || defaultSlices[i % defaultSlices.length].color;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, wr, a0, a1);
+        ctx.closePath();
+        FX.ink(ctx, col, 2.2, "#0b1222");
+
+        // Crisp radial slice label
+        ctx.save();
+        ctx.rotate((a0 + a1) * 0.5);
+        FX.text(ctx, String(sl.label || sl.name || "BUFF").toUpperCase(), wr * 0.57, 1, {
+          size: 11, weight: 900, font: FONT, color: "#ffffff", line: INK, width: 2.5, fit: wr * 0.72
+        });
+        ctx.restore();
+      }
+      // 15 brass peg pins around perimeter
+      for (let p = 0; p < n * 3; p++) {
+        const pa = (p / (n * 3)) * FX.TAU;
+        FX.disc(ctx, Math.cos(pa) * (wr - 4), Math.sin(pa) * (wr - 4), 3.4);
+        FX.ink(ctx, "#fff59d", 1.1, "#78350f");
+      }
+      ctx.restore();
+
+      // Inner glowing brass hub cap
+      FX.disc(ctx, wx, wy, 20);
+      FX.ink(ctx, FX.fade(ctx, wx, wy - 20, wx, wy + 20, ["#fff9c4", "#ffd54f", "#b45309"]), 2.2, INK);
+      FX.text(ctx, "⚾", wx, wy + 1, { size: 15, weight: 900, font: FONT, color: "#0b1222" });
+
+      // Top clapper pointer
+      FX.poly(ctx, [wx - 12, wy - wr - 16, wx + 12, wy - wr - 16, wx, wy - wr + 10]);
+      FX.ink(ctx, "#ff3b30", 2.2, "#ffd54f");
+      ctx.restore();
+    }
+
+    // Bottom prompt pill
+    FX.box(ctx, ix, cy + ch - 48, iw, 34, 12);
+    FX.ink(ctx, "rgba(15, 23, 42, 0.92)", 1.3, "rgba(255, 213, 79, 0.42)");
+    FX.text(ctx, promptText, cx + cw * 0.5, cy + ch - 30.5, {
+      size: 12.5, weight: 900, font: FONT, color: "#ffe082", fit: iw - 24
+    });
+
+    // Celebratory or Comic Result Banner when dg.stage === "done"!
+    if (dg.stage === "done") {
+      const won = Boolean(dg.won || dg.buff || (dg.resultBuff && dg.resultBuff.type));
+      const resText = dg.resultText
+        || (won
+          ? ("⚡ UNLOCKED: " + String((dg.buff && (dg.buff.label || dg.buff.name)) || (dg.resultBuff && dg.resultBuff.label) || "INNING BUFF!").toUpperCase())
+          : (dg.popped ? "POPPED ALL OVER YOUR FACE!" : "SO CLOSE! BETTER LUCK NEXT INNING!"));
+      const rimCol = won ? "#69f0ae" : "#ff80ab";
+      FX.glow(ctx, cx + cw * 0.5, iy + ih * 0.5, 160, won ? "#ffd54f" : "#ff4081", 0.36);
+      FX.box(ctx, cx + 44, iy + ih * 0.5 - 38, cw - 88, 76, 16);
+      FX.ink(ctx, won ? "rgba(6, 36, 26, 0.96)" : "rgba(54, 10, 28, 0.96)", 2.6, rimCol);
+      FX.text(ctx, resText, cx + cw * 0.5, iy + ih * 0.5 - 6, {
+        size: 20, weight: 900, font: FONT, color: won ? "#ffd54f" : "#ffb3d1", line: INK, width: 3.5, fit: cw - 116
+      });
+      FX.text(ctx, won ? "ACTIVE FOR THE NEXT INNING!" : "HEADING BACK TO THE FIELD…", cx + cw * 0.5, iy + ih * 0.5 + 21, {
+        size: 11.5, weight: 900, font: FONT, color: "#e2e8f0"
+      });
+    }
+    ctx.restore();
+  }
+
+  /** Interactive Team & 9-Player Roster Customizer Studio Screen (`s._customizer || ui.screen === "customizer"`). */
+  function drawCustomizer(ctx, s, ui, t) {
+    const v = FX.view;
+    const hover = ui.hoverBtn || null;
+    const roster = getRoster(s, ui) || {};
+    const palettes = getTeamPaletteList();
+    const youColors = getTeamColors(s, ui);
+    const batColors = getBatColors(s, ui);
+    const skinTones = getSkinToneList();
+
+    // Build safe 9-player lineup view
+    const lineup = Array.isArray(roster.lineup) && roster.lineup.length > 0
+      ? roster.lineup
+      : Array.from({ length: 9 }, (_, i) => ({
+        name: "SLUGGER " + (i + 1), pos: ["CF", "SS", "1B", "DH", "RF", "3B", "LF", "C", "2B"][i],
+        num: [7, 12, 99, 44, 27, 15, 22, 8, 4][i],
+        contact: 76, power: 76, eye: 75, speed: 75,
+        appearance: { skin: i % 6, facialHair: "none", eyewear: "none", stance: "balanced" }
+      }));
+    const custIdx = FX.clamp(ui.custIdx !== undefined ? ui.custIdx : 0, 0, lineup.length - 1);
+    const player = lineup[custIdx] || lineup[0];
+    const app = getAppearance(player) || { skin: 1, facialHair: "none", eyewear: "none", stance: "balanced" };
+
+    ctx.save();
+    // Atmospheric dim over ballpark
+    ctx.fillStyle = "rgba(6, 10, 24, 0.72)";
+    ctx.fillRect(v.x, v.y, v.w, v.h);
+
+    // Main 2-Column Broadcast Studio Panel (64, 44, 832, 512)
+    const cx = 64, cy = 44, cw = 832, ch = 512;
+    FX.box(ctx, cx, cy, cw, ch, 20);
+    FX.ink(ctx, "rgba(9, 15, 31, 0.96)", 2.2, youColors[3] || "rgba(96, 165, 250, 0.65)");
+
+    // Top Studio Header Bar
+    FX.box(ctx, cx + 8, cy + 8, cw - 16, 40, 12);
+    ctx.fillStyle = FX.fade(ctx, cx, cy + 8, cx + cw, cy + 8, [youColors[2] || "#0e3b8c", youColors[0], "#111b33"]);
+    ctx.fill();
+    FX.text(ctx, "⚾ TEAM & 9-PLAYER ROSTER CUSTOMIZER", cx + 24, cy + 28.5, {
+      size: 16.5, weight: 900, font: FONT, align: "left", color: "#ffffff", line: INK, width: 2.5
+    });
+    FX.text(ctx, String(roster.teamName || "YOUR SLUGGERS").toUpperCase(), cx + cw - 22, cy + 28.5, {
+      size: 13, weight: 900, font: FONT, align: "right", color: "#ffe082", fit: 220
+    });
+
+    // =====================================================================
+    // LEFT COLUMN (x = 80, w = 368): Team Colors, Bat Finish & 9-Batter Lineup
+    // =====================================================================
+    const lx = cx + 16, lw = 368;
+
+    // 1. Team Palette Swatch Picker (8 clickable swatches synced with GF_DATA.customizer.teamColors)
+    FX.text(ctx, "TEAM COLORS", lx + 2, cy + 62, { size: 10, weight: 900, font: FONT, align: "left", color: "#94a3b8" });
+    const dataCols = (D.customizer && Array.isArray(D.customizer.teamColors) && D.customizer.teamColors.length >= 8)
+      ? D.customizer.teamColors.map(tc => ({ id: tc[0], name: tc[1], colors: [tc[2], tc[3], tc[4], tc[5]] }))
+      : palettes;
+    const activeColorIdx = roster.colorId
+      ? Math.max(0, dataCols.findIndex(p => p.id === roster.colorId))
+      : Math.max(0, dataCols.findIndex(p => p.colors[0].toLowerCase() === youColors[0].toLowerCase()));
+    const swW = 39, swH = 26, swGap = 8;
+    for (let i = 0; i < 8; i++) {
+      const pal = dataCols[i % dataCols.length];
+      const sx = lx + i * (swW + swGap);
+      const sy = cy + 71;
+      const bid = "cust_color_" + i;
+      const isSel = activeColorIdx === i;
+      const isHov = hover === bid;
+      buttons.push({ id: bid, x: sx, y: sy, w: swW, h: swH });
+
+      if (isSel || isHov) FX.glow(ctx, sx + swW * 0.5, sy + swH * 0.5, 22, pal.colors[0], 0.48);
+      FX.box(ctx, sx, sy, swW, swH, 7);
+      ctx.fillStyle = pal.colors[0]; ctx.fill();
+      // Accent corner diagonal stripe
+      ctx.save();
+      FX.box(ctx, sx, sy, swW, swH, 7); ctx.clip();
+      ctx.fillStyle = pal.colors[3] || pal.colors[2];
+      FX.poly(ctx, [sx + swW * 0.58, sy, sx + swW, sy, sx + swW, sy + swH, sx + swW * 0.38, sy + swH]);
+      ctx.fill();
+      ctx.restore();
+      FX.box(ctx, sx, sy, swW, swH, 7);
+      ctx.strokeStyle = isSel ? "#ffd54f" : (isHov ? "#ffffff" : "rgba(255,255,255,0.28)");
+      ctx.lineWidth = isSel ? 2.8 : 1.2;
+      ctx.stroke();
+      if (isSel) {
+        FX.text(ctx, "✓", sx + swW * 0.5, sy + swH * 0.5 + 1, { size: 13, weight: 900, font: FONT, color: "#ffffff", line: INK, width: 2.5 });
+      }
+    }
+
+    // 2. Bat Finish Selector (cust_bat_prev, cust_bat_next)
+    const batY = cy + 106;
+    FX.box(ctx, lx, batY, lw, 32, 9);
+    FX.ink(ctx, "rgba(15, 23, 42, 0.88)", 1.2, "rgba(255,255,255,0.16)");
+    FX.text(ctx, "BAT FINISH", lx + 12, batY + 16.5, { size: 10, weight: 900, font: FONT, align: "left", color: "#94a3b8" });
+    drawButton(ctx, { id: "cust_bat_prev", x: lx + 92, y: batY + 3, w: 28, h: 26, label: "◀", style: "glass", hover: hover === "cust_bat_prev", radius: 7, fontSize: 11 });
+    drawButton(ctx, { id: "cust_bat_next", x: lx + lw - 32, y: batY + 3, w: 28, h: 26, label: "▶", style: "glass", hover: hover === "cust_bat_next", radius: 7, fontSize: 11 });
+    // Mini bat color preview pill + label
+    FX.box(ctx, lx + 128, batY + 6, 42, 20, 6);
+    FX.ink(ctx, FX.fade(ctx, lx + 128, batY + 6, lx + 128, batY + 26, batColors.grad), 1.2, batColors.stroke);
+    FX.text(ctx, batColors.label, lx + 252, batY + 16.5, { size: 11.5, weight: 900, font: FONT, color: "#f8fafc", fit: 146 });
+
+    // 3. Clickable 9-Batter Lineup List (cust_player_0..8) — compact rows staying cleanly above RESET DEFAULTS!
+    FX.text(ctx, "9-BATTER LINEUP (CLICK TO EDIT)", lx + 2, cy + 150, { size: 9.5, weight: 900, font: FONT, align: "left", color: "#94a3b8" });
+    const rowH = 26, rowGap = 3.2;
+    const listY = cy + 159;
+    for (let i = 0; i < Math.min(9, lineup.length); i++) {
+      const pl = lineup[i];
+      const ry = listY + i * (rowH + rowGap);
+      const bid = "cust_player_" + i;
+      const isSel = i === custIdx;
+      const isHov = hover === bid;
+      const ovr = computeOVR(pl);
+      buttons.push({ id: bid, x: lx, y: ry, w: lw, h: rowH });
+
+      FX.box(ctx, lx, ry, lw, rowH, 7);
+      if (isSel) {
+        FX.ink(ctx, FX.fade(ctx, lx, ry, lx + lw, ry, ["rgba(29, 78, 216, 0.35)", "rgba(15, 23, 42, 0.94)"]), 2, "#ffd54f");
+        FX.box(ctx, lx + 3, ry + 4, 4, rowH - 8, 2);
+        ctx.fillStyle = youColors[0]; ctx.fill();
+      } else {
+        FX.ink(ctx, isHov ? "rgba(30, 41, 59, 0.90)" : "rgba(15, 23, 42, 0.72)", 1.1, isHov ? "rgba(255,255,255,0.42)" : "rgba(255,255,255,0.12)");
+      }
+
+      // Order #, Name, Pos, Jersey #, OVR badge
+      const midY = ry + rowH * 0.5 + 0.5;
+      FX.text(ctx, `${i + 1}`, lx + 20, midY, { size: 11, weight: 900, font: FONT, color: isSel ? "#ffd54f" : "#64748b" });
+      FX.text(ctx, String(pl.name || "PLAYER").toUpperCase(), lx + 34, midY, {
+        size: 11.5, weight: 900, font: FONT, align: "left", color: isSel ? "#ffffff" : "#e2e8f0", fit: 196
+      });
+      FX.box(ctx, lx + 236, ry + 4, 36, 18, 5);
+      ctx.fillStyle = "rgba(255,255,255,0.08)"; ctx.fill();
+      FX.text(ctx, String(pl.pos || "DH").toUpperCase(), lx + 254, midY, { size: 9.5, weight: 900, font: FONT, color: "#93c5fd" });
+      FX.text(ctx, `#${pl.num !== undefined ? pl.num : (i + 1)}`, lx + 294, midY, { size: 10.5, weight: 900, font: FONT, color: "#cbd5e1" });
+
+      const ovrCol = ovr >= 88 ? "#ffd54f" : (ovr >= 78 ? "#69f0ae" : "#38bdf8");
+      FX.box(ctx, lx + lw - 46, ry + 3.5, 40, 19, 6);
+      FX.ink(ctx, "rgba(7, 13, 26, 0.90)", 1.2, ovrCol);
+      FX.text(ctx, String(ovr), lx + lw - 26, midY, { size: 11, weight: 900, font: FONT, color: ovrCol });
+    }
+
+    // =====================================================================
+    // RIGHT COLUMN (x = 464, w = 416): Live Preview + Face Portrait + Controls
+    // =====================================================================
+    const rx = cx + 400, rw = 416;
+
+    // 1. Live Animated Batter Showcase Stage
+    const stageY = cy + 56, stageH = 148;
+    FX.box(ctx, rx, stageY, rw, stageH, 14);
+    FX.ink(ctx, FX.fade(ctx, rx, stageY, rx, stageY + stageH, ["#0c1a36", "#13294b", "#0b1426"]), 1.6, youColors[3] || "rgba(96,165,250,0.5)");
+    FX.glow(ctx, rx + 108, stageY + 90, 82, youColors[0], 0.34);
+    // Floor platform disc
+    FX.disc(ctx, rx + 108, stageY + 134, 58, 11);
+    ctx.fillStyle = "rgba(255,255,255,0.08)"; ctx.fill();
+
+    // Live 1.22x animated custom batter (clipped safely inside stage box)
+    const pCycle = (t * 0.42) % 1;
+    const pSwing = FX.view.calm ? -1 : (pCycle > 0.72 ? (pCycle - 0.72) / 0.22 : -1);
+    const pLoad = FX.view.calm ? 0 : (pCycle > 0.50 && pCycle <= 0.72 ? (pCycle - 0.50) / 0.22 : 0);
+    ctx.save();
+    FX.box(ctx, rx + 2, stageY + 2, rw - 4, stageH - 4, 12);
+    ctx.clip();
+    ctx.translate(rx + 104, stageY + 132);
+    ctx.scale(1.22, 1.22);
+    drawBatter(ctx, 0, 0, {
+      colors: youColors,
+      flip: false,
+      swing: pSwing,
+      load: pLoad,
+      swingMode: "power",
+      batFlip: false,
+      t,
+      num: player.num !== undefined ? player.num : 7,
+      appearance: app,
+      batStyle: batColors
+    });
+    ctx.restore();
+
+    // Player Nameplate, OVR Shield & Front-Facing Face Portrait Badge (shows Skin, Hair, Eyewear live!)
+    const ovr = computeOVR(player);
+    FX.text(ctx, `ORDER #${custIdx + 1}  ·  ${String(player.pos || "DH").toUpperCase()}`, rx + 206, stageY + 24, {
+      size: 10.5, weight: 900, font: FONT, align: "left", color: "#93c5fd"
+    });
+    FX.text(ctx, String(player.name || "SLUGGER").toUpperCase(), rx + 206, stageY + 49, {
+      size: 18, weight: 900, font: FONT, align: "left", color: "#ffffff", line: INK, width: 3, fit: 196
+    });
+    FX.text(ctx, `JERSEY #${player.num !== undefined ? player.num : 7}  ·  ${String(app.stance).toUpperCase()}`, rx + 206, stageY + 72, {
+      size: 10.5, weight: 800, font: FONT, align: "left", color: "#cbd5e1", fit: 196
+    });
+    // OVR Shield badge
+    FX.box(ctx, rx + 206, stageY + 90, 92, 42, 10);
+    FX.ink(ctx, "rgba(7, 13, 26, 0.90)", 1.8, "#ffd54f");
+    FX.text(ctx, "OVR", rx + 229, stageY + 111.5, { size: 11, weight: 900, font: FONT, color: "#94a3b8" });
+    FX.text(ctx, String(ovr), rx + 270, stageY + 111.5, { size: 22, weight: 900, font: FONT, color: "#ffd54f" });
+
+    // Front-Facing Headshot Portrait (live preview of Skin Tone, Facial Hair & Eyewear!)
+    {
+      const px = rx + 352, py = stageY + 111, pr = 27;
+      ctx.save();
+      FX.disc(ctx, px, py, pr);
+      FX.ink(ctx, "rgba(7, 13, 26, 0.92)", 1.8, youColors[3] || "#60a5fa");
+      FX.disc(ctx, px, py, pr - 1);
+      ctx.clip();
+      // Shoulders
+      FX.disc(ctx, px, py + 24, 22, 14);
+      ctx.fillStyle = youColors[0]; ctx.fill();
+      // Head
+      const skinCol = getSkinColor(app.skin);
+      FX.disc(ctx, px, py + 3, 14);
+      FX.ink(ctx, skinCol, 1.4, INK);
+      // Front-facing eyes
+      ctx.fillStyle = "#0f172a";
+      FX.disc(ctx, px - 5, py + 1, 1.8); ctx.fill();
+      FX.disc(ctx, px + 5, py + 1, 1.8); ctx.fill();
+      // Eyewear (front view!)
+      if (app.eyewear === "shades") {
+        FX.box(ctx, px - 11, py - 2.5, 9.5, 6, 2); FX.ink(ctx, "#0b1220", 1, "#38bdf8");
+        FX.box(ctx, px + 1.5, py - 2.5, 9.5, 6, 2); FX.ink(ctx, "#0b1220", 1, "#38bdf8");
+        ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.moveTo(px - 1.5, py); ctx.lineTo(px + 1.5, py); ctx.stroke();
+      } else if (app.eyewear === "eyeblack") {
+        ctx.fillStyle = "#0b1220";
+        ctx.fillRect(px - 8.5, py + 4, 6, 2.2);
+        ctx.fillRect(px + 2.5, py + 4, 6, 2.2);
+      }
+      // Facial hair (front view!)
+      if (app.facialHair === "mustache") {
+        ctx.fillStyle = "#2b1b12";
+        FX.disc(ctx, px, py + 7.5, 7, 2.4); ctx.fill();
+      } else if (app.facialHair === "goatee") {
+        ctx.fillStyle = "#2b1b12";
+        FX.disc(ctx, px, py + 11.5, 5.5, 5); ctx.fill();
+      } else if (app.facialHair === "beard") {
+        ctx.fillStyle = "#2b1b12";
+        FX.disc(ctx, px, py + 10.5, 11.5, 7.5); ctx.fill();
+      }
+      // Cap dome & brim
+      FX.disc(ctx, px, py - 8, 14.5, 9);
+      FX.ink(ctx, youColors[2], 1.4, INK);
+      FX.box(ctx, px - 13, py - 7, 26, 3.8, 1.5);
+      ctx.fillStyle = youColors[0]; ctx.fill();
+      ctx.restore();
+    }
+
+    // Helper for crisp `< VALUE >` cycler controls
+    function drawCycler(x, y, w, label, valText, prevId, nextId, swatchColor, centerId) {
+      const h = 28;
+      FX.box(ctx, x, y, w, h, 8);
+      FX.ink(ctx, "rgba(15, 23, 42, 0.86)", 1.1, "rgba(255,255,255,0.16)");
+      const lblW = Math.min(64, w * 0.30);
+      FX.text(ctx, label, x + 8, y + h * 0.5 + 0.5, { size: 9, weight: 900, font: FONT, align: "left", color: "#94a3b8" });
+      const bW = 24;
+      const pX = x + lblW;
+      const nX = x + w - bW - 3;
+      drawButton(ctx, { id: prevId, x: pX, y: y + 3, w: bW, h: h - 6, label: "◀", style: "glass", hover: hover === prevId, radius: 6, fontSize: 10 });
+      drawButton(ctx, { id: nextId, x: nX, y: y + 3, w: bW, h: h - 6, label: "▶", style: "glass", hover: hover === nextId, radius: 6, fontSize: 10 });
+      const midX = pX + bW + 3;
+      const midW = nX - midX - 3;
+      if (centerId) {
+        buttons.push({ id: centerId, x: midX, y: y + 2, w: midW, h: h - 4 });
+        FX.box(ctx, midX, y + 3, midW, h - 6, 6);
+        FX.ink(ctx, hover === centerId ? "rgba(56, 189, 248, 0.22)" : "rgba(255,255,255,0.06)", 1, hover === centerId ? "#38bdf8" : "rgba(255,255,255,0.15)");
+      }
+      if (swatchColor) {
+        FX.disc(ctx, midX + 12, y + h * 0.5, 6.5);
+        FX.ink(ctx, swatchColor, 1.3, "#ffffff");
+        FX.text(ctx, valText, midX + midW * 0.5 + 8, y + h * 0.5 + 0.5, { size: 10.5, weight: 900, font: FONT, color: "#f8fafc", fit: midW - 22 });
+      } else {
+        FX.text(ctx, valText, midX + midW * 0.5, y + h * 0.5 + 0.5, { size: 10.5, weight: 900, font: FONT, color: "#f8fafc", fit: midW - 8 });
+      }
+    }
+
+    // 2. Identity & Appearance Cyclers (Name, Number, Skin Tone, Facial Hair, Eyewear, Stance)
+    const cy1 = stageY + stageH + 8;
+    const halfW = (rw - 8) * 0.5;
+    drawCycler(rx, cy1, rw, "NAME", `${String(player.name || "SLUGGER").toUpperCase()}  ✎`, "cust_name_prev", "cust_name_next", null, "cust_name_edit");
+
+    const cy2 = cy1 + 33;
+    const skinIdx = Number.isFinite(Number(app.skin)) ? (Number(app.skin) | 0) : 1;
+    drawCycler(rx, cy2, halfW, "NUMBER", `#${player.num !== undefined ? player.num : 7}`, "cust_num_prev", "cust_num_next");
+    drawCycler(rx + halfW + 8, cy2, halfW, "SKIN", `TONE ${skinIdx + 1}`, "cust_skin_prev", "cust_skin_next", skinTones[skinIdx % skinTones.length]);
+
+    const cy3 = cy2 + 33;
+    const hairLabels = { none: "CLEAN", goatee: "GOATEE", mustache: "STACHE", beard: "BEARD" };
+    const eyeLabels = { none: "NONE", shades: "SHADES", eyeblack: "EYE-BLACK" };
+    drawCycler(rx, cy3, halfW, "HAIR", hairLabels[app.facialHair] || app.facialHair.toUpperCase(), "cust_hair_prev", "cust_hair_next");
+    drawCycler(rx + halfW + 8, cy3, halfW, "EYES", eyeLabels[app.eyewear] || app.eyewear.toUpperCase(), "cust_eye_prev", "cust_eye_next");
+
+    const cy4 = cy3 + 33;
+    drawCycler(rx, cy4, rw, "STANCE", String(app.stance || "balanced").toUpperCase(), "cust_stance_prev", "cust_stance_next");
+
+    // 3. Compact Baseball 9 Attribute Bars (CON, PWR, EYE, SPD) with - / + Buttons!
+    const statY = cy4 + 36;
+    const statSpecs = [
+      { key: "contact", label: "CON", colors: ["#7dd3fc", "#0284c7"] },
+      { key: "power",   label: "PWR", colors: ["#fdba74", "#ea580c"] },
+      { key: "eye",     label: "EYE", colors: ["#fde047", "#ca8a04"] },
+      { key: "speed",   label: "SPD", colors: ["#86efac", "#16a34a"] }
+    ];
+    for (let i = 0; i < statSpecs.length; i++) {
+      const sp = statSpecs[i];
+      const sy = statY + i * 27;
+      const val = FX.clamp(
+        player[sp.key] !== undefined ? player[sp.key] : ((player.stats && player.stats[sp.key]) || 75),
+        0, 99
+      );
+      FX.text(ctx, sp.label, rx + 4, sy + 11.5, { size: 11, weight: 900, font: FONT, align: "left", color: sp.colors[0] });
+      FX.bar(ctx, rx + 44, sy + 4, rw - 154, 14, val / 99, sp.colors);
+      FX.text(ctx, String(Math.round(val)), rx + rw - 86, sy + 11.5, { size: 12.5, weight: 900, font: FONT, color: "#ffffff" });
+      const mId = `cust_stat_${sp.key}_minus`;
+      const pId = `cust_stat_${sp.key}_plus`;
+      drawButton(ctx, { id: mId, x: rx + rw - 64, y: sy, w: 28, h: 22, label: "−", style: "glass", hover: hover === mId, radius: 6, fontSize: 13 });
+      drawButton(ctx, { id: pId, x: rx + rw - 32, y: sy, w: 28, h: 22, label: "+", style: "chipOn", hover: hover === pId, radius: 6, fontSize: 13 });
+    }
+
+    // Bottom Studio Action Bar: RESET DEFAULTS & SAVE & BACK [ESC]
+    const botY = cy + ch - 44;
+    drawButton(ctx, {
+      id: "cust_reset",
+      x: lx, y: botY, w: 168, h: 34,
+      label: "RESET DEFAULTS",
+      style: "danger",
+      hover: hover === "cust_reset",
+      radius: 10, fontSize: 11.5
+    });
+    FX.text(ctx, "Click any player row or NAME to customize · Auto-saved!", cx + cw * 0.5, botY + 17.5, {
+      size: 10.5, weight: 700, font: FONT, color: "#94a3b8", fit: 360
+    });
+    drawButton(ctx, {
+      id: "cust_back",
+      x: cx + cw - 196, y: botY, w: 180, h: 34,
+      label: "SAVE & BACK [ESC]",
+      style: "primary",
+      hover: hover === "cust_back",
+      radius: 10, fontSize: 12.5
+    });
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 8. POLISHED TITLE SCREEN & ESPN-STYLE GAME OVER BOX SCORE SCREEN
   // =========================================================================
 
   function drawTitle(ctx, s, ui, t) {
     const D = getData();
     const v = FX.view;
     const hover = ui.hoverBtn || null;
+    const youColors = getTeamColors(s, ui);
+    const batColors = getBatColors(s, ui);
+    const roster = getRoster(s, ui);
+    const leadBatter = (roster && Array.isArray(roster.lineup) && roster.lineup[0]) || null;
 
     // Atmospheric radial darkening so typography pops while ballpark stays vivid
     ctx.fillStyle = "rgba(7, 11, 26, 0.48)";
     ctx.fillRect(v.x, v.y, v.w, v.h);
 
-    // Live animated batter on left + floating spinning baseball on right (clear of dugout roof)
+    // Live animated batter on left (wearing custom team colors, bat finish & leadoff look!) + spinning baseball on right
     const demoCycle = (t * 0.55) % 1;
     const demoSwing = FX.view.calm ? -1 : (demoCycle > 0.62 ? (demoCycle - 0.62) / 0.28 : -1);
     const demoLoad = FX.view.calm ? 0 : (demoCycle > 0.35 && demoCycle <= 0.62 ? (demoCycle - 0.35) / 0.27 : 0);
-    drawBatter(ctx, 144, 520, { colors: YOU, flip: false, swing: demoSwing, load: demoLoad, swingMode: "power", batFlip: false, t, num: "7" });
+    drawBatter(ctx, 102, 520, {
+      colors: youColors, flip: false, swing: demoSwing, load: demoLoad,
+      swingMode: "power", batFlip: false, t,
+      num: (leadBatter && leadBatter.num !== undefined) ? leadBatter.num : "7",
+      appearance: getAppearance(leadBatter),
+      batStyle: batColors
+    });
 
-    const ballX = 836 + (FX.view.calm ? 0 : Math.sin(t * 1.4) * 6);
+    const ballX = 860 + (FX.view.calm ? 0 : Math.sin(t * 1.4) * 6);
     const ballY = 336 - (FX.view.calm ? 0 : Math.cos(t * 1.8) * 6);
     FX.glow(ctx, ballX, ballY, 34, "#ffd54f", 0.34);
     drawBaseball(ctx, ballX, ballY, 17, t * 3.5, null, null, false);
@@ -3098,24 +4662,35 @@
     FX.ink(ctx, "rgba(8, 16, 34, 0.86)", 1.4, "rgba(255, 213, 79, 0.55)");
     FX.text(ctx, subText, 480, 265.5, { size: 12.5, weight: 900, font: FONT, color: "#ffe082", fit: 296 });
 
-    // Primary & Secondary Clickable CTA Buttons
+    // Clean 3-Button CTA Row: PLAY 5 INNINGS | BATTING PRACTICE | ROSTER / CUSTOMIZE [C]
+    const btnW = 212, btnH = 58, btnGap = 14;
+    const rowStartX = 480 - (btnW * 3 + btnGap * 2) * 0.5;
     drawButton(ctx, {
       id: "play_game",
-      x: 244, y: 300, w: 224, h: 58,
+      x: rowStartX, y: 300, w: btnW, h: btnH,
       label: "PLAY 5 INNINGS",
-      sub: "YOU vs CPU · Full Showdown",
+      sub: "YOU vs CPU · Showdown",
       style: "primary",
       hover: hover === "play_game",
-      radius: 16, fontSize: 18
+      radius: 16, fontSize: 16.5
     });
     drawButton(ctx, {
       id: "play_bp",
-      x: 492, y: 300, w: 224, h: 58,
+      x: rowStartX + btnW + btnGap, y: 300, w: btnW, h: btnH,
       label: "BATTING PRACTICE",
-      sub: "Pick Pitches · Chase Barrels",
+      sub: "Pick Pitches · Barrels",
       style: "secondary",
       hover: hover === "play_bp",
-      radius: 16, fontSize: 17
+      radius: 16, fontSize: 15.5
+    });
+    drawButton(ctx, {
+      id: "open_customizer",
+      x: rowStartX + (btnW + btnGap) * 2, y: 300, w: btnW, h: btnH,
+      label: "ROSTER / CUSTOM",
+      sub: "[C] Team, Bats & Looks",
+      style: "power",
+      hover: hover === "open_customizer",
+      radius: 16, fontSize: 15.5
     });
 
     // Compact Lifetime Career Stats Ribbon (from ui.lifetimeStats)
@@ -3156,7 +4731,7 @@
     FX.box(ctx, 195, 464, 570, 56, 12);
     FX.ink(ctx, "rgba(8, 14, 28, 0.82)", 1.2, "rgba(255,255,255,0.16)");
     FX.text(ctx, "BAT: Mouse Aim · LMB/SPACE Contact · RMB/SHIFT Power · B Bunt · S Steal", 480, 482, { size: 12.5, weight: 900, font: FONT, color: "#f1f5f9", fit: 548 });
-    FX.text(ctx, "PITCH & FIELD: 1-5 Pitch · Fight Cursor Drift · Steer & Dive · Hold SPACE Laser Throw", 480, 504, { size: 11.5, weight: 700, font: FONT, color: "#94a3b8", fit: 548 });
+    FX.text(ctx, "PITCH & FIELD: 1-5 Pitch · X Bean (Brawl!) · Fight Drift · Steer & Dive · C Roster", 480, 504, { size: 11.5, weight: 700, font: FONT, color: "#94a3b8", fit: 548 });
 
     // Top-right mute pill also accessible on Title Screen
     const muted = Boolean(ui.muted);
@@ -3173,6 +4748,7 @@
   function drawGameOver(ctx, s, ui) {
     const v = FX.view;
     const hover = ui.hoverBtn || null;
+    const youColors = getTeamColors(s, ui);
     const sc0 = s.score ? s.score[0] : 0;
     const sc1 = s.score ? s.score[1] : 0;
     const youWin = sc0 > sc1, tie = sc0 === sc1;
@@ -3237,9 +4813,9 @@
     FX.text(ctx, "H", rX + totColW * 1.5, ty + 19, { size: 12.5, weight: 900, font: FONT, color: "#e2e8f0" });
     FX.text(ctx, "HR", rX + totColW * 2.5, ty + 19, { size: 12.5, weight: 900, font: FONT, color: "#00e5ff" });
 
-    // Team rows
+    // Team rows (YOU uses custom team palette!)
     const rows = [
-      { label: "YOU", color: YOU[0], textCol: "#93c5fd", runs: ir[0], totalR: sc0, h: youH, hr: youHR },
+      { label: "YOU", color: youColors[0], textCol: youColors[3] || "#93c5fd", runs: ir[0], totalR: sc0, h: youH, hr: youHR },
       { label: "CPU", color: CPU[0], textCol: "#fca5a5", runs: ir[1], totalR: sc1, h: cpuH, hr: cpuHR }
     ];
     for (let r = 0; r < 2; r++) {
@@ -3316,7 +4892,7 @@
   }
 
   // =========================================================================
-  // 8. MAIN FRAME RENDER PIPELINE
+  // 9. MAIN FRAME RENDER PIPELINE
   // =========================================================================
 
   function drawBackdrop(ctx) {
@@ -3333,8 +4909,10 @@
     ui = ui || {};
     buttons.length = 0;
 
+    const isCustomizer = Boolean(s._customizer || ui.screen === "customizer");
+
     // 0.3s Snap-Zoom Outfield Camera during interactive fieldPlay; smooth return to 1.0 elsewhere!
-    if (!s._title && s.status !== "gameOver" && s.phase === "fieldPlay" && s.fieldPlay) {
+    if (!s._title && !isCustomizer && s.status !== "gameOver" && s.phase === "fieldPlay" && s.fieldPlay) {
       const fp = s.fieldPlay;
       const focusX = FX.lerp(480, fp.landX !== undefined ? fp.landX : 480, 0.32);
       const focusY = FX.lerp(300, fp.landY !== undefined ? fp.landY : 280, 0.25);
@@ -3349,6 +4927,15 @@
     // 1. Cached ballpark + Live dynamic stadium atmosphere
     drawBackdrop(ctx);
     drawLiveStadium(ctx, s, ui, t);
+
+    // Phase 3: Team & 9-Player Roster Customizer Screen
+    if (isCustomizer) {
+      FX.particles(ctx);
+      resetToBaseStage(ctx);
+      drawCustomizer(ctx, s, ui, t);
+      FX.post(ctx);
+      return;
+    }
 
     // Title Screen
     if (s._title) {
@@ -3369,6 +4956,16 @@
       return;
     }
 
+    // Phase 3: Cinematic 1v1 "Charge the Mound" Brawl Arena!
+    if (s.phase === "brawl" && s.brawl) {
+      drawBrawlWorld(ctx, s, ui, t);
+      FX.particles(ctx);
+      resetToBaseStage(ctx);
+      drawBrawlHud(ctx, s, ui, t);
+      FX.post(ctx);
+      return;
+    }
+
     // Active Gameplay World Pass
     const D = getData();
     const isBP = s.mode === "bp";
@@ -3377,10 +4974,15 @@
     const frac = p && p.dur ? (p.t / p.dur) : 0;
     const wf = (p && p.windupFrac) || 0.26;
     const swingMode = ui.swingMode || s.swingType || s.swingMode || "contact";
+    const youColors = getTeamColors(s, ui);
+    const batColors = getBatColors(s, ui);
+    const roster = getRoster(s, ui);
+    const curBatter = s.currentBatter || (roster && Array.isArray(roster.lineup) && roster.lineup[(s.lineupIdx || 0) % roster.lineup.length]) || null;
+    const curPitcher = s.currentPitcher || (roster && roster.pitcher) || null;
 
     // Full 7-man defense & animated baserunners
     drawDefense(ctx, s, t, ui);
-    drawBaserunners(ctx, s, t);
+    drawBaserunners(ctx, s, t, ui);
 
     let pitchTargetScreen = null;
 
@@ -3429,10 +5031,13 @@
         }
       }
 
-      // Batter & Catcher/Umpire in foreground
+      // Batter (custom colors, bat finish, appearance & jersey #) & Catcher/Umpire in foreground
       drawBatter(ctx, PLATE.x - 54, PLATE.y + 10, {
-        colors: YOU, flip: false, swing: swingProg, load: loadProg,
-        swingMode, batFlip: isBatFlip, t, num: "7"
+        colors: youColors, flip: false, swing: swingProg, load: loadProg,
+        swingMode, batFlip: isBatFlip, t,
+        num: (curBatter && curBatter.num !== undefined) ? curBatter.num : "7",
+        appearance: getAppearance(curBatter),
+        batStyle: batColors
       });
       drawCatcherAndUmpire(
         ctx, s,
@@ -3446,18 +5051,19 @@
       const pf = s.pitchFight;
       const cp = s.cpuPitch || s.pitch;
       const fp = s.fieldPlay;
+      const pitcherOpts = curPitcher ? { appearance: getAppearance(curPitcher), num: curPitcher.num !== undefined ? curPitcher.num : 34 } : { num: 34 };
 
-      // 1. YOUR Pitcher on the mound
+      // 1. YOUR Pitcher on the mound (custom team palette, skin, facial hair, eyewear & jersey #!)
       if (s.phase === "pitchFight" && pf) {
         const pfProg = FX.clamp((pf.t || 0) / Math.max(0.1, pf.dur || 1.1), 0, 1);
-        drawPitcher(ctx, pfProg * 0.96, 0.98, YOU, true);
+        drawPitcher(ctx, pfProg * 0.96, 0.98, youColors, true, pitcherOpts);
       } else if (s.phase === "pitchFlightCpu" && cp) {
         const cpProg = FX.clamp((cp.t || 0) / Math.max(0.15, cp.dur || 0.62), 0, 1);
-        drawPitcher(ctx, 0.28 + cpProg * 0.44, 0.26, YOU, true);
+        drawPitcher(ctx, 0.28 + cpProg * 0.44, 0.26, youColors, true, pitcherOpts);
       } else if (s.phase === "fieldWait") {
-        drawPitcher(ctx, FX.clamp((t * 0.9) % 1, 0, 1), 0.28, YOU, true);
+        drawPitcher(ctx, FX.clamp((t * 0.9) % 1, 0, 1), 0.28, youColors, true, pitcherOpts);
       } else {
-        drawPitcher(ctx, 0, 0.28, YOU, false);
+        drawPitcher(ctx, 0, 0.28, youColors, false, pitcherOpts);
       }
 
       // 2. Strike Zone Aiming / Cursor-Fight / Pitch Flight to CPU Batter
@@ -3521,7 +5127,17 @@
       }
     }
 
-    // World-space VFX particles (bolts, shockwaves, sparks, stars, confetti, bat flips, dive spray, dotLock)
+    // Phase 3: Between-Inning Dugout Buff Minigame Overlay (particles rendered on top so bubblePop & buffSparkle shine!)
+    if (s.phase === "dugoutGame" && s.dugoutGame) {
+      resetToBaseStage(ctx);
+      drawScorebug(ctx, s, ui);
+      drawDugoutMinigame(ctx, s, ui, t);
+      FX.particles(ctx);
+      FX.post(ctx);
+      return;
+    }
+
+    // World-space VFX particles (bolts, shockwaves, sparks, stars, confetti, bat flips, dive spray, dotLock, Phase 3 FX)
     FX.particles(ctx);
 
     // 2. Unshaken Broadcast HUD & Interactive Controls Pass

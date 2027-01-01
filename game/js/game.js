@@ -1,4 +1,4 @@
-/* game.js — Phase 2 input, audio/VFX bridge, cursor-fight pitching, interactive fielding & small-ball shell. */
+/* game.js — Phase 3 input, roster customizer, HBP brawl, dugout buff minigames, pitching, fielding & audio/VFX shell. */
 (function () {
   "use strict";
 
@@ -8,11 +8,15 @@
 
   const SFX = window.GF_SFX || { unlock() {}, play() {}, setAmbience() {}, isMuted: () => false, toggleMute: () => false };
   const STATS = window.GF_STATS || { load: () => ({}), recordPlay() {}, recordGameEnd() {} };
+  const ROSTER = window.GF_ROSTER || null;
 
   const PITCH_KEYS = ["fastball", "sinker", "slider", "curve", "changeup"];
 
-  let state = GF_SIM.createGame();
-  let screen = "title"; // "title" | "playing"
+  let roster = ROSTER ? ROSTER.load() : null;
+  let state = GF_SIM.createGame({ roster });
+  let screen = "title"; // "title" | "customizer" | "playing"
+  let custIdx = 0;
+
   let swingMode = "contact"; // "contact" | "power" | "bunt"
   let lastNonBuntMode = "contact";
   let bpPitchFilter = "all";
@@ -36,9 +40,16 @@
   let pendingSteal = false;
   let pendingPitchId = null;
   let pendingThrowBase = null;
+  let pendingBean = false;
+  let pendingSkip = false;
+  let pendingPunchL = false;
+  let pendingPunchR = false;
+  let brawlBtnDuckT = 0;
 
   let spaceHeld = false;
+  let fHeld = false;
   let mouseHeld = false;
+  let lastWheelSlice = -1;
 
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
@@ -49,6 +60,11 @@
       state.phase === "fieldPlay" && state.fieldPlay && state.fieldPlay.stage === "throw";
   }
 
+  function isInBubblegumGame() {
+    return screen === "playing" && state.status === "playing" &&
+      state.phase === "dugoutGame" && state.dugoutGame && state.dugoutGame.kind === "bubblegum";
+  }
+
   function canPlayerSteal() {
     if (screen !== "playing" || state.status !== "playing") return false;
     if (state.half !== "top" || state.mode === "bp") return false;
@@ -56,22 +72,49 @@
     return Boolean(b && ((b[0] && !b[1]) || (b[1] && !b[2])));
   }
 
-  function startMode(mode) {
-    SFX.unlock();
-    SFX.play({ type: "ui_click" });
-    FX.clear();
-    heckles = [];
-    screen = "playing";
+  function clearHeldInputs() {
     spaceHeld = false;
+    fHeld = false;
     mouseHeld = false;
     pendingSwing = false;
     pendingSteal = false;
     pendingPitchId = null;
     pendingThrowBase = null;
+    pendingBean = false;
+    pendingSkip = false;
+    pendingPunchL = false;
+    pendingPunchR = false;
+    brawlBtnDuckT = 0;
+  }
+
+  function startMode(mode) {
+    SFX.unlock();
+    SFX.play({ type: "ui_click" });
+    FX.clear();
+    heckles = [];
+    clearHeldInputs();
+    screen = "playing";
     if (swingMode === "bunt") swingMode = lastNonBuntMode;
-    state = GF_SIM.createGame({ mode, pitchFilter: mode === "bp" ? bpPitchFilter : "all" });
+    if (ROSTER) roster = ROSTER.load();
+    state = GF_SIM.createGame({
+      mode,
+      pitchFilter: mode === "bp" ? bpPitchFilter : "all",
+      roster,
+      batterIdx: mode === "bp" ? custIdx : 0
+    });
     state.swingType = swingMode;
     SFX.setAmbience(true);
+    updateCursor();
+  }
+
+  function openCustomizer() {
+    SFX.unlock();
+    SFX.play({ type: "ui_click" });
+    FX.clear();
+    clearHeldInputs();
+    if (ROSTER) roster = ROSTER.load();
+    screen = "customizer";
+    SFX.setAmbience(false);
     updateCursor();
   }
 
@@ -80,9 +123,9 @@
     SFX.play({ type: "ui_click" });
     FX.clear();
     heckles = [];
+    clearHeldInputs();
+    if (ROSTER && roster) roster = ROSTER.save(roster);
     screen = "title";
-    spaceHeld = false;
-    mouseHeld = false;
     lifetimeStats = STATS.load();
     SFX.setAmbience(false);
     updateCursor();
@@ -91,8 +134,11 @@
   function triggerAction(overrideSwingType) {
     if (screen !== "playing" || state.status !== "playing") return;
     SFX.unlock();
-    // In fieldPlay throw stage, Hold-SPACE / Hold-LMB charges the throw meter cleanly without instant quick-tap release
-    if (isInThrowChargeStage()) return;
+    if (state.phase === "brawl") {
+      pendingPunchL = true;
+      return;
+    }
+    if (isInThrowChargeStage() || isInBubblegumGame()) return;
     pendingSwing = true;
     pendingSwingType = overrideSwingType || swingMode;
   }
@@ -160,8 +206,74 @@
     SFX.play({ type: "ui_click" });
   }
 
+  function saveRoster() {
+    if (ROSTER && roster) roster = ROSTER.save(roster);
+  }
+
+  function handleCustomizerButton(id) {
+    if (!ROSTER || !roster) return false;
+    SFX.unlock();
+    SFX.play({ type: "ui_click" });
+
+    if (id === "cust_back") { goToTitle(); return true; }
+    if (id === "cust_reset") { roster = ROSTER.reset(); return true; }
+    if (id === "cust_bat_prev") { ROSTER.cycleBatStyle(roster, -1); saveRoster(); return true; }
+    if (id === "cust_bat_next") { ROSTER.cycleBatStyle(roster, 1); saveRoster(); return true; }
+
+    if (id.indexOf("cust_color_") === 0) {
+      const idx = Number(id.slice("cust_color_".length));
+      const tc = window.GF_DATA && window.GF_DATA.customizer && window.GF_DATA.customizer.teamColors;
+      if (tc && tc[idx]) {
+        roster.colorId = tc[idx][0];
+        saveRoster();
+      }
+      return true;
+    }
+    if (id.indexOf("cust_player_") === 0) {
+      const idx = Number(id.slice("cust_player_".length));
+      if (idx >= 0 && idx < 9) custIdx = idx;
+      return true;
+    }
+
+    const fieldMap = {
+      cust_name_prev: ["name", -1], cust_name_next: ["name", 1],
+      cust_num_prev: ["num", -1],   cust_num_next: ["num", 1],
+      cust_skin_prev: ["skin", -1], cust_skin_next: ["skin", 1],
+      cust_hair_prev: ["facialHair", -1], cust_hair_next: ["facialHair", 1],
+      cust_eye_prev: ["eyewear", -1],     cust_eye_next: ["eyewear", 1],
+      cust_stance_prev: ["stance", -1],   cust_stance_next: ["stance", 1]
+    };
+    if (fieldMap[id]) {
+      ROSTER.cyclePlayerField(roster, custIdx, fieldMap[id][0], fieldMap[id][1]);
+      saveRoster();
+      return true;
+    }
+    if (id === "cust_name_edit") {
+      const cur = roster.lineup[custIdx];
+      if (cur && typeof window.prompt === "function") {
+        const entered = window.prompt("Enter batter name (max 18 chars):", cur.name);
+        if (entered && entered.trim()) {
+          cur.name = entered.trim().slice(0, 18);
+          saveRoster();
+        }
+      }
+      return true;
+    }
+    if (id.indexOf("cust_stat_") === 0) {
+      const parts = id.split("_"); // cust, stat, contact, minus/plus
+      const statKey = parts[2];
+      const delta = parts[3] === "plus" ? 3 : -3;
+      ROSTER.adjustStat(roster, custIdx, statKey, delta);
+      saveRoster();
+      return true;
+    }
+    return false;
+  }
+
   function handleButton(id) {
     if (!id) return false;
+    if (id.indexOf("cust_") === 0) return handleCustomizerButton(id);
+    if (id === "open_customizer") { openCustomizer(); return true; }
     if (id === "play_game" || id === "rematch") { startMode("game"); return true; }
     if (id === "play_bp") { startMode("bp"); return true; }
     if (id === "exit_bp" || id === "go_title") { goToTitle(); return true; }
@@ -169,6 +281,21 @@
     if (id === "swing_mode") { toggleContactPower(); return true; }
     if (id === "bunt_mode") { toggleBuntMode(); return true; }
     if (id === "steal") { armSteal(); return true; }
+    if (id === "bean_pitch") {
+      SFX.unlock();
+      SFX.play({ type: "ui_click" });
+      pendingBean = true;
+      return true;
+    }
+    if (id === "dugout_skip") {
+      SFX.unlock();
+      SFX.play({ type: "ui_click" });
+      pendingSkip = true;
+      return true;
+    }
+    if (id === "brawl_jab") { SFX.unlock(); pendingPunchL = true; return true; }
+    if (id === "brawl_hook") { SFX.unlock(); pendingPunchR = true; return true; }
+    if (id === "brawl_duck") { SFX.unlock(); brawlBtnDuckT = 0.45; return true; }
     if (id.indexOf("filter_") === 0) {
       setBpFilter(id.slice("filter_".length));
       return true;
@@ -185,7 +312,7 @@
   }
 
   function updateCursor() {
-    const isActivePlay = screen === "playing" && state.status === "playing";
+    const isActivePlay = screen === "playing" && state.status === "playing" && state.phase !== "dugoutGame";
     canvas.classList.toggle("playing", isActivePlay && !hoverBtn);
     canvas.classList.toggle("hover-btn", Boolean(hoverBtn));
   }
@@ -220,11 +347,17 @@
       handleButton(btn);
       return;
     }
+    if (screen === "customizer") return;
     if (screen === "title" && e.button === 0) {
       startMode("game");
       return;
     }
     if (screen === "playing" && state.status === "playing") {
+      if (state.phase === "brawl") {
+        if (e.button === 0) pendingPunchL = true;
+        else if (e.button === 2) pendingPunchR = true;
+        return;
+      }
       if (e.button === 0) {
         mouseHeld = true;
         triggerAction(e.shiftKey ? "power" : swingMode);
@@ -251,6 +384,7 @@
     const pt = updatePointerCoords(t0.clientX, t0.clientY);
     const btn = GF_RENDER.hitButton(pt.x, pt.y);
     if (btn) { handleButton(btn); return; }
+    if (screen === "customizer") return;
     if (screen === "title") { startMode("game"); return; }
     if (screen === "playing" && state.status === "playing") {
       mouseHeld = true;
@@ -271,6 +405,7 @@
 
   window.addEventListener("blur", () => {
     spaceHeld = false;
+    fHeld = false;
     mouseHeld = false;
     keysDown = Object.create(null);
   });
@@ -282,23 +417,51 @@
 
     const k = e.key;
     if (k === "m" || k === "M") { toggleMute(); return; }
-    if (k === "p" || k === "P") { toggleContactPower(); return; }
+
+    if (screen === "customizer") {
+      if (k === "Escape" || k === "Enter") { goToTitle(); }
+      return;
+    }
 
     if (screen === "title") {
       if (k === " " || k === "Enter") { e.preventDefault(); startMode("game"); }
       else if (k === "b" || k === "B") { startMode("bp"); }
+      else if (k === "c" || k === "C") { openCustomizer(); }
       return;
     }
 
     if (state.status === "gameOver") {
       if (k === "r" || k === "R" || k === " ") { e.preventDefault(); startMode("game"); }
       else if (k === "b" || k === "B") { startMode("bp"); }
+      else if (k === "c" || k === "C") { openCustomizer(); }
       else if (k === "t" || k === "T" || k === "Escape") { goToTitle(); }
       return;
     }
 
-    if (k === "Escape") {
-      goToTitle();
+    // Dugout minigame keyboard shortcuts
+    if (state.phase === "dugoutGame") {
+      if (k === "Escape" || k === "Enter") { pendingSkip = true; return; }
+      if (k === "f" || k === "F") { fHeld = true; triggerAction(); return; }
+      if (k === " ") { e.preventDefault(); spaceHeld = true; triggerAction(); return; }
+      return;
+    }
+
+    // Brawl minigame keyboard shortcuts
+    if (state.phase === "brawl") {
+      if (k === "Escape") { goToTitle(); return; }
+      if (k === "j" || k === "J" || k === " ") { e.preventDefault(); pendingPunchL = true; return; }
+      if (k === "k" || k === "K") { pendingPunchR = true; return; }
+      return;
+    }
+
+    if (k === "p" || k === "P") { toggleContactPower(); return; }
+    if (k === "Escape") { goToTitle(); return; }
+
+    // X: Intentional Brushback / Bean Pitch in pitchSelect
+    if ((k === "x" || k === "X") && state.phase === "pitchSelect") {
+      SFX.unlock();
+      SFX.play({ type: "ui_click" });
+      pendingBean = true;
       return;
     }
 
@@ -337,6 +500,7 @@
   document.addEventListener("keyup", (e) => {
     keysDown[e.code] = false;
     if (e.key === " ") spaceHeld = false;
+    if (e.key === "f" || e.key === "F") fHeld = false;
   });
 
   // ---------- Event Bridge: Sim Events -> SFX, VFX, Heckles, Stats ----------
@@ -361,8 +525,13 @@
       const ev = evs[i];
       if (!ev || !ev.type) continue;
 
-      // 1. Audio
-      SFX.play(ev);
+      // 1. Audio (with clean mapping for dugout_action -> dugout_flip)
+      if (ev.type === "dugout_action") {
+        if (ev.kind === "bottle_flip") SFX.play({ type: "dugout_flip" });
+        else if (ev.kind === "wheel") SFX.play({ type: "dugout_tick" });
+      } else {
+        SFX.play(ev);
+      }
 
       // 2. Lifetime stats persistence
       if (ev.type === "game_over") {
@@ -389,6 +558,16 @@
         }
       } else if (ev.type === "bunt_contact") {
         FX.burst(10, 75, { x: 480, y: 505, color: "#d7a86e", life: 0.38, kind: "smoke", size: 5 });
+      } else if (ev.type === "hbp") {
+        if (FX.hbpImpact) FX.hbpImpact(534, 468);
+      } else if (ev.type === "brawl_hit") {
+        const b = state.brawl;
+        const bx = b ? (480 + (ev.target === "cpu" ? b.cpuX : b.youX) * 260) : 480;
+        if (FX.brawlPunch) FX.brawlPunch(bx, 355, Boolean(ev.counter));
+      } else if (ev.type === "dugout_pop") {
+        if (FX.bubblePop) FX.bubblePop(480, 290);
+      } else if (ev.type === "dugout_result") {
+        if (ev.won && FX.buffSparkle) FX.buffSparkle(480, 310);
       } else if (ev.type === "pitch_lock") {
         if (ev.accuracy === "dot" && state.cpuPitch && FX.dotLock) {
           const dx = 480 + (state.cpuPitch.finalX || 0) * 56;
@@ -398,7 +577,7 @@
       } else if (ev.type === "dive") {
         const fp = state.fieldPlay;
         if (fp && FX.diveSpray) {
-          FX.diveSpray(fp.fx, fp.fy, fp.diveDx || 1, fp.diveDy || 0);
+          FX.diveSpray(fp.fx, fp.fy, fp.diveVx || 1, fp.diveVy || 0);
         }
       } else if (ev.type === "throw_release") {
         const fp = state.fieldPlay;
@@ -433,6 +612,7 @@
 
   function stepKeyboardAim(dt) {
     if (screen !== "playing" || state.status !== "playing") return;
+    if (state.phase === "brawl" || state.phase === "dugoutGame") return;
     let dx = 0, dy = 0;
     if (keysDown.ArrowLeft || keysDown.KeyA) dx -= 1;
     if (keysDown.ArrowRight || keysDown.KeyD) dx += 1;
@@ -457,7 +637,7 @@
     }
   }
 
-  function titleState() {
+  function menuState() {
     return {
       mode: "game",
       status: "playing",
@@ -474,6 +654,9 @@
       swingType: swingMode,
       pitcherStamina: 1.0,
       selectedPitch: "fastball",
+      roster,
+      currentBatter: roster && roster.lineup ? roster.lineup[custIdx] : null,
+      currentPitcher: roster && roster.pitchers ? roster.pitchers[0] : null,
       msg: "",
       msgT: 0,
       fieldMarker: 0.5,
@@ -485,7 +668,8 @@
       time: 0,
       pitchCount: 0,
       prevSwing: false,
-      _title: true
+      _title: screen === "title",
+      _customizer: screen === "customizer"
     };
   }
 
@@ -495,6 +679,7 @@
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
     last = now;
 
+    if (brawlBtnDuckT > 0) brawlBtnDuckT = Math.max(0, brawlBtnDuckT - dt);
     stepKeyboardAim(dt);
 
     // Advance dugout/crowd heckle bubbles
@@ -505,13 +690,20 @@
 
     if (screen === "playing") {
       if (!FX.isFrozen || !FX.isFrozen()) {
+        const moveX = (keysDown.KeyD || keysDown.ArrowRight ? 1 : 0) - (keysDown.KeyA || keysDown.ArrowLeft ? 1 : 0);
+        const duck = Boolean(keysDown.KeyS || keysDown.ArrowDown || brawlBtnDuckT > 0) && !keysDown.KeyW && !keysDown.ArrowUp;
+
         const input = {
           swing: pendingSwing,
-          hold: spaceHeld || mouseHeld,
+          hold: spaceHeld || fHeld || mouseHeld,
           swingType: pendingSwingType || swingMode,
           pciX,
           pciY,
-          pitchFilter: state.mode === "bp" ? bpPitchFilter : "all"
+          pitchFilter: state.mode === "bp" ? bpPitchFilter : "all",
+          moveX,
+          duck,
+          punchL: pendingPunchL,
+          punchR: pendingPunchR
         };
         if (hasMouseAim) {
           input.aimX = aimX;
@@ -524,19 +716,40 @@
         if (pendingSteal) input.steal = true;
         if (pendingPitchId) input.pitchId = pendingPitchId;
         if (pendingThrowBase !== null) input.throwBase = pendingThrowBase;
+        if (pendingBean) input.bean = true;
+        if (pendingSkip) input.skip = true;
 
         pendingSwing = false;
         pendingSwingType = null;
         pendingSteal = false;
         pendingPitchId = null;
         pendingThrowBase = null;
+        pendingBean = false;
+        pendingSkip = false;
+        pendingPunchL = false;
+        pendingPunchR = false;
 
         GF_SIM.step(state, input, dt);
+
+        // Emit crisp wooden wheel ticks as Prize Wheel crosses slice boundaries
+        if (state.phase === "dugoutGame" && state.dugoutGame && state.dugoutGame.kind === "wheel" && state.dugoutGame.stage === "active") {
+          const slice = Math.floor((((state.dugoutGame.wheelAngle || 0) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) / (Math.PI * 2 / 5));
+          if (slice !== lastWheelSlice) {
+            lastWheelSlice = slice;
+            SFX.play({ type: "dugout_tick" });
+          }
+        } else {
+          lastWheelSlice = -1;
+        }
+
         processEvents();
       }
     }
 
     const ui = {
+      screen,
+      custIdx,
+      roster,
       pciX,
       pciY,
       aimX,
@@ -551,7 +764,7 @@
       lifetimeStats
     };
 
-    GF_RENDER.render(ctx, view, screen === "title" ? titleState() : state, ui);
+    GF_RENDER.render(ctx, view, screen === "playing" ? state : menuState(), ui);
     requestAnimationFrame(loop);
   }
 

@@ -14,11 +14,121 @@
     return lo + Math.random() * (hi - lo);
   }
 
+  const FALLBACK_ROSTER = {
+    teamName: "SLUGGERS",
+    colorId: "royal",
+    batStyle: "ash",
+    lineup: [
+      { id: 0, name: "Ricky Rockets",    pos: "CF", num: "1",  contact: 82, power: 68, eye: 80, speed: 94, skin: 2, facialHair: "none",     eyewear: "shades",   stance: "crouched" },
+      { id: 1, name: "Slick Rick",       pos: "SS", num: "7",  contact: 86, power: 72, eye: 82, speed: 84, skin: 1, facialHair: "mustache", eyewear: "none",     stance: "balanced" },
+      { id: 2, name: "Dingus Dingerson", pos: "1B", num: "99", contact: 84, power: 94, eye: 78, speed: 58, skin: 0, facialHair: "goatee",   eyewear: "shades",   stance: "open" },
+      { id: 3, name: "Babe Blitz",       pos: "DH", num: "44", contact: 76, power: 95, eye: 74, speed: 52, skin: 3, facialHair: "beard",    eyewear: "eyeblack", stance: "closed" },
+      { id: 4, name: "Duke Diamond",     pos: "RF", num: "27", contact: 80, power: 84, eye: 76, speed: 78, skin: 4, facialHair: "goatee",   eyewear: "eyeblack", stance: "balanced" },
+      { id: 5, name: "Clutch Carter",    pos: "3B", num: "15", contact: 78, power: 82, eye: 80, speed: 68, skin: 1, facialHair: "none",     eyewear: "none",     stance: "open" },
+      { id: 6, name: "Jett Jackson",     pos: "LF", num: "21", contact: 77, power: 74, eye: 75, speed: 88, skin: 5, facialHair: "mustache", eyewear: "shades",   stance: "crouched" },
+      { id: 7, name: "Gordy Glove",      pos: "C",  num: "12", contact: 74, power: 76, eye: 84, speed: 54, skin: 2, facialHair: "beard",    eyewear: "none",     stance: "balanced" },
+      { id: 8, name: "Ziggy Zoom",       pos: "2B", num: "4",  contact: 81, power: 62, eye: 80, speed: 92, skin: 0, facialHair: "none",     eyewear: "eyeblack", stance: "crouched" }
+    ],
+    pitchers: [
+      { id: 0, name: "Ace Maverick",  pos: "SP", num: "34", velocity: 88, control: 84, stamina: 86, skin: 1, facialHair: "goatee",   eyewear: "none" },
+      { id: 1, name: "Slider Sam",    pos: "RP", num: "52", velocity: 84, control: 88, stamina: 74, skin: 3, facialHair: "mustache", eyewear: "shades" },
+      { id: 2, name: "Boomer Brooks", pos: "CL", num: "98", velocity: 95, control: 76, stamina: 68, skin: 4, facialHair: "beard",    eyewear: "eyeblack" }
+    ]
+  };
+
+  function getRosterApi() {
+    if (root.GF_ROSTER) return root.GF_ROSTER;
+    if (typeof require === "function") {
+      try { return require("./roster.js"); } catch (_) {}
+    }
+    return null;
+  }
+
+  function cloneRosterSnap(r) {
+    const src = r && typeof r === "object" ? r : FALLBACK_ROSTER;
+    return {
+      teamName: src.teamName || FALLBACK_ROSTER.teamName,
+      colorId: src.colorId || FALLBACK_ROSTER.colorId,
+      batStyle: src.batStyle || FALLBACK_ROSTER.batStyle,
+      lineup: (Array.isArray(src.lineup) && src.lineup.length ? src.lineup : FALLBACK_ROSTER.lineup).map((p) => Object.assign({}, p)),
+      pitchers: (Array.isArray(src.pitchers) && src.pitchers.length ? src.pitchers : FALLBACK_ROSTER.pitchers).map((p) => Object.assign({}, p))
+    };
+  }
+
+  function getCurrentBatter(s) {
+    const lineup = (s && s.roster && Array.isArray(s.roster.lineup) && s.roster.lineup.length)
+      ? s.roster.lineup
+      : FALLBACK_ROSTER.lineup;
+    const idx = ((Number(s && s.lineupIdx) || 0) % lineup.length + lineup.length) % lineup.length;
+    const b = lineup[idx];
+    if (s) s.currentBatter = b;
+    return b;
+  }
+
+  function getCurrentPitcher(s) {
+    const pitchers = (s && s.roster && Array.isArray(s.roster.pitchers) && s.roster.pitchers.length)
+      ? s.roster.pitchers
+      : FALLBACK_ROSTER.pitchers;
+    const idx = ((Number(s && s.pitcherIdx) || 0) % pitchers.length + pitchers.length) % pitchers.length;
+    const p = pitchers[idx];
+    if (s) s.currentPitcher = p;
+    return p;
+  }
+
+  function getBatterMods(s) {
+    const b = getCurrentBatter(s);
+    const R = getRosterApi();
+    if (R && typeof R.batterMods === "function") return R.batterMods(b);
+    const contact = clamp(Number(b.contact) || 75, 40, 99);
+    const power = clamp(Number(b.power) || 75, 40, 99);
+    const eye = clamp(Number(b.eye) || 75, 40, 99);
+    const speed = clamp(Number(b.speed) || 75, 40, 99);
+    return {
+      pciMul: 0.88 + ((contact - 40) / 59) * 0.26,
+      evBonus: ((power - 75) / 24) * 6,
+      hrBonus: ((power - 75) / 24) * 0.12,
+      stealBonus: ((speed - 75) / 24) * 0.14,
+      chaseBonus: ((eye - 75) / 24) * 0.10
+    };
+  }
+
+  function getPitcherMods(s) {
+    const p = getCurrentPitcher(s);
+    const R = getRosterApi();
+    if (R && typeof R.pitcherMods === "function") return R.pitcherMods(p);
+    const velocity = clamp(Number(p.velocity) || 80, 40, 99);
+    const control = clamp(Number(p.control) || 80, 40, 99);
+    const stamina = clamp(Number(p.stamina) || 80, 40, 99);
+    return {
+      mphBonus: ((velocity - 80) / 19) * 5,
+      driftMul: clamp(1.0 - ((control - 80) / 19) * 0.22, 0.72, 1.38),
+      staminaMul: clamp(1.0 - ((stamina - 80) / 19) * 0.25, 0.70, 1.35)
+    };
+  }
+
+  function advanceLineup(s) {
+    if (!s || s.mode === "bp" || s.half !== "top") return;
+    const len = (s.roster && Array.isArray(s.roster.lineup) && s.roster.lineup.length) || 9;
+    s.lineupIdx = (s.lineupIdx + 1) % len;
+    s.currentBatter = getCurrentBatter(s);
+  }
+
   function createGame(opts) {
     opts = opts || {};
     const mode = opts.mode === "bp" ? "bp" : "game";
     const pitchFilter = opts.pitchFilter || "all";
-    return {
+    const R = getRosterApi();
+    const roster = cloneRosterSnap(opts.roster || (R && typeof R.load === "function" ? R.load() : FALLBACK_ROSTER));
+    const lineupLen = roster.lineup.length || 9;
+    const pitcherLen = roster.pitchers.length || 3;
+    const lineupIdx = typeof opts.batterIdx === "number" && Number.isFinite(opts.batterIdx)
+      ? ((Math.floor(opts.batterIdx) % lineupLen) + lineupLen) % lineupLen
+      : 0;
+    const pitcherIdx = typeof opts.pitcherIdx === "number" && Number.isFinite(opts.pitcherIdx)
+      ? ((Math.floor(opts.pitcherIdx) % pitcherLen) + pitcherLen) % pitcherLen
+      : 0;
+
+    const s = {
       mode,
       pitchFilter,
       status: "playing",           // playing | gameOver
@@ -29,7 +139,20 @@
       score: [0, 0],               // [player, cpu]
       strikes: 0,
       balls: 0,
-      phase: "idle",               // idle|pitch|result|pitchSelect|pitchFight|pitchFlightCpu|fieldPlay|halfEnd
+      phase: "idle",               // idle|pitch|result|pitchSelect|pitchFight|pitchFlightCpu|fieldPlay|halfEnd|brawl|dugoutGame
+      roster,
+      lineupIdx,
+      pitcherIdx,
+      currentBatter: roster.lineup[lineupIdx],
+      currentPitcher: roster.pitchers[pitcherIdx],
+      hbpCount: 0,
+      hbpConsecutive: 0,
+      hbpWarned: false,
+      beanIntent: false,
+      brawl: null,
+      dugoutGame: null,
+      activeBuff: null,
+      skipDugout: Boolean(opts.skipDugout),
       pitch: null,
       swingT: -1,
       swingType: "contact",        // contact | power | bunt
@@ -65,6 +188,8 @@
       pitchCount: 0,
       prevSwing: false,
       prevHold: false,
+      prevPunchL: false,
+      prevPunchR: false,
       extra: false,
       events: [],
       stats: {
@@ -90,12 +215,19 @@
         stolenBases: 0,
         buntHits: 0,
         sacFlies: 0,
+        hbps: 0,
+        brawlsWon: 0,
+        brawlsLost: 0,
+        dugoutWins: 0,
         lob: [0, 0],
         cpuHits: 0,
         cpuHrs: 0,
         inningRuns: [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0]]
       }
     };
+    s.currentBatter = getCurrentBatter(s);
+    s.currentPitcher = getCurrentPitcher(s);
+    return s;
   }
 
   function say(s, m, t) {
@@ -341,7 +473,8 @@
     if (s.phase === "halfEnd") return null;
 
     const isFast = st.pitchId === "fastball" || st.pitchId === "sinker";
-    const safeChance = isFast ? 0.54 : 0.80;
+    const bMods = getBatterMods(s);
+    const safeChance = clamp((isFast ? 0.54 : 0.80) + (bMods.stealBonus || 0), 0.25, 0.88);
     const safe = Math.random() < safeChance;
 
     if (safe) {
@@ -401,23 +534,31 @@
     const pciDist = Math.hypot(s.swingPciX - p.targetX, s.swingPciY - p.targetY);
     const inBarrelZone = Math.abs(p.targetX) <= 1.05 && Math.abs(p.targetY) <= 1.05;
 
+    const bMods = getBatterMods(s);
+    const buff = s.activeBuff;
+    const contactMul = (bMods.pciMul || 1.0) * (buff && buff.contactMul ? buff.contactMul : 1.0);
+    const barrelMul = (bMods.pciMul || 1.0) * (buff && buff.barrelMul ? buff.barrelMul : 1.0);
+    const effRadius = pciCfg.radius * contactMul;
+    const effBarrelRadius = pciCfg.barrelRadius * barrelMul;
+    const chaseMul = 1.15 + clamp(bMods.chaseBonus || 0, -0.08, 0.12);
+
     // 0. BUNT mode: wider contact forgiveness, never barreled or HR
     if (swingType === "bunt") {
-      if (absOff <= D.swing.windowFoul && pciDist <= pciCfg.radius) {
-        const goodBunt = absOff <= D.swing.windowGood && pciDist <= 0.45;
+      if (absOff <= D.swing.windowFoul && pciDist <= effRadius) {
+        const goodBunt = absOff <= D.swing.windowGood && pciDist <= 0.45 * contactMul;
         return { quality: "bunt", signedOff, absOff, pciDist, pciCfg, swingType, chase: !p.isStrike, goodBunt };
       }
       return { quality: "whiff", signedOff, absOff, pciDist, pciCfg, swingType, chase: !p.isStrike };
     }
 
     // 1. BARRELED tier (strictly in/near zone, dead-center PCI & timing)
-    if (absOff <= D.swing.windowBarrel && pciDist <= pciCfg.barrelRadius && inBarrelZone) {
+    if (absOff <= D.swing.windowBarrel && pciDist <= effBarrelRadius && inBarrelZone) {
       return { quality: "barreled", signedOff, absOff, pciDist, pciCfg, swingType, chase: false };
     }
 
     // 2. Out-of-zone chase pitch: never barreled/perfect/good; chase contact allowed if PCI tracks it
     if (!p.isStrike) {
-      if (pciDist <= pciCfg.radius * 1.15 && absOff <= D.swing.windowFoul) {
+      if (pciDist <= effRadius * chaseMul && absOff <= D.swing.windowFoul) {
         const isFoul = Math.random() < 0.52;
         const quality = isFoul ? "foul" : (signedOff < 0 ? "early" : "late");
         return { quality, signedOff, absOff, pciDist, pciCfg, swingType, chase: true };
@@ -426,17 +567,17 @@
     }
 
     // 3. PERFECT tier (in-zone)
-    if (absOff <= D.swing.windowPerfect && pciDist <= pciCfg.radius * 0.72) {
+    if (absOff <= D.swing.windowPerfect && pciDist <= effRadius * 0.72) {
       return { quality: "perfect", signedOff, absOff, pciDist, pciCfg, swingType, chase: false };
     }
 
     // 4. GOOD tier (in-zone)
-    if (absOff <= D.swing.windowGood && pciDist <= pciCfg.radius) {
+    if (absOff <= D.swing.windowGood && pciDist <= effRadius) {
       return { quality: "good", signedOff, absOff, pciDist, pciCfg, swingType, chase: false };
     }
 
     // 5. EARLY / LATE / FOUL
-    if (absOff <= D.swing.windowFoul && pciDist <= pciCfg.radius * 1.25) {
+    if (absOff <= D.swing.windowFoul && pciDist <= effRadius * 1.25) {
       const isFoul = Math.random() < 0.48;
       const quality = isFoul ? "foul" : (signedOff < 0 ? "early" : "late");
       return { quality, signedOff, absOff, pciDist, pciCfg, swingType, chase: false };
@@ -446,23 +587,29 @@
     return { quality: "whiff", signedOff, absOff, pciDist, pciCfg, swingType, chase: false };
   }
 
-  function rollOutcome(evalInfo) {
+  function rollOutcome(evalInfo, s) {
     const q = evalInfo.quality;
     const isPower = evalInfo.swingType === "power";
-    const hrBoost = evalInfo.pciCfg.hrBoost || 0;
+    const bMods = s ? getBatterMods(s) : { evBonus: 0, hrBonus: 0 };
+    const buff = s && s.activeBuff ? s.activeBuff : null;
+    const evAdd = (bMods.evBonus || 0) + (buff && buff.powerBonus ? buff.powerBonus : 0);
+    const hrAdd = (bMods.hrBonus || 0) + (buff && buff.hrBoost ? buff.hrBoost : 0);
+    const hrBoost = (evalInfo.pciCfg.hrBoost || 0) + hrAdd;
     const r = Math.random();
 
     if (q === "barreled") {
-      // GUARANTEED UNCATCHABLE! Always HR (78% Contact / 92% Power) or screaming 2B/3B
-      const hrChance = isPower ? 0.92 : 0.78;
+      // GUARANTEED UNCATCHABLE! Always HR or screaming 2B/3B
+      const hrChance = clamp((isPower ? 0.92 : 0.78) + hrAdd * 0.5, 0.65, 0.98);
       let adv;
       if (r < hrChance) adv = 4;
       else if (r < hrChance + (1 - hrChance) * 0.35) adv = 3;
       else adv = 2;
 
-      const exitVelo = Math.round(randRange(106, 115) + (isPower ? 4 : 0)); // 106-119 MPH
+      const exitVelo = Math.max(105, Math.round(randRange(106, 115) + (isPower ? 4 : 0) + evAdd));
       const launchAngle = Math.round(adv === 4 ? randRange(25, 34) : randRange(22, 28));
-      const distance = Math.round(adv === 4 ? randRange(395, 478) : randRange(315, 365));
+      const distance = adv === 4
+        ? clamp(Math.round(randRange(395, 478) + evAdd * 1.5), 395, 478)
+        : Math.round(randRange(315, 365));
       return {
         adv,
         exitVelo,
@@ -476,14 +623,14 @@
     }
 
     if (q === "perfect") {
-      const hrProb = clamp(0.42 + hrBoost, 0, 0.75);
+      const hrProb = clamp(0.42 + hrBoost, 0.25, 0.85);
       let adv;
       if (r < hrProb) adv = 4;
       else if (r < hrProb + 0.14) adv = 3;
       else if (r < hrProb + 0.42) adv = 2;
       else adv = 1;
 
-      const exitVelo = Math.round(randRange(96, 108));
+      const exitVelo = Math.max(88, Math.round(randRange(96, 108) + evAdd));
       const launchAngle = Math.round(adv === 4 ? randRange(24, 34) : adv >= 2 ? randRange(16, 26) : randRange(8, 18));
       const distance = Math.round(
         adv === 4 ? randRange(375, 435)
@@ -506,7 +653,7 @@
     if (q === "good") {
       // 18% hard lineout, otherwise mix of 1B/2B/3B/HR (with hrBoost)
       const outProb = 0.18;
-      const hrProb = 0.08 + hrBoost;
+      const hrProb = clamp(0.08 + hrBoost, 0.04, 0.45);
       let adv;
       if (r < outProb) adv = 0;
       else if (r < outProb + hrProb) adv = 4;
@@ -514,7 +661,7 @@
       else if (r < outProb + hrProb + 0.30) adv = 2;
       else adv = 1;
 
-      const exitVelo = Math.round(randRange(84, 99));
+      const exitVelo = Math.max(74, Math.round(randRange(84, 99) + evAdd));
       const launchAngle = Math.round(adv === 4 ? randRange(25, 35) : adv === 0 ? randRange(14, 34) : randRange(10, 24));
       const distance = Math.round(
         adv === 4 ? randRange(365, 415)
@@ -538,7 +685,7 @@
     // Weak contact (early / late / chase ball in play): groundout/popout or bloop single
     const outProb = evalInfo.chase ? 0.70 : 0.62;
     const adv = r < outProb ? 0 : 1;
-    const exitVelo = Math.round(randRange(64, 83));
+    const exitVelo = Math.max(56, Math.round(randRange(64, 83) + evAdd * 0.5));
     const launchAngle = Math.round(adv === 0 ? (Math.random() < 0.5 ? randRange(-12, 8) : randRange(38, 62)) : randRange(12, 26));
     const distance = Math.round(adv === 0 ? randRange(45, 165) : randRange(150, 215));
     return {
@@ -616,6 +763,7 @@
       emit(s, { type: "bunt_contact", adv: 1, runs, sac: false, exitVelo, launchAngle, distance, team });
       emitHeckle(s, "bunt", "dugout");
       say(s, "BUNT SINGLE!" + (runs ? " " + runs + " RUN!" : ""), 1.35);
+      advanceLineup(s);
       s.phase = "result";
       s.resultT = 1.35;
       return;
@@ -635,6 +783,7 @@
       };
       emit(s, { type: "bunt_contact", adv: 0, runs, sac: true, exitVelo, launchAngle, distance, team });
       emitHeckle(s, "bunt", "dugout");
+      advanceLineup(s);
       batterOut(s, runs ? "SACRIFICE BUNT! +" + runs + " RUN" : "SACRIFICE BUNT!");
       return;
     }
@@ -655,6 +804,7 @@
       s.phase = "result";
       s.resultT = 1.0;
     } else {
+      advanceLineup(s);
       batterOut(s, "BUNT OUT");
     }
   }
@@ -691,6 +841,7 @@
         s.lastResult = { quality: "whiff", adv: 0, runs: 0, isOut: true, isFoul: false, strikeout: true };
         emit(s, { type: "whiff", strikes: 3, strikeout: true, team });
         if (Math.random() < 0.45) emitHeckle(s, "out", "crowd");
+        advanceLineup(s);
         batterOut(s, "STRIKEOUT");
         if (s.stealActive) {
           if (s.phase !== "halfEnd") resolveSteal(s, true);
@@ -742,6 +893,7 @@
           type: "contact", quality: "foul", adv: 0, runs: 0, exitVelo, launchAngle, distance,
           barreled: false, batFlip: false, isOut: true, isFoul: true, strikeout: true, team
         });
+        advanceLineup(s);
         batterOut(s, "FOUL-TIP STRIKEOUT");
         return;
       }
@@ -763,7 +915,7 @@
     }
 
     // Ball in play: barreled, perfect, good, early, or late
-    const out = rollOutcome(evalInfo);
+    const out = rollOutcome(evalInfo, s);
     s.strikes = 0;
     s.balls = 0;
 
@@ -801,6 +953,7 @@
           barreled: false, batFlip: false, isOut: true, isFoul: false, strikeout: false, sacFly: true, team
         });
         emit(s, { type: "sac_fly", runs: 1 });
+        advanceLineup(s);
         batterOut(s, "SACRIFICE FLY! +1 RUN");
         return;
       }
@@ -821,6 +974,7 @@
           barreled: false, batFlip: false, isOut: true, isFoul: false, strikeout: false, doublePlay: true, team
         });
         emit(s, { type: "double_play", team: 1 });
+        advanceLineup(s);
         say(s, "6-4-3 DOUBLE PLAY! — out " + s.outs[0] + "/3", 1.4);
         s.phase = "result";
         s.resultT = 1.4;
@@ -847,6 +1001,7 @@
         s.resultT = 1.05;
       } else {
         if (Math.random() < 0.35) emitHeckle(s, "out", "crowd");
+        advanceLineup(s);
         batterOut(s, q === "good" ? "HARD LINEOUT" : "WEAK GROUNDOUT");
       }
       return;
@@ -898,6 +1053,7 @@
     else callout = names[out.adv] + "!" + runTxt;
 
     const dur = out.adv === 4 ? 2.0 : 1.55;
+    advanceLineup(s);
     say(s, callout, dur);
     s.phase = "result";
     s.resultT = dur;
@@ -928,6 +1084,7 @@
         s.lastResult = { quality: "strikeout", isStrike: true, strikeout: true };
         emit(s, { type: "called_strike", strikes: 3, strikeout: true, team });
         if (Math.random() < 0.45) emitHeckle(s, "out", "crowd");
+        advanceLineup(s);
         batterOut(s, "STRIKEOUT");
         if (s.stealActive) {
           if (s.phase !== "halfEnd") resolveSteal(s, true);
@@ -988,6 +1145,7 @@
       emit(s, { type: "ball", balls: 4, walk: true, team });
       emit(s, { type: "walk", runs, team });
       if (Math.random() < 0.40) emitHeckle(s, "walk", "dugout");
+      advanceLineup(s);
       say(s, "WALK!" + (runs ? " " + runs + " RUN SCORES!" : ""), 1.3);
       s.phase = "result";
       s.resultT = 1.3;
@@ -1067,6 +1225,35 @@
     }
   }
 
+  function startDugoutGame(s, kind) {
+    const games = (D.dugout && D.dugout.games) || ["bottle_flip", "bubblegum", "wheel"];
+    const chosen = games.includes(kind) ? kind : games[0];
+    s.dugoutGame = {
+      kind: chosen,
+      stage: "ready",           // ready | active | done
+      t: 0,
+      maxDur: (D.dugout && D.dugout.autoTimeout) || 6.5,
+      meter: 0,
+      meterDir: 1,
+      sweetLo: 0.40,
+      sweetHi: 0.62,
+      bottleY: 0,
+      bottleRot: 0,
+      bottleT: 0,
+      bubbleSize: 0.12,
+      popped: false,
+      wheelAngle: 0,
+      wheelSpeed: 0,
+      wheelT: 0,
+      wheelSlices: ["barrel_boost", "power_boost", "control_boost", "hot_bat", "seeds"],
+      won: false,
+      reward: null,
+      doneT: 0
+    };
+    s.phase = "dugoutGame";
+    emit(s, { type: "dugout_start", kind: chosen, inning: s.inning });
+  }
+
   function nextHalf(s) {
     if (s.mode === "bp") {
       s.half = "top";
@@ -1079,7 +1266,14 @@
       return;
     }
 
+    let launchDugout = false;
+
     if (s.half === "top") {
+      // Decrement batting buffs when top half ends (keep pitching control buffs for bottom half!)
+      if (s.activeBuff && !(s.activeBuff.controlMul < 1.0)) {
+        s.activeBuff.inningsLeft = (s.activeBuff.inningsLeft || 1) - 1;
+        if (s.activeBuff.inningsLeft <= 0) s.activeBuff = null;
+      }
       // If top of final (or extra) inning ends and CPU already leads, game over!
       if (s.inning >= INNINGS && s.score[1] > s.score[0]) {
         finishGame(s, false);
@@ -1088,6 +1282,11 @@
       s.half = "bottom";
       s.outs[1] = 0;
     } else {
+      // Clear any remaining buff (including pitching control_boost) at end of full inning
+      if (s.activeBuff) {
+        s.activeBuff.inningsLeft = (s.activeBuff.inningsLeft || 1) - 1;
+        if (s.activeBuff.inningsLeft <= 0) s.activeBuff = null;
+      }
       s.half = "top";
       s.inning++;
       s.outs = [0, 0];
@@ -1106,6 +1305,8 @@
         while (s.stats.inningRuns[0].length < s.inning) s.stats.inningRuns[0].push(0);
         while (s.stats.inningRuns[1].length < s.inning) s.stats.inningRuns[1].push(0);
         say(s, "EXTRA INNINGS", 1.6);
+      } else if (s.inning >= 2 && s.inning <= INNINGS && !s.skipDugout) {
+        launchDugout = true;
       }
     }
     s.bases = [[false, false, false], [false, false, false]];
@@ -1116,7 +1317,14 @@
     s.fieldPlay = null;
     s.cpuPitch = null;
     s.pitchFight = null;
-    s.phase = "idle";
+    s.brawl = null;
+    s.beanIntent = false;
+    if (launchDugout && D.dugout && Array.isArray(D.dugout.games) && D.dugout.games.length) {
+      const kind = D.dugout.games[(s.inning - 2) % D.dugout.games.length];
+      startDugoutGame(s, kind);
+    } else {
+      s.phase = "idle";
+    }
   }
 
   function checkWalkOff(s) {
@@ -1156,6 +1364,7 @@
     s.phase = "pitchSelect";
     s.pitchSelectT = 0;
     s.pitchTargetMoved = false;
+    s.beanIntent = false;
     s.hitBall = null;
     s.fieldPlay = null;
     s.cpuPitch = null;
@@ -1168,15 +1377,19 @@
       s.pitchTargetX = randRange(-0.7, 0.7);
       s.pitchTargetY = randRange(-0.7, 0.7);
     }
-    const drain = D.pitching.staminaDrain[pick.id] || 0.024;
+    const pMods = getPitcherMods(s);
+    const buff = s.activeBuff;
+    const controlMul = (pMods.driftMul || 1.0) * (buff && buff.controlMul ? buff.controlMul : 1.0);
+    const drain = (D.pitching.staminaDrain[pick.id] || 0.024) * (pMods.staminaMul || 1.0);
     s.pitcherStamina = Math.max(D.pitching.staminaMin, s.pitcherStamina - drain);
     s.pitcherPitchCount++;
 
-    const baseMph = Math.round(randRange(pick.mphMin, pick.mphMax));
+    const baseMph = Math.round(randRange(pick.mphMin, pick.mphMax) + (pMods.mphBonus || 0));
     const fatigueDrop = s.pitcherStamina < 0.45 ? Math.round((0.45 - s.pitcherStamina) * 14) : 0;
     const mph = Math.max(68, baseMph - fatigueDrop);
 
-    const driftMag = (D.pitching.driftBase[pick.id] || 1.6) * (1 + (1 - s.pitcherStamina) * 0.9);
+    const beanScale = s.beanIntent ? 0.25 : 1.0;
+    const driftMag = (D.pitching.driftBase[pick.id] || 1.6) * (1 + (1 - s.pitcherStamina) * 0.9) * controlMul * beanScale;
     const ang = Math.random() * Math.PI * 2;
 
     s.pitchFight = {
@@ -1190,7 +1403,9 @@
       driftTimer: 0.13,
       t: 0,
       dur: D.pitching.fightDur,
-      mph
+      mph,
+      controlMul,
+      beanIntent: Boolean(s.beanIntent)
     };
     s.phase = "pitchFight";
   }
@@ -1201,6 +1416,7 @@
     if (s.strikes >= 3) {
       s.strikes = 0;
       s.balls = 0;
+      s.hbpConsecutive = 0;
       s.outs[1]++;
       s.stats.pitchKs++;
       emit(s, { type: "field_result", outcome: "cpu_k", outs: s.outs[1], runs: 0, swinging });
@@ -1239,6 +1455,7 @@
   function resolveCpuHR(s) {
     s.strikes = 0;
     s.balls = 0;
+    s.hbpConsecutive = 0;
     s.cpuPitch = null;
     s.stats.cpuHits++;
     s.stats.cpuHrs++;
@@ -1365,6 +1582,65 @@
       t: 2.0
     };
 
+    // Hit-By-Pitch detection (CPU batter stands on right side of plate)
+    const hbpZoneX = (D.brawl && D.brawl.hbpZoneX) || 1.24;
+    const isHbp = (cp.finalX >= hbpZoneX && Math.abs(cp.finalY) <= 1.15);
+    if (isHbp) {
+      s.cpuPitch = null;
+      s.hbpCount++;
+      s.hbpConsecutive++;
+      s.stats.hbps++;
+      emit(s, { type: "hbp", warned: s.hbpWarned, count: s.hbpCount });
+
+      if (!s.hbpWarned) {
+        s.hbpWarned = true;
+        const runs = advanceWalk(s, 1);
+        if (runs > 0) recordInningRuns(s, 1, runs);
+        s.balls = 0;
+        s.strikes = 0;
+        emit(s, { type: "umpire_warning" });
+        emitHeckle(s, "hbp", "crowd");
+        say(s, "HIT BY PITCH — UMPIRE WARNING!", 1.8);
+        s.phase = "result";
+        s.resultT = 1.8;
+        checkWalkOff(s);
+        return;
+      }
+
+      // 2nd HBP while warned -> CHARGE THE MOUND!
+      s.hbpConsecutive = 0;
+      s.balls = 0;
+      s.strikes = 0;
+      const pitcher = getCurrentPitcher(s);
+      s.phase = "brawl";
+      s.brawl = {
+        youHp: D.brawl.youMaxHp,
+        cpuHp: D.brawl.cpuMaxHp,
+        youX: -0.32,
+        cpuX: 0.32,
+        youDuck: false,
+        cpuDuck: false,
+        youPunchT: 0,
+        youPunchHand: "L",
+        youCd: 0,
+        cpuWindupT: 0,
+        cpuPunchT: 0,
+        cpuAttackCd: 1.1,
+        counterWindowT: 0,
+        youStunT: 0,
+        cpuStunT: 0,
+        t: 0,
+        maxDur: D.brawl.maxDur,
+        lastHitText: "",
+        lastHitT: 0,
+        pitcherName: pitcher.name
+      };
+      emit(s, { type: "brawl_start", pitcherName: pitcher.name });
+      emitHeckle(s, "brawl", "crowd");
+      say(s, "CHARGING THE MOUND!!", 1.4);
+      return;
+    }
+
     if (!cp.isStrike) {
       let chaseProb = s.strikes === 2 ? D.pitching.cpuTwoStrikeChaseRate : D.pitching.cpuChaseRate;
       const maxCoord = Math.max(Math.abs(cp.finalX), Math.abs(cp.finalY));
@@ -1380,6 +1656,7 @@
           if (runs > 0) recordInningRuns(s, 1, runs);
           s.balls = 0;
           s.strikes = 0;
+          s.hbpConsecutive = 0;
           emit(s, { type: "ball", balls: 4, walk: true, team: 1 });
           emit(s, { type: "walk", runs, team: 1 });
           say(s, "CPU WALK" + (runs ? " — " + runs + " RUN!" : ""), 1.25);
@@ -1407,6 +1684,7 @@
       } else {
         s.strikes = 0;
         s.balls = 0;
+        s.hbpConsecutive = 0;
         s.cpuPitch = null;
         startFieldPlay(s, "grounder");
       }
@@ -1441,6 +1719,7 @@
     } else if (r < bipCut) {
       s.strikes = 0;
       s.balls = 0;
+      s.hbpConsecutive = 0;
       const acc = cp.accuracy;
       s.cpuPitch = null;
       const cr = Math.random();
@@ -1725,6 +2004,263 @@
     }
   }
 
+  /* --- Phase 3: "Charge the Mound" 1v1 Brawl & Between-Inning Dugout Games --- */
+
+  function stepBrawl(s, input, dt, swingEdge, punchLEdge, punchREdge) {
+    const b = s.brawl;
+    if (!b) { s.phase = "idle"; return; }
+
+    b.t += dt;
+    if (b.youPunchT > 0) b.youPunchT = Math.max(0, b.youPunchT - dt);
+    if (b.youCd > 0) b.youCd = Math.max(0, b.youCd - dt);
+    if (b.cpuPunchT > 0) b.cpuPunchT = Math.max(0, b.cpuPunchT - dt);
+    if (b.counterWindowT > 0) b.counterWindowT = Math.max(0, b.counterWindowT - dt);
+    if (b.youStunT > 0) b.youStunT = Math.max(0, b.youStunT - dt);
+    if (b.cpuStunT > 0) b.cpuStunT = Math.max(0, b.cpuStunT - dt);
+    if (b.lastHitT > 0) b.lastHitT = Math.max(0, b.lastHitT - dt);
+
+    const moveX = typeof input.moveX === "number" && Number.isFinite(input.moveX)
+      ? clamp(input.moveX, -1, 1)
+      : 0;
+    if (b.youStunT <= 0) {
+      b.youX = clamp(b.youX + moveX * 1.4 * dt, -0.78, 0.15);
+    }
+    b.youDuck = Boolean(input.duck) && b.youPunchT <= 0 && b.youStunT <= 0;
+
+    // Player punch input (LMB/J/Space = jab, RMB/K = heavy hook)
+    const wantR = Boolean(punchREdge);
+    const wantL = Boolean(punchLEdge) || (Boolean(swingEdge) && !wantR);
+    if ((wantL || wantR) && b.youCd <= 0 && b.youStunT <= 0) {
+      const hand = wantR ? "R" : "L";
+      b.youPunchHand = hand;
+      b.youPunchT = hand === "R" ? 0.24 : 0.18;
+      b.youCd = hand === "R" ? D.brawl.punchCooldown * 1.25 : D.brawl.punchCooldown;
+      b.youDuck = false;
+      emit(s, { type: "brawl_swing", hand });
+
+      if (b.cpuX - b.youX < 0.78) {
+        const baseDmg = hand === "R" ? D.brawl.hookDmg : D.brawl.jabDmg;
+        const isCounter = b.counterWindowT > 0;
+        const dmg = Math.round(baseDmg * (isCounter ? D.brawl.counterMul : 1));
+        b.cpuHp = Math.max(0, b.cpuHp - dmg);
+        b.cpuStunT = isCounter ? 0.45 : 0.25;
+        b.cpuWindupT = 0;
+        b.counterWindowT = 0;
+        b.lastHitText = isCounter ? "COUNTER KO BLAST!" : (hand === "R" ? "HEAVY HOOK!" : "JAB!");
+        b.lastHitT = 0.6;
+        emit(s, { type: "brawl_hit", target: "cpu", counter: isCounter, dmg, hand });
+      }
+    }
+
+    // CPU boxer AI
+    if (b.cpuHp > 0) {
+      const desiredCpuX = clamp(b.youX + 0.42, -0.15, 0.78);
+      if (b.cpuStunT <= 0) {
+        const dx = desiredCpuX - b.cpuX;
+        const stepX = Math.min(Math.abs(dx), 0.95 * dt);
+        b.cpuX = clamp(b.cpuX + Math.sign(dx) * stepX, -0.15, 0.78);
+      }
+
+      if (b.cpuStunT <= 0) {
+        if (b.cpuWindupT > 0) {
+          b.cpuWindupT -= dt;
+          if (b.cpuWindupT <= 0) {
+            b.cpuWindupT = 0;
+            b.cpuPunchT = 0.22;
+            b.cpuAttackCd = randRange(0.95, 1.45);
+            if (b.youDuck) {
+              b.counterWindowT = 0.65;
+              b.lastHitText = "DODGED! COUNTER!";
+              b.lastHitT = 0.65;
+              emit(s, { type: "brawl_dodge" });
+            } else if (b.cpuX - b.youX < 0.65) {
+              b.youHp = Math.max(0, b.youHp - D.brawl.cpuDmg);
+              b.youStunT = D.brawl.stunDur;
+              b.lastHitText = "ROCKED! -" + D.brawl.cpuDmg;
+              b.lastHitT = 0.55;
+              emit(s, { type: "brawl_hit", target: "you", counter: false, dmg: D.brawl.cpuDmg });
+            }
+          }
+        } else {
+          b.cpuAttackCd -= dt;
+          if (b.cpuAttackCd <= 0 && b.cpuX - b.youX < 0.72) {
+            b.cpuWindupT = 0.48;
+          }
+        }
+      }
+    }
+
+    // Check brawl resolution
+    if (b.cpuHp <= 0 || b.youHp <= 0 || b.t >= b.maxDur || input.skip) {
+      const youWon = b.cpuHp <= 0 || ((b.t >= b.maxDur || input.skip) && b.youHp >= b.cpuHp);
+      emit(s, { type: "brawl_end", winner: youWon ? "you" : "cpu", youHp: b.youHp, cpuHp: b.cpuHp });
+
+      if (youWon) {
+        s.stats.brawlsWon++;
+        s.outs[1]++;
+        s.strikes = 0;
+        s.balls = 0;
+        s.pitcherStamina = Math.min(1.0, s.pitcherStamina + 0.15);
+        say(s, "BRAWL WON! CPU BATTER EJECTED — OUT " + s.outs[1] + "/3", 1.9);
+        s.brawl = null;
+        s.phase = "result";
+        s.resultT = 1.9;
+        checkCpuHalfEnd(s);
+      } else {
+        s.stats.brawlsLost++;
+        const plen = (s.roster && Array.isArray(s.roster.pitchers) && s.roster.pitchers.length) || 3;
+        s.pitcherIdx = (s.pitcherIdx + 1) % plen;
+        s.currentPitcher = getCurrentPitcher(s);
+        s.pitcherStamina = 1.0;
+        const runs = advanceWalk(s, 1);
+        if (runs > 0) recordInningRuns(s, 1, runs);
+        s.strikes = 0;
+        s.balls = 0;
+        say(s, "KO'D! NEW PITCHER: " + s.currentPitcher.name.toUpperCase(), 2.0);
+        s.brawl = null;
+        s.phase = "result";
+        s.resultT = 2.0;
+        checkWalkOff(s);
+      }
+    }
+  }
+
+  function finishDugoutGame(s, dg) {
+    if (dg.reward) {
+      s.activeBuff = Object.assign({}, dg.reward);
+    }
+    if (dg.won) {
+      s.stats.dugoutWins++;
+    }
+    emit(s, { type: "dugout_result", kind: dg.kind, won: Boolean(dg.won), buff: dg.reward || null });
+    s.dugoutGame = null;
+    s.phase = "idle";
+  }
+
+  function stepDugoutGame(s, input, dt, swingEdge, holdNow) {
+    const dg = s.dugoutGame;
+    if (!dg) { s.phase = "idle"; return; }
+
+    dg.t += dt;
+
+    if (input.skip) {
+      finishDugoutGame(s, dg);
+      return;
+    }
+
+    if (dg.stage === "done") {
+      dg.doneT += dt;
+      if (dg.doneT >= 1.15) {
+        finishDugoutGame(s, dg);
+      }
+      return;
+    }
+
+    // Auto-timeout when idle in ready stage (or hard failsafe at maxDur + 2.5s)
+    if ((dg.stage === "ready" && dg.t >= dg.maxDur) || dg.t >= dg.maxDur + 2.5) {
+      finishDugoutGame(s, dg);
+      return;
+    }
+
+    if (dg.kind === "bottle_flip") {
+      if (dg.stage === "ready") {
+        dg.meter += dg.meterDir * 1.65 * dt;
+        if (dg.meter >= 1) { dg.meter = 1; dg.meterDir = -1; }
+        else if (dg.meter <= 0) { dg.meter = 0; dg.meterDir = 1; }
+
+        if (swingEdge) {
+          dg.stage = "active";
+          dg.bottleT = 0;
+          dg.won = dg.meter >= dg.sweetLo && dg.meter <= dg.sweetHi;
+          dg.reward = dg.won ? Object.assign({}, D.dugout.buffs.barrel_boost) : null;
+          emit(s, { type: "dugout_action", kind: "bottle_flip", meter: dg.meter, won: dg.won });
+        }
+      } else if (dg.stage === "active") {
+        dg.bottleT += dt;
+        const u = clamp(dg.bottleT / 0.85, 0, 1);
+        dg.bottleY = 4 * u * (1 - u);
+        dg.bottleRot = dg.won ? u * Math.PI * 2 : u * Math.PI * 2.45;
+        if (dg.bottleT >= 0.85) {
+          dg.stage = "done";
+          dg.doneT = 0;
+          if (dg.won) {
+            emitHeckle(s, "dugout_win", "dugout");
+            say(s, "BOTTLE FLIP LANDED! " + dg.reward.label, 1.3);
+          } else {
+            say(s, "BOTTLE TIPPED! NO BUFF", 1.1);
+          }
+        }
+      }
+      return;
+    }
+
+    if (dg.kind === "bubblegum") {
+      if (dg.stage === "ready") {
+        if (holdNow || swingEdge) {
+          dg.stage = "active";
+          emit(s, { type: "dugout_action", kind: "bubblegum" });
+        }
+      }
+      if (dg.stage === "active") {
+        if (holdNow) {
+          dg.bubbleSize += 0.55 * dt;
+          if (dg.bubbleSize > 0.97) {
+            dg.popped = true;
+            dg.won = false;
+            dg.reward = null;
+            dg.stage = "done";
+            dg.doneT = 0;
+            emit(s, { type: "dugout_pop", size: dg.bubbleSize });
+            emitHeckle(s, "dugout_pop", "dugout");
+            say(s, "POPPED! GUM ALL OVER YOUR FACE!", 1.25);
+          }
+        } else {
+          dg.stage = "done";
+          dg.doneT = 0;
+          if (dg.bubbleSize >= 0.70 && dg.bubbleSize <= 0.97) {
+            dg.won = true;
+            dg.reward = Object.assign({}, D.dugout.buffs.power_boost);
+            emitHeckle(s, "dugout_win", "dugout");
+            say(s, "HUGE BUBBLE! " + dg.reward.label, 1.3);
+          } else {
+            dg.won = false;
+            dg.reward = null;
+            say(s, "TINY BUBBLE — NO BUFF", 1.1);
+          }
+        }
+      }
+      return;
+    }
+
+    if (dg.kind === "wheel") {
+      if (dg.stage === "ready") {
+        dg.wheelAngle = (dg.wheelAngle + 0.35 * dt) % (Math.PI * 2);
+        if (swingEdge) {
+          dg.stage = "active";
+          dg.wheelT = 0;
+          dg.wheelSpeed = randRange(12.5, 17.5);
+          emit(s, { type: "dugout_action", kind: "wheel" });
+        }
+      } else if (dg.stage === "active") {
+        dg.wheelT += dt;
+        const frac = clamp(1 - dg.wheelT / 1.6, 0, 1);
+        dg.wheelAngle = (dg.wheelAngle + dg.wheelSpeed * frac * frac * dt) % (Math.PI * 2);
+        if (dg.wheelT >= 1.6) {
+          const norm = ((dg.wheelAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+          const sliceIdx = Math.floor((norm / (Math.PI * 2)) * dg.wheelSlices.length) % dg.wheelSlices.length;
+          const buffId = dg.wheelSlices[sliceIdx];
+          const buff = D.dugout.buffs[buffId] || D.dugout.buffs.seeds;
+          dg.reward = Object.assign({}, buff);
+          dg.won = buff.id !== "seeds";
+          dg.stage = "done";
+          dg.doneT = 0;
+          if (dg.won) emitHeckle(s, "dugout_win", "dugout");
+          say(s, "WHEEL PRIZE: " + buff.label + "!", 1.3);
+        }
+      }
+    }
+  }
+
   function stepAnimations(s, dt) {
     if (s.hitBall && !s.hitBall.landed) {
       s.hitBall.t += dt;
@@ -1772,6 +2308,10 @@
     s.prevSwing = !!input.swing;
     const holdNow = !!(input.hold);
     s.prevHold = holdNow;
+    const punchLEdge = !!(input.punchL) && !s.prevPunchL;
+    s.prevPunchL = !!input.punchL;
+    const punchREdge = !!(input.punchR) && !s.prevPunchR;
+    s.prevPunchR = !!input.punchR;
 
     // Steal arming on top half during idle or pre-release pitch
     if (input.steal && canSteal(s) && !s.stealArmed && !s.stealActive) {
@@ -1781,6 +2321,16 @@
     }
     if (s.stealArmed && !canSteal(s)) {
       s.stealArmed = false;
+    }
+
+    if (s.phase === "brawl") {
+      stepBrawl(s, input, dt, swingEdge, punchLEdge, punchREdge);
+      return;
+    }
+
+    if (s.phase === "dugoutGame") {
+      stepDugoutGame(s, input, dt, swingEdge, holdNow);
+      return;
     }
 
     if (s.phase === "result" || s.phase === "halfEnd") {
@@ -1874,6 +2424,14 @@
           }
         }
       }
+      if (input.bean) {
+        s.pitchTargetX = 1.32;
+        s.pitchTargetY = -0.1;
+        s.pitchTargetMoved = true;
+        s.beanIntent = true;
+        startPitchFight(s, false);
+        return;
+      }
       if (typeof input.aimX === "number" && Number.isFinite(input.aimX)) {
         s.pitchTargetX = clamp(input.aimX, -1.35, 1.35);
         s.pitchTargetMoved = true;
@@ -1897,7 +2455,9 @@
       pf.driftTimer -= dt;
       if (pf.driftTimer <= 0) {
         pf.driftTimer = 0.13;
-        const driftMag = (D.pitching.driftBase[pf.type.id] || 1.6) * (1 + (1 - s.pitcherStamina) * 0.9);
+        const cMul = pf.controlMul || 1.0;
+        const bScale = pf.beanIntent ? 0.25 : 1.0;
+        const driftMag = (D.pitching.driftBase[pf.type.id] || 1.6) * (1 + (1 - s.pitcherStamina) * 0.9) * cMul * bScale;
         const ang = Math.random() * Math.PI * 2;
         pf.driftVx = Math.cos(ang) * driftMag;
         pf.driftVy = Math.sin(ang) * driftMag;
@@ -1927,8 +2487,14 @@
         const accuracy = errDist <= D.pitching.dotRadius ? "dot"
                        : errDist <= D.pitching.goodRadius ? "good"
                        : "wild";
-        const finalX = clamp(pf.targetX + (pf.ballX - pf.targetX) * 1.15, -1.6, 1.6);
-        const finalY = clamp(pf.targetY + (pf.ballY - pf.targetY) * 1.15, -1.6, 1.6);
+        let finalX, finalY;
+        if (pf.beanIntent) {
+          finalX = clamp(pf.targetX + (pf.ballX - pf.targetX) * 0.35, D.brawl.hbpZoneX + 0.02, 1.55);
+          finalY = clamp(pf.targetY + (pf.ballY - pf.targetY) * 0.35, -0.85, 0.85);
+        } else {
+          finalX = clamp(pf.targetX + (pf.ballX - pf.targetX) * 1.15, -1.6, 1.6);
+          finalY = clamp(pf.targetY + (pf.ballY - pf.targetY) * 1.15, -1.6, 1.6);
+        }
         const isStrike = Math.abs(finalX) <= 1.0 && Math.abs(finalY) <= 1.0;
 
         if (accuracy === "dot") {
@@ -1971,8 +2537,10 @@
           t: 0,
           dur: D.pitching.flightDur,
           cpuSwung: false,
-          cpuSwingT: -1
+          cpuSwingT: -1,
+          beanIntent: Boolean(pf.beanIntent)
         };
+        s.beanIntent = false;
         s.pitchFight = null;
         s.phase = "pitchFlightCpu";
       }
@@ -1995,7 +2563,17 @@
     }
   }
 
-  const API = { createGame, step, INNINGS, emit, advanceRuns, advanceWalk };
+  const API = {
+    createGame,
+    step,
+    INNINGS,
+    emit,
+    advanceRuns,
+    advanceWalk,
+    getCurrentBatter,
+    getCurrentPitcher,
+    startDugoutGame
+  };
   root.GF_SIM = API;
   if (typeof module !== "undefined" && module.exports) module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

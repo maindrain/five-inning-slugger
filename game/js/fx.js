@@ -782,6 +782,129 @@
     burst(view.calm ? 2 : 6, 150, { x, y, color: '#fff59d', life: 0.42, size: 6.0, drag: 2.8, kind: 'star' });
   }
 
+  /** Sharp red/orange impact ring + shock sparks + camera shake on a Hit-By-Pitch! */
+  function hbpImpact(x, y) {
+    shake(11, 0.30);
+    zoomPulse(1.045, 0.25, x, y);
+    hitStop(0.055);
+    flash('#ff3b30', 0.26, 0.18);
+    flash('#ff9100', 0.14, 0.14);
+    emit({ x, y, vx: 0, vy: 0, size: 10, grow: 265, width: 6.5, life: 0.34, color: '#ff3b30', coreColor: '#ffab40', kind: 'shockwave' });
+    emit({ x, y, vx: 0, vy: 0, size: 6, grow: 185, width: 4.5, life: 0.26, color: '#ff9100', kind: 'ring' });
+    burst(18, 290, { x, y, color: '#ff5252', life: 0.44, size: 3.4, drag: 2.6, g: 135, kind: 'spark' });
+    burst(14, 245, { x, y, color: '#ff9100', life: 0.40, size: 2.8, drag: 2.4, g: 110, kind: 'spark' });
+    burst(view.calm ? 2 : 5, 165, { x, y, color: '#ffd54f', life: 0.38, size: 6.2, drag: 2.5, kind: 'star' });
+  }
+
+  /** Comic brawl punch burst: stars + sparks + shockwave + floating POW!/BAM!/COUNTER! text + strong shake & gold flash on counter. */
+  function brawlPunch(x, y, counter) {
+    const isCounter = Boolean(counter);
+    shake(isCounter ? 15 : 7.5, isCounter ? 0.36 : 0.20);
+    if (isCounter) {
+      zoomPulse(1.06, 0.28, x, y);
+      hitStop(0.075);
+      flash('#ffd54f', 0.36, 0.22);
+      flash('#ffffff', 0.18, 0.12);
+    } else {
+      hitStop(0.035);
+      flash('#ff8a65', 0.16, 0.12);
+    }
+
+    emit({
+      x, y, vx: 0, vy: 0,
+      size: 10, grow: isCounter ? 310 : 210, width: isCounter ? 7 : 5, life: isCounter ? 0.38 : 0.28,
+      color: isCounter ? '#ffd54f' : '#ff7043', coreColor: '#ffffff', kind: 'shockwave'
+    });
+    if (isCounter) {
+      emit({ x, y, vx: 0, vy: 0, size: 8, grow: 225, width: 4.5, life: 0.32, color: '#00e5ff', coreColor: '#e0f7fa', kind: 'shockwave' });
+    }
+
+    burst(isCounter ? 22 : 13, isCounter ? 320 : 225, { x, y, color: isCounter ? '#ffd54f' : '#ffab40', life: 0.48, size: 3.4, drag: 2.4, g: 120, kind: 'spark' });
+    burst(isCounter ? 12 : 7, isCounter ? 260 : 180, { x, y, color: isCounter ? '#ffffff' : '#ff5252', life: 0.42, size: 2.8, drag: 2.6, g: 95, kind: 'spark' });
+    burst(view.calm ? 3 : (isCounter ? 10 : 5), isCounter ? 235 : 165, { x, y, color: isCounter ? '#ffd54f' : '#fff176', life: 0.56, size: isCounter ? 8.5 : 6.4, drag: 2.2, g: 80, kind: 'star' });
+
+    const label = isCounter ? 'COUNTER!' : (Math.random() > 0.5 ? 'POW!' : 'BAM!');
+    emit({
+      x: x + (Math.random() - 0.5) * 14,
+      y: y - 16,
+      vx: (Math.random() - 0.5) * 32,
+      vy: isCounter ? -82 : -68,
+      drag: 1.8,
+      size: isCounter ? 26 : 21,
+      life: isCounter ? 0.88 : 0.70,
+      color: isCounter ? '#ffd54f' : '#ffeb3b',
+      str: label,
+      kind: 'text'
+    });
+  }
+
+  /** Hilarious pink bubblegum splatter burst (24 glossy pink dot + chunk + shockwave particles!). */
+  function bubblePop(x, y) {
+    shake(5.5, 0.18);
+    flash('#ff80ab', 0.20, 0.14);
+    emit({ x, y, vx: 0, vy: 0, size: 14, grow: 230, width: 5.5, life: 0.30, color: '#ff4081', coreColor: '#fce4ec', kind: 'shockwave' });
+    const pinks = ['#ff80ab', '#ff4081', '#f48fb1', '#fce4ec', '#ec407a'];
+    const total = view.calm ? 10 : 24;
+    for (let i = 0; i < total; i++) {
+      const a = Math.random() * TAU;
+      const spd = 75 + Math.random() * 195;
+      emit({
+        x: x + (Math.random() - 0.5) * 14,
+        y: y + (Math.random() - 0.5) * 14,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 35,
+        g: 310,
+        drag: 1.5,
+        size: 3.4 + Math.random() * 3.8,
+        spin: (Math.random() - 0.5) * 14,
+        life: 0.50 + Math.random() * 0.36,
+        color: pinks[i % pinks.length],
+        kind: i % 2 === 0 ? 'dot' : 'chunk'
+      });
+    }
+  }
+
+  /** Celebratory upward gold/cyan star + spark fountain when earning a dugout buff! */
+  function buffSparkle(x, y) {
+    flash('#ffd54f', 0.16, 0.16);
+    emit({ x, y, vx: 0, vy: 0, size: 10, grow: 215, width: 4.8, life: 0.38, color: '#ffd54f', coreColor: '#80f5ff', kind: 'shockwave' });
+    const starCount = view.calm ? 5 : 14;
+    const sparkCount = view.calm ? 8 : 22;
+    for (let i = 0; i < starCount; i++) {
+      const a = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.15;
+      const spd = 135 + Math.random() * 175;
+      emit({
+        x: x + (Math.random() - 0.5) * 28,
+        y: y + (Math.random() - 0.5) * 10,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        g: 185,
+        drag: 1.1,
+        size: 5.5 + Math.random() * 4.0,
+        spin: (Math.random() - 0.5) * 10,
+        life: 0.65 + Math.random() * 0.45,
+        color: i % 2 === 0 ? '#ffd54f' : '#00e5ff',
+        kind: 'star'
+      });
+    }
+    for (let i = 0; i < sparkCount; i++) {
+      const a = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.35;
+      const spd = 155 + Math.random() * 210;
+      emit({
+        x: x + (Math.random() - 0.5) * 32,
+        y: y + (Math.random() - 0.5) * 12,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        g: 210,
+        drag: 1.4,
+        size: 2.6 + Math.random() * 1.8,
+        life: 0.55 + Math.random() * 0.38,
+        color: i % 3 === 0 ? '#fff59d' : (i % 3 === 1 ? '#00e5ff' : '#ffd54f'),
+        kind: 'spark'
+      });
+    }
+  }
+
   function clear() {
     parts = [];
     flashes = [];
@@ -803,6 +926,7 @@
     emit, burst, particles, clear,
     shake, zoomPulse, hitStop, isFrozen, flash, post, hasKind,
     setCamera, diveSpray, dotLock, laserThrow,
-    barrelImpact, solidImpact, fireworks
+    barrelImpact, solidImpact, fireworks,
+    hbpImpact, brawlPunch, bubblePop, buffSparkle
   };
 })(window);

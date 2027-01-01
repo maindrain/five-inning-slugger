@@ -1,8 +1,9 @@
 /* smoke.js — headless test for Five Inning Slugger sim. Run: node tests/smoke.js */
 "use strict";
 const D = require("../js/data.js");
+const ROSTER = require("../js/roster.js");
 const STATS = require("../js/stats.js");
-const { createGame, step, INNINGS } = require("../js/sim.js");
+const { createGame, step, INNINGS, getCurrentBatter, getCurrentPitcher, startDugoutGame } = require("../js/sim.js");
 const assert = require("assert");
 
 const DT = 1 / 60;
@@ -766,6 +767,292 @@ check("full 5-inning game with active Phase 2 pitching and fielding completes cl
               "K:", s.stats.pitchKs, "DOT:", s.stats.dots,
               "LOB:", s.stats.lob.join("/"), "fielded:", fielded,
               "t=" + t.toFixed(0) + "s");
+});
+
+/* --- Phase 3 new tests --- */
+
+check("GF_ROSTER loads/saves 9 batters + 3 pitchers, cycles customization, and computes finite mods", () => {
+  const r = ROSTER.reset();
+  assert.strictEqual(r.teamName, "SLUGGERS");
+  assert.strictEqual(r.lineup.length, 9);
+  assert.strictEqual(r.pitchers.length, 3);
+  assert.strictEqual(r.lineup[2].name, "Dingus Dingerson");
+
+  const pal0 = ROSTER.getTeamPalette(r);
+  assert.strictEqual(pal0.length, 4);
+  ROSTER.cycleTeamColor(r, 1);
+  assert.strictEqual(r.colorId, "teal");
+  const pal1 = ROSTER.getTeamPalette(r);
+  assert.notStrictEqual(pal1[0], pal0[0]);
+
+  ROSTER.cycleBatStyle(r, 1);
+  assert.strictEqual(r.batStyle, "maple_black");
+  const bat = ROSTER.getBatStyle(r);
+  assert.strictEqual(bat.id, "maple_black");
+  assert(bat.top && bat.mid && bat.bot && bat.grip);
+
+  const origHair = r.lineup[0].facialHair;
+  ROSTER.cyclePlayerField(r, 0, "facialHair", 1);
+  assert.notStrictEqual(r.lineup[0].facialHair, origHair);
+  ROSTER.cyclePlayerField(r, 0, "eyewear", 1);
+  ROSTER.cyclePlayerField(r, 0, "stance", 1);
+  ROSTER.cyclePlayerField(r, 0, "skin", 1);
+  ROSTER.cyclePlayerField(r, 0, "num", 1);
+  ROSTER.cyclePlayerField(r, 0, "name", 1);
+
+  ROSTER.adjustStat(r, 0, "power", 100);
+  assert.strictEqual(r.lineup[0].power, 99);
+  ROSTER.adjustStat(r, 0, "contact", -100);
+  assert.strictEqual(r.lineup[0].contact, 40);
+
+  ROSTER.save(r);
+  const reloaded = ROSTER.load();
+  assert.strictEqual(reloaded.colorId, "teal");
+  assert.strictEqual(reloaded.batStyle, "maple_black");
+  assert.strictEqual(reloaded.lineup[0].power, 99);
+  assert.strictEqual(reloaded.lineup[0].contact, 40);
+
+  const loMods = ROSTER.batterMods({ contact: 40, power: 40, eye: 40, speed: 40 });
+  const hiMods = ROSTER.batterMods({ contact: 99, power: 99, eye: 99, speed: 99 });
+  for (const k of ["pciMul", "evBonus", "hrBonus", "stealBonus", "chaseBonus"]) {
+    assert(Number.isFinite(loMods[k]) && Number.isFinite(hiMods[k]), "non-finite batterMod: " + k);
+    assert(hiMods[k] > loMods[k], "expected hiMod > loMod for " + k);
+  }
+  const pLo = ROSTER.pitcherMods({ velocity: 40, control: 40, stamina: 40 });
+  const pHi = ROSTER.pitcherMods({ velocity: 99, control: 99, stamina: 99 });
+  assert(Number.isFinite(pHi.mphBonus) && pHi.mphBonus > pLo.mphBonus);
+  assert(Number.isFinite(pHi.driftMul) && pHi.driftMul < pLo.driftMul);
+  assert(Number.isFinite(pHi.staminaMul) && pHi.staminaMul < pLo.staminaMul);
+
+  ROSTER.reset();
+});
+
+check("9-player lineup rotates cleanly across completed plate appearances and supports BP batterIdx", () => {
+  ROSTER.reset();
+  const s = createGame();
+  assert.strictEqual(s.lineupIdx, 0);
+  assert.strictEqual(getCurrentBatter(s).name, "Ricky Rockets");
+
+  // Force 10 consecutive walks (each completes a PA without ending the inning)
+  for (let pa = 0; pa < 10; pa++) {
+    assert.strictEqual(s.lineupIdx, pa % 9);
+    assert.strictEqual(s.currentBatter.name, s.roster.lineup[pa % 9].name);
+    for (let b = 0; b < 4; b++) {
+      s.phase = "idle";
+      step(s, {}, DT);
+      s.pitch.isStrike = false;
+      s.pitch.targetX = 1.25;
+      s.pitch.targetY = 0;
+      s.pitch.t = s.pitch.dur * (D.swing.strikeZone - 0.002);
+      let guard = 0;
+      while (s.phase === "pitch" && guard++ < 10) step(s, { swing: false }, DT);
+    }
+  }
+  assert.strictEqual(s.lineupIdx, 1, "after 10 PAs, lineup should wrap back to index 1");
+  assert.strictEqual(s.currentBatter.name, "Slick Rick");
+
+  // BP mode respects opts.batterIdx
+  const bp = createGame({ mode: "bp", batterIdx: 2 });
+  assert.strictEqual(bp.lineupIdx, 2);
+  assert.strictEqual(bp.currentBatter.name, "Dingus Dingerson");
+});
+
+check("HBP 1st pitch issues umpire warning + 1B; 2nd HBP launches brawl (win ejects CPU, loss swaps pitcher)", () => {
+  ROSTER.reset();
+
+  function throwBeanPitch(s) {
+    s.half = "bottom";
+    s.phase = "idle";
+    step(s, {}, DT); // enters pitchSelect
+    assert.strictEqual(s.phase, "pitchSelect");
+    step(s, { bean: true }, DT);
+    assert.strictEqual(s.phase, "pitchFight");
+    let guard = 0;
+    while (s.phase === "pitchFight" && guard++ < 120) step(s, {}, DT);
+    assert.strictEqual(s.phase, "pitchFlightCpu");
+    guard = 0;
+    while (s.phase === "pitchFlightCpu" && guard++ < 120) step(s, {}, DT);
+  }
+
+  // Case 1: 1st HBP warns & awards 1B; 2nd HBP -> Brawl -> Player dodges + counters & WINS (ejects CPU batter)
+  const s1 = createGame();
+  s1.events = [];
+  throwBeanPitch(s1);
+  assert.strictEqual(s1.hbpWarned, true, "1st HBP must set hbpWarned=true");
+  assert.strictEqual(s1.hbpCount, 1);
+  assert.strictEqual(s1.bases[1][0], true, "1st HBP must award CPU 1B");
+  assert(s1.events.some((e) => e.type === "hbp"));
+  assert(s1.events.some((e) => e.type === "umpire_warning"));
+
+  // 2nd HBP triggers brawl!
+  s1.events = [];
+  throwBeanPitch(s1);
+  assert.strictEqual(s1.phase, "brawl", "2nd HBP while warned must launch brawl");
+  assert(s1.brawl, "expected s.brawl state");
+  assert(s1.events.some((e) => e.type === "brawl_start"));
+
+  // Test duck dodge -> counter window -> KO CPU!
+  let dodged = false;
+  let countered = false;
+  let tick = 0;
+  let guard = 0;
+  while (s1.phase === "brawl" && guard++ < 900) {
+    tick++;
+    const b = s1.brawl;
+    const inp = { moveX: 0, duck: false, punchL: false, punchR: false };
+    if (b.cpuWindupT > 0 && b.cpuWindupT < 0.25) {
+      inp.duck = true;
+    } else if (b.counterWindowT > 0) {
+      dodged = true;
+      inp.punchR = (tick % 2 === 0);
+    } else if (b.cpuX - b.youX > 0.55) {
+      inp.moveX = 1;
+    } else if (countered && b.youCd <= 0 && b.cpuWindupT <= 0) {
+      inp.punchR = (tick % 3 === 0);
+    }
+    step(s1, inp, DT);
+    if (s1.events.some((e) => e.type === "brawl_hit" && e.target === "cpu" && e.counter)) {
+      countered = true;
+    }
+  }
+  assert.strictEqual(s1.brawl, null, "brawl should clear after resolution");
+  assert(s1.events.some((e) => e.type === "brawl_end" && e.winner === "you"), "expected player brawl win");
+  assert.strictEqual(s1.outs[1], 1, "winning brawl must eject CPU batter (+1 out)");
+  assert.strictEqual(s1.stats.brawlsWon, 1);
+  assert(dodged && countered, "expected duck dodge + counter punch during brawl");
+
+  // Case 2: Player loses brawl -> KO'd & swapped to reliever with fresh stamina + CPU takes 1B
+  const s2 = createGame();
+  s2.hbpWarned = true;
+  s2.pitcherStamina = 0.45;
+  assert.strictEqual(s2.pitcherIdx, 0);
+  assert.strictEqual(getCurrentPitcher(s2).name, "Ace Maverick");
+  s2.events = [];
+  throwBeanPitch(s2);
+  assert.strictEqual(s2.phase, "brawl");
+
+  // Stand still without punching or ducking -> CPU KOs player
+  guard = 0;
+  while (s2.phase === "brawl" && guard++ < 1200) {
+    step(s2, {}, DT);
+  }
+  assert.strictEqual(s2.brawl, null);
+  assert(s2.events.some((e) => e.type === "brawl_end" && e.winner === "cpu"), "expected CPU brawl win");
+  assert.strictEqual(s2.pitcherIdx, 1, "losing brawl must swap to next pitcher");
+  assert.strictEqual(s2.currentPitcher.name, "Slider Sam");
+  assert.strictEqual(s2.pitcherStamina, 1.0, "new reliever must have fresh 1.0 stamina");
+  assert.strictEqual(s2.bases[1][0], true, "CPU batter must take 1B after winning brawl");
+  assert.strictEqual(s2.stats.brawlsLost, 1);
+});
+
+check("all 3 Dugout Minigames (bottle_flip, bubblegum, wheel) resolve cleanly and apply buffs without NaNs", () => {
+  ROSTER.reset();
+
+  // 1. Transition bottom of inning 1 -> top of inning 2 auto-launches bottle_flip
+  const s = createGame();
+  s.inning = 1;
+  s.half = "bottom";
+  s.outs[1] = 3;
+  s.phase = "halfEnd";
+  s.halfEndT = 0.01;
+  step(s, {}, DT);
+  assert.strictEqual(s.inning, 2);
+  assert.strictEqual(s.half, "top");
+  assert.strictEqual(s.phase, "dugoutGame");
+  assert.strictEqual(s.dugoutGame.kind, "bottle_flip");
+
+  // Wait until meter enters sweet spot [0.40..0.62], then tap swing
+  let guard = 0;
+  while (s.phase === "dugoutGame" && s.dugoutGame.stage === "ready" &&
+         !(s.dugoutGame.meter >= 0.44 && s.dugoutGame.meter <= 0.58) && guard++ < 120) {
+    step(s, { swing: false }, DT);
+  }
+  step(s, { swing: true }, DT);
+  assert.strictEqual(s.dugoutGame.stage, "active");
+  assert.strictEqual(s.dugoutGame.won, true);
+  guard = 0;
+  while (s.phase === "dugoutGame" && guard++ < 240) step(s, { swing: false }, DT);
+  assert.strictEqual(s.phase, "idle");
+  assert(s.activeBuff && s.activeBuff.id === "barrel_boost", "expected barrel_boost from bottle flip");
+  assert.strictEqual(s.stats.dugoutWins, 1);
+
+  // Verify barrel_boost applies during batting without NaN
+  step(s, {}, DT);
+  s.pitch.isStrike = true;
+  s.pitch.targetX = 0;
+  s.pitch.targetY = 0;
+  s.pitch.t = s.pitch.dur * (D.swing.strikeZone - 0.005);
+  step(s, { swing: true, swingType: "contact", pciX: 0, pciY: 0 }, DT);
+  while (s.phase === "pitch") step(s, { swing: false, pciX: 0, pciY: 0 }, DT);
+  assert(s.lastResult && Number.isFinite(s.lastResult.exitVelo));
+
+  // 2. Bubblegum: win (release in 0.70..0.96) + pop (>0.97)
+  const sb = createGame();
+  startDugoutGame(sb, "bubblegum");
+  assert.strictEqual(sb.phase, "dugoutGame");
+  guard = 0;
+  while (sb.phase === "dugoutGame" && sb.dugoutGame.bubbleSize < 0.82 && guard++ < 180) {
+    step(sb, { hold: true }, DT);
+  }
+  step(sb, { hold: false }, DT);
+  assert.strictEqual(sb.dugoutGame.won, true);
+  guard = 0;
+  while (sb.phase === "dugoutGame" && guard++ < 120) step(sb, { hold: false }, DT);
+  assert(sb.activeBuff && sb.activeBuff.id === "power_boost", "expected power_boost from bubblegum");
+
+  // Bubblegum pop
+  const spop = createGame();
+  startDugoutGame(spop, "bubblegum");
+  spop.events = [];
+  guard = 0;
+  while (spop.phase === "dugoutGame" && !spop.dugoutGame.popped && guard++ < 240) {
+    step(spop, { hold: true }, DT);
+  }
+  assert.strictEqual(spop.dugoutGame.popped, true);
+  assert(spop.events.some((e) => e.type === "dugout_pop"));
+  guard = 0;
+  while (spop.phase === "dugoutGame" && guard++ < 120) step(spop, { hold: false }, DT);
+  assert.strictEqual(spop.activeBuff, null, "popped bubble must not grant buff");
+
+  // 3. Wheel of Fate: spin and always award landed buff
+  const sw = createGame();
+  startDugoutGame(sw, "wheel");
+  step(sw, { swing: true }, DT);
+  assert.strictEqual(sw.dugoutGame.stage, "active");
+  guard = 0;
+  while (sw.phase === "dugoutGame" && guard++ < 300) step(sw, { swing: false }, DT);
+  assert.strictEqual(sw.phase, "idle");
+  assert(sw.activeBuff && D.dugout.buffs[sw.activeBuff.id], "expected valid buff from wheel");
+
+  // 4. Control boost applies in pitchFight without NaN
+  const sc = createGame();
+  sc.half = "bottom";
+  sc.activeBuff = Object.assign({}, D.dugout.buffs.control_boost);
+  step(sc, {}, DT);
+  step(sc, { aimX: 0, aimY: 0, swing: true }, DT);
+  assert.strictEqual(sc.phase, "pitchFight");
+  assert(sc.pitchFight.controlMul < 1.0, "control_boost must reduce controlMul");
+  while (sc.phase === "pitchFight") step(sc, { aimX: 0, aimY: 0 }, DT);
+  assert(Number.isFinite(sc.cpuPitch.finalX) && Number.isFinite(sc.cpuPitch.finalY));
+});
+
+check("GF_STATS records Phase 3 hbps, brawlsWon, brawlsLost, and dugoutWins", () => {
+  STATS.reset();
+  STATS.recordPlay({ type: "hbp", warned: false, count: 1 }, "game");
+  STATS.recordPlay({ type: "hbp", warned: true, count: 2 }, "game");
+  STATS.recordPlay({ type: "brawl_end", winner: "you" }, "game");
+  STATS.recordPlay({ type: "brawl_end", winner: "cpu" }, "game");
+  STATS.recordPlay({ type: "dugout_result", kind: "bottle_flip", won: true }, "game");
+  STATS.recordPlay({ type: "dugout_result", kind: "bubblegum", won: false }, "game");
+  // BP mode must ignore Phase 3 game-only stats
+  STATS.recordPlay({ type: "brawl_end", winner: "you" }, "bp");
+
+  const st = STATS.load();
+  assert.strictEqual(st.hbps, 2);
+  assert.strictEqual(st.brawlsWon, 1);
+  assert.strictEqual(st.brawlsLost, 1);
+  assert.strictEqual(st.dugoutWins, 1);
+  STATS.reset();
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -35,7 +35,11 @@
     doublePlays: 0,
     stolenBases: 0,
     buntHits: 0,
-    sacFlies: 0
+    sacFlies: 0,
+    brawlsWon: 0,
+    brawlsLost: 0,
+    hbps: 0,
+    dugoutWins: 0
   };
 
   let memoryStore = null;
@@ -244,6 +248,35 @@
         st.sacFlies++;
         const runs = Number(ev.runs) || 0;
         if (runs > 0) st.rbis += runs;
+        return save(st);
+      }
+      return st;
+    }
+
+    if (ev.type === "hbp") {
+      if (!isBP) {
+        st.hbps++;
+        return save(st);
+      }
+      return st;
+    }
+
+    if (ev.type === "brawl_end") {
+      if (!isBP) {
+        if (ev.winner === "you" || ev.winner === "player") {
+          st.brawlsWon++;
+          return save(st);
+        } else if (ev.winner === "cpu") {
+          st.brawlsLost++;
+          return save(st);
+        }
+      }
+      return st;
+    }
+
+    if (ev.type === "dugout_result") {
+      if (!isBP && ev.won) {
+        st.dugoutWins++;
         return save(st);
       }
       return st;
