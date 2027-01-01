@@ -25,7 +25,23 @@
   // Camera juice state
   const camShake = { mag: 0, t: 0, dur: 0 };
   const camZoom = { peak: 1, t: 0, dur: 0, cx: 480, cy: 462 };
+  const camFollow = {
+    zoom: 1, focusX: 480, focusY: 300,
+    targetZoom: 1, targetX: 480, targetY: 300,
+    rate: 10
+  };
   let freezeT = 0;
+
+  /**
+   * Smoothly eases the world camera zoom & focus point (e.g. 0.3s snap-zoom
+   * pull-back to the outfield during fieldPlay). Respects prefers-reduced-motion.
+   */
+  function setCamera(zoom, focusX, focusY, rate) {
+    camFollow.targetZoom = clamp(zoom !== undefined ? zoom : 1, 0.72, 1.25);
+    camFollow.targetX = focusX !== undefined ? focusX : 480;
+    camFollow.targetY = focusY !== undefined ? focusY : 300;
+    camFollow.rate = rate !== undefined ? Math.max(0.5, rate) : 10;
+  }
 
   /** Triggers a decaying camera shake (suppressed under prefers-reduced-motion). */
   function shake(mag, dur) {
@@ -115,6 +131,22 @@
       camZoom.t = 0;
     }
 
+    // Step smooth camera follow / snap-zoom
+    if (view.calm) {
+      // Under prefers-reduced-motion, snap cleanly without sweeping motion
+      camFollow.zoom = lerp(1, camFollow.targetZoom, 0.75);
+      camFollow.focusX = camFollow.targetX;
+      camFollow.focusY = camFollow.targetY;
+    } else {
+      const ck = 1 - Math.exp(-camFollow.rate * rawDt);
+      camFollow.zoom += (camFollow.targetZoom - camFollow.zoom) * ck;
+      camFollow.focusX += (camFollow.targetX - camFollow.focusX) * ck;
+      camFollow.focusY += (camFollow.targetY - camFollow.focusY) * ck;
+      if (Math.abs(camFollow.zoom - camFollow.targetZoom) < 0.0005) camFollow.zoom = camFollow.targetZoom;
+      if (Math.abs(camFollow.focusX - camFollow.targetX) < 0.08) camFollow.focusX = camFollow.targetX;
+      if (Math.abs(camFollow.focusY - camFollow.targetY) < 0.08) camFollow.focusY = camFollow.targetY;
+    }
+
     // Step screen flashes
     for (let i = flashes.length - 1; i >= 0; i--) {
       flashes[i].t -= rawDt;
@@ -125,9 +157,18 @@
     view.w = pw / view.k; view.h = ph / view.k;
     view.x = (vw - view.w) / 2; view.y = (vh - view.h) / 2;
     view.shakeX = sx; view.shakeY = sy; view.zoom = zoom;
+    view.camZoom = camFollow.zoom;
+    view.camX = camFollow.focusX;
+    view.camY = camFollow.focusY;
 
-    // Apply base stage transform + zoom around anchor + shake
+    // Apply base stage transform + smooth follow camera + impact zoom pulse + shake
     ctx.setTransform(view.k, 0, 0, view.k, -view.x * view.k, -view.y * view.k);
+    const stageCx = vw * 0.5, stageCy = vh * 0.5;
+    if (Math.abs(camFollow.zoom - 1) > 0.0004 || Math.abs(camFollow.focusX - stageCx) > 0.05 || Math.abs(camFollow.focusY - stageCy) > 0.05) {
+      ctx.translate(stageCx, stageCy);
+      ctx.scale(camFollow.zoom, camFollow.zoom);
+      ctx.translate(-camFollow.focusX, -camFollow.focusY);
+    }
     if (zoom !== 1) {
       ctx.translate(camZoom.cx, camZoom.cy);
       ctx.scale(zoom, zoom);
@@ -660,12 +701,222 @@
     }
   }
 
+  /** Bursts 18 dirt/clay & grass-blade chunks + dust smoke puff along a diving fielder's slide vector. */
+  function diveSpray(x, y, dx, dy) {
+    const mag = Math.hypot(dx || 0, dy || 0) || 1;
+    const nx = (dx !== undefined && mag > 0.001) ? (dx / mag) : 1;
+    const ny = (dy !== undefined && mag > 0.001) ? (dy / mag) : 0;
+    const chunkColors = ['#b97c46', '#9e6231', '#d69b64', '#43a047', '#66bb6a', '#2e7d32'];
+    const count = view.calm ? 7 : 18;
+
+    shake(3.5, 0.14);
+    for (let i = 0; i < count; i++) {
+      const spread = (Math.random() - 0.5) * 1.45;
+      const baseA = Math.atan2(-ny, -nx) + spread;
+      const spd = 65 + Math.random() * 145;
+      emit({
+        x: x + (Math.random() - 0.5) * 10,
+        y: y + (Math.random() - 0.5) * 6,
+        vx: Math.cos(baseA) * spd + nx * 24,
+        vy: Math.sin(baseA) * spd * 0.65 - 45 - Math.random() * 65,
+        g: 360,
+        drag: 1.6,
+        size: 2.4 + Math.random() * 2.5,
+        spin: (Math.random() - 0.5) * 16,
+        life: 0.36 + Math.random() * 0.28,
+        color: chunkColors[i % chunkColors.length],
+        kind: 'chunk'
+      });
+    }
+
+    const smokeCount = view.calm ? 3 : 7;
+    for (let s = 0; s < smokeCount; s++) {
+      const back = s * 4.5;
+      emit({
+        x: x - nx * back + (Math.random() - 0.5) * 8,
+        y: y - ny * back * 0.5 + (Math.random() - 0.5) * 5,
+        vx: -nx * (18 + Math.random() * 34) + (Math.random() - 0.5) * 20,
+        vy: -14 - Math.random() * 26,
+        drag: 2.2,
+        grow: 18,
+        size: 5 + Math.random() * 4.5,
+        alpha: 0.36,
+        life: 0.38 + Math.random() * 0.22,
+        color: s % 2 === 0 ? '#d7b48a' : '#c69968',
+        kind: 'smoke'
+      });
+    }
+  }
+
+  /** Crisp golden-cyan crosshair flash + star sparks when player nails a DOT painted corner pitch. */
+  function dotLock(x, y) {
+    flash('#ffd54f', 0.13, 0.11);
+    emit({ x, y, vx: 0, vy: 0, size: 6, grow: 155, width: 4.5, life: 0.28, color: '#ffd54f', coreColor: '#ffffff', kind: 'shockwave' });
+    emit({ x, y, vx: 0, vy: 0, size: 22, grow: -42, width: 2.8, life: 0.24, color: '#00e5ff', kind: 'ring' });
+    // 4 crisp crosshair spark spikes
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (let i = 0; i < dirs.length; i++) {
+      emit({
+        x: x + dirs[i][0] * 4,
+        y: y + dirs[i][1] * 4,
+        vx: dirs[i][0] * 175,
+        vy: dirs[i][1] * 175,
+        drag: 5.5,
+        size: 3.2,
+        life: 0.24,
+        color: i % 2 === 0 ? '#ffd54f' : '#00e5ff',
+        kind: 'spark'
+      });
+    }
+    burst(view.calm ? 3 : 8, 140, { x, y, color: '#ffd54f', life: 0.42, size: 6.2, drag: 3.2, kind: 'star' });
+    burst(view.calm ? 3 : 6, 125, { x, y, color: '#00e5ff', life: 0.36, size: 5.0, drag: 3.4, kind: 'star' });
+  }
+
+  /** Bright white-gold spark burst when releasing a LASER throw. */
+  function laserThrow(x, y) {
+    shake(4.5, 0.15);
+    flash('#fff9c4', 0.15, 0.11);
+    emit({ x, y, vx: 0, vy: 0, size: 8, grow: 195, width: 5, life: 0.28, color: '#ffd54f', coreColor: '#ffffff', kind: 'shockwave' });
+    burst(14, 240, { x, y, color: '#ffffff', life: 0.36, size: 3.0, drag: 3.0, kind: 'spark' });
+    burst(12, 210, { x, y, color: '#ffd54f', life: 0.40, size: 2.8, drag: 2.6, kind: 'spark' });
+    burst(view.calm ? 2 : 6, 150, { x, y, color: '#fff59d', life: 0.42, size: 6.0, drag: 2.8, kind: 'star' });
+  }
+
+  /** Sharp red/orange impact ring + shock sparks + camera shake on a Hit-By-Pitch! */
+  function hbpImpact(x, y) {
+    shake(11, 0.30);
+    zoomPulse(1.045, 0.25, x, y);
+    hitStop(0.055);
+    flash('#ff3b30', 0.26, 0.18);
+    flash('#ff9100', 0.14, 0.14);
+    emit({ x, y, vx: 0, vy: 0, size: 10, grow: 265, width: 6.5, life: 0.34, color: '#ff3b30', coreColor: '#ffab40', kind: 'shockwave' });
+    emit({ x, y, vx: 0, vy: 0, size: 6, grow: 185, width: 4.5, life: 0.26, color: '#ff9100', kind: 'ring' });
+    burst(18, 290, { x, y, color: '#ff5252', life: 0.44, size: 3.4, drag: 2.6, g: 135, kind: 'spark' });
+    burst(14, 245, { x, y, color: '#ff9100', life: 0.40, size: 2.8, drag: 2.4, g: 110, kind: 'spark' });
+    burst(view.calm ? 2 : 5, 165, { x, y, color: '#ffd54f', life: 0.38, size: 6.2, drag: 2.5, kind: 'star' });
+  }
+
+  /** Comic brawl punch burst: stars + sparks + shockwave + floating POW!/BAM!/COUNTER! text + strong shake & gold flash on counter. */
+  function brawlPunch(x, y, counter) {
+    const isCounter = Boolean(counter);
+    shake(isCounter ? 15 : 7.5, isCounter ? 0.36 : 0.20);
+    if (isCounter) {
+      zoomPulse(1.06, 0.28, x, y);
+      hitStop(0.075);
+      flash('#ffd54f', 0.36, 0.22);
+      flash('#ffffff', 0.18, 0.12);
+    } else {
+      hitStop(0.035);
+      flash('#ff8a65', 0.16, 0.12);
+    }
+
+    emit({
+      x, y, vx: 0, vy: 0,
+      size: 10, grow: isCounter ? 310 : 210, width: isCounter ? 7 : 5, life: isCounter ? 0.38 : 0.28,
+      color: isCounter ? '#ffd54f' : '#ff7043', coreColor: '#ffffff', kind: 'shockwave'
+    });
+    if (isCounter) {
+      emit({ x, y, vx: 0, vy: 0, size: 8, grow: 225, width: 4.5, life: 0.32, color: '#00e5ff', coreColor: '#e0f7fa', kind: 'shockwave' });
+    }
+
+    burst(isCounter ? 22 : 13, isCounter ? 320 : 225, { x, y, color: isCounter ? '#ffd54f' : '#ffab40', life: 0.48, size: 3.4, drag: 2.4, g: 120, kind: 'spark' });
+    burst(isCounter ? 12 : 7, isCounter ? 260 : 180, { x, y, color: isCounter ? '#ffffff' : '#ff5252', life: 0.42, size: 2.8, drag: 2.6, g: 95, kind: 'spark' });
+    burst(view.calm ? 3 : (isCounter ? 10 : 5), isCounter ? 235 : 165, { x, y, color: isCounter ? '#ffd54f' : '#fff176', life: 0.56, size: isCounter ? 8.5 : 6.4, drag: 2.2, g: 80, kind: 'star' });
+
+    const label = isCounter ? 'COUNTER!' : (Math.random() > 0.5 ? 'POW!' : 'BAM!');
+    emit({
+      x: x + (Math.random() - 0.5) * 14,
+      y: y - 16,
+      vx: (Math.random() - 0.5) * 32,
+      vy: isCounter ? -82 : -68,
+      drag: 1.8,
+      size: isCounter ? 26 : 21,
+      life: isCounter ? 0.88 : 0.70,
+      color: isCounter ? '#ffd54f' : '#ffeb3b',
+      str: label,
+      kind: 'text'
+    });
+  }
+
+  /** Hilarious pink bubblegum splatter burst (24 glossy pink dot + chunk + shockwave particles!). */
+  function bubblePop(x, y) {
+    shake(5.5, 0.18);
+    flash('#ff80ab', 0.20, 0.14);
+    emit({ x, y, vx: 0, vy: 0, size: 14, grow: 230, width: 5.5, life: 0.30, color: '#ff4081', coreColor: '#fce4ec', kind: 'shockwave' });
+    const pinks = ['#ff80ab', '#ff4081', '#f48fb1', '#fce4ec', '#ec407a'];
+    const total = view.calm ? 10 : 24;
+    for (let i = 0; i < total; i++) {
+      const a = Math.random() * TAU;
+      const spd = 75 + Math.random() * 195;
+      emit({
+        x: x + (Math.random() - 0.5) * 14,
+        y: y + (Math.random() - 0.5) * 14,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 35,
+        g: 310,
+        drag: 1.5,
+        size: 3.4 + Math.random() * 3.8,
+        spin: (Math.random() - 0.5) * 14,
+        life: 0.50 + Math.random() * 0.36,
+        color: pinks[i % pinks.length],
+        kind: i % 2 === 0 ? 'dot' : 'chunk'
+      });
+    }
+  }
+
+  /** Celebratory upward gold/cyan star + spark fountain when earning a dugout buff! */
+  function buffSparkle(x, y) {
+    flash('#ffd54f', 0.16, 0.16);
+    emit({ x, y, vx: 0, vy: 0, size: 10, grow: 215, width: 4.8, life: 0.38, color: '#ffd54f', coreColor: '#80f5ff', kind: 'shockwave' });
+    const starCount = view.calm ? 5 : 14;
+    const sparkCount = view.calm ? 8 : 22;
+    for (let i = 0; i < starCount; i++) {
+      const a = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.15;
+      const spd = 135 + Math.random() * 175;
+      emit({
+        x: x + (Math.random() - 0.5) * 28,
+        y: y + (Math.random() - 0.5) * 10,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        g: 185,
+        drag: 1.1,
+        size: 5.5 + Math.random() * 4.0,
+        spin: (Math.random() - 0.5) * 10,
+        life: 0.65 + Math.random() * 0.45,
+        color: i % 2 === 0 ? '#ffd54f' : '#00e5ff',
+        kind: 'star'
+      });
+    }
+    for (let i = 0; i < sparkCount; i++) {
+      const a = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.35;
+      const spd = 155 + Math.random() * 210;
+      emit({
+        x: x + (Math.random() - 0.5) * 32,
+        y: y + (Math.random() - 0.5) * 12,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        g: 210,
+        drag: 1.4,
+        size: 2.6 + Math.random() * 1.8,
+        life: 0.55 + Math.random() * 0.38,
+        color: i % 3 === 0 ? '#fff59d' : (i % 3 === 1 ? '#00e5ff' : '#ffd54f'),
+        kind: 'spark'
+      });
+    }
+  }
+
   function clear() {
     parts = [];
     flashes = [];
     scheduled = [];
     camShake.t = 0;
     camZoom.t = 0;
+    camFollow.zoom = 1;
+    camFollow.focusX = 480;
+    camFollow.focusY = 300;
+    camFollow.targetZoom = 1;
+    camFollow.targetX = 480;
+    camFollow.targetY = 300;
     freezeT = 0;
   }
 
@@ -674,6 +925,8 @@
     glow, shadow, ink, poly, disc, box, fade, text, bar, vignette,
     emit, burst, particles, clear,
     shake, zoomPulse, hitStop, isFrozen, flash, post, hasKind,
-    barrelImpact, solidImpact, fireworks
+    setCamera, diveSpray, dotLock, laserThrow,
+    barrelImpact, solidImpact, fireworks,
+    hbpImpact, brawlPunch, bubblePop, buffSparkle
   };
 })(window);

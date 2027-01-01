@@ -28,7 +28,18 @@
     bpPitches: 0,
     bpHits: 0,
     bpHrs: 0,
-    bpBarrels: 0
+    bpBarrels: 0,
+    pitchKs: 0,
+    dots: 0,
+    divingCatches: 0,
+    doublePlays: 0,
+    stolenBases: 0,
+    buntHits: 0,
+    sacFlies: 0,
+    brawlsWon: 0,
+    brawlsLost: 0,
+    hbps: 0,
+    dugoutWins: 0
   };
 
   let memoryStore = null;
@@ -131,6 +142,10 @@
         return save(st);
       }
 
+      if (ev.sacFly) {
+        return save(st);
+      }
+
       st.ab++;
       if (isBarrel) st.barrels++;
       if (adv >= 1) {
@@ -145,6 +160,7 @@
     }
 
     if (ev.type === "whiff" || ev.type === "called_strike") {
+      if (ev.team !== undefined && ev.team !== 0) return st;
       if (!isBP && ev.strikeout) {
         st.ab++;
         st.strikeouts++;
@@ -154,10 +170,113 @@
     }
 
     if (ev.type === "walk") {
+      if (ev.team !== undefined && ev.team !== 0) return st;
       if (!isBP) {
         st.walks++;
         const runs = Number(ev.runs) || 0;
         if (runs > 0) st.rbis += runs;
+        return save(st);
+      }
+      return st;
+    }
+
+    if (ev.type === "pitch_lock") {
+      if (!isBP && ev.accuracy === "dot") {
+        st.dots++;
+        return save(st);
+      }
+      return st;
+    }
+
+    if (ev.type === "field_result") {
+      if (!isBP) {
+        let changed = false;
+        if (ev.outcome === "cpu_k") {
+          st.pitchKs++;
+          changed = true;
+        }
+        if (ev.diving) {
+          st.divingCatches++;
+          changed = true;
+        }
+        if (changed) return save(st);
+      }
+      return st;
+    }
+
+    if (ev.type === "double_play") {
+      if (!isBP && (ev.team === undefined || ev.team === 0)) {
+        st.doublePlays++;
+        return save(st);
+      }
+      return st;
+    }
+
+    if (ev.type === "steal_result") {
+      if (!isBP && ev.safe) {
+        st.stolenBases++;
+        return save(st);
+      }
+      return st;
+    }
+
+    if (ev.type === "bunt_contact") {
+      if (ev.team !== undefined && ev.team !== 0) return st;
+      const adv = Number(ev.adv) || 0;
+      const runs = Number(ev.runs) || 0;
+      if (isBP) {
+        if (adv >= 1) {
+          st.bpHits++;
+          return save(st);
+        }
+        return st;
+      }
+      if (adv >= 1) {
+        st.buntHits++;
+        st.ab++;
+        st.hits++;
+        st.singles++;
+      } else if (!ev.sac) {
+        st.ab++;
+      }
+      if (runs > 0) st.rbis += runs;
+      return save(st);
+    }
+
+    if (ev.type === "sac_fly") {
+      if (!isBP) {
+        st.sacFlies++;
+        const runs = Number(ev.runs) || 0;
+        if (runs > 0) st.rbis += runs;
+        return save(st);
+      }
+      return st;
+    }
+
+    if (ev.type === "hbp") {
+      if (!isBP) {
+        st.hbps++;
+        return save(st);
+      }
+      return st;
+    }
+
+    if (ev.type === "brawl_end") {
+      if (!isBP) {
+        if (ev.winner === "you" || ev.winner === "player") {
+          st.brawlsWon++;
+          return save(st);
+        } else if (ev.winner === "cpu") {
+          st.brawlsLost++;
+          return save(st);
+        }
+      }
+      return st;
+    }
+
+    if (ev.type === "dugout_result") {
+      if (!isBP && ev.won) {
+        st.dugoutWins++;
         return save(st);
       }
       return st;

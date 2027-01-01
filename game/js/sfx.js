@@ -732,6 +732,335 @@
     }
   }
 
+  // Bright 3-note stadium chime for diving WEB GEM snags
+  function playWebGemChime(start) {
+    const notes = [659.25, 783.99, 1046.50]; // E5 -> G5 -> C6
+    for (let i = 0; i < notes.length; i++) {
+      const t = start + i * 0.075;
+      const isLast = i === notes.length - 1;
+      playTone({
+        start: t,
+        dur: isLast ? 0.36 : 0.13,
+        type: "triangle",
+        freq: notes[i],
+        freqEnd: notes[i] * 1.004,
+        gain: isLast ? 0.18 : 0.15,
+        attack: 0.003
+      });
+      playTone({
+        start: t,
+        dur: isLast ? 0.32 : 0.11,
+        type: "sine",
+        freq: notes[i] * 2,
+        gain: isLast ? 0.08 : 0.06,
+        attack: 0.003
+      });
+      playOrganNote(notes[i], t, isLast ? 0.34 : 0.10, isLast ? 0.13 : 0.10, {
+        lpFreq: 3800,
+        noClick: i > 0
+      });
+    }
+  }
+
+  // Quick 4-note triumphant ballpark organ sting for twin-killing double plays
+  function playDoublePlaySting(start) {
+    const notes = [
+      { f: 523.25, t: 0.00, d: 0.085 }, // C5
+      { f: 659.25, t: 0.085, d: 0.085 }, // E5
+      { f: 783.99, t: 0.17, d: 0.085 }, // G5
+      { f: 1046.50, t: 0.26, d: 0.34 }  // C6!
+    ];
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      playOrganNote(n.f, start + n.t, n.d, i === 3 ? 0.18 : 0.15, {
+        brass: i === 3
+      });
+    }
+    playOrganNote(783.99, start + 0.26, 0.34, 0.10, { noClick: true });
+    playOrganNote(659.25, start + 0.26, 0.34, 0.08, { noClick: true });
+  }
+
+  // --- Phase 3 Composite Instruments (HBP, Brawls, Dugout Minigames) ---
+
+  // Angry shocked crowd gasp followed by a low-mid stadium "BOOOOO!" rumble
+  function playCrowdGaspBoo(start) {
+    // 1. Shocked collective crowd gasp
+    playNoiseBurst({
+      start: start,
+      dur: 0.22,
+      filterType: "bandpass",
+      freq: 1150,
+      freqMid: 1850,
+      freqEnd: 740,
+      midRatio: 0.38,
+      q: 1.6,
+      gain: 0.22,
+      attack: 0.022,
+      linearDecay: true,
+      pink: true
+    });
+
+    // 2. Angry "BOOOOO!" vocal-formant low rumble
+    playNoiseBurst({
+      start: start + 0.09,
+      dur: 0.96,
+      filterType: "bandpass",
+      freq: 330,
+      freqMid: 295,
+      freqEnd: 245,
+      midRatio: 0.45,
+      q: 2.8,
+      gain: 0.27,
+      attack: 0.11,
+      hold: 0.26,
+      linearDecay: true,
+      pink: true
+    });
+
+    // 3. Angry nasal mid-formant boo overtone
+    playNoiseBurst({
+      start: start + 0.10,
+      dur: 0.88,
+      filterType: "bandpass",
+      freq: 640,
+      freqMid: 560,
+      freqEnd: 460,
+      midRatio: 0.45,
+      q: 2.3,
+      gain: 0.16,
+      attack: 0.10,
+      hold: 0.22,
+      linearDecay: true,
+      pink: true
+    });
+
+    // 4. Restless angry stadium murmur wash
+    playNoiseBurst({
+      start: start + 0.08,
+      dur: 0.92,
+      filterType: "bandpass",
+      freq: 1020,
+      freqEnd: 620,
+      q: 1.0,
+      gain: 0.11,
+      attack: 0.12,
+      linearDecay: true,
+      pink: true
+    });
+  }
+
+  // Metallic inharmonic FM/additive boxing ring bell ping ("DING!")
+  function playBoxingBell(start, dur, vol) {
+    if (!ctx || !sfxBus) return;
+    const d = Math.max(0.18, dur || 0.55);
+    const v = vol != null ? vol : 0.30;
+    const baseFreq = 920 * randRange(0.992, 1.008);
+
+    // 1. Metallic FM clang core (carrier modulated by inharmonic 2.76x ratio)
+    const carrier = ctx.createOscillator();
+    const mod = ctx.createOscillator();
+    const modGain = ctx.createGain();
+    const env = ctx.createGain();
+
+    carrier.type = "sine";
+    carrier.frequency.setValueAtTime(baseFreq, start);
+    mod.type = "sine";
+    mod.frequency.setValueAtTime(baseFreq * 2.76, start);
+
+    modGain.gain.setValueAtTime(baseFreq * 1.45, start);
+    modGain.gain.exponentialRampToValueAtTime(Math.max(12, baseFreq * 0.08), start + Math.min(0.18, d * 0.45));
+    modGain.gain.exponentialRampToValueAtTime(1.0, start + d);
+
+    env.gain.setValueAtTime(0.0001, start);
+    env.gain.linearRampToValueAtTime(v, start + 0.002);
+    env.gain.exponentialRampToValueAtTime(0.0001, start + d);
+
+    mod.connect(modGain);
+    modGain.connect(carrier.frequency);
+    carrier.connect(env);
+    env.connect(sfxBus);
+
+    const nodes = [carrier, mod, modGain, env];
+    bindAutoCleanup(carrier, nodes);
+
+    const stopAt = start + d + 0.02;
+    mod.start(start);
+    carrier.start(start);
+    mod.stop(stopAt);
+    carrier.stop(stopAt);
+
+    // 2. Additive inharmonic brass-bell partials
+    const partials = [
+      { ratio: 1.515, amp: 0.42, durMul: 0.72 },
+      { ratio: 2.025, amp: 0.34, durMul: 0.62 },
+      { ratio: 3.410, amp: 0.22, durMul: 0.42 },
+      { ratio: 4.185, amp: 0.14, durMul: 0.28 }
+    ];
+    for (let i = 0; i < partials.length; i++) {
+      const p = partials[i];
+      playTone({
+        start: start,
+        dur: Math.max(0.06, d * p.durMul),
+        type: "sine",
+        freq: baseFreq * p.ratio,
+        freqEnd: baseFreq * p.ratio * 0.998,
+        gain: v * p.amp,
+        attack: 0.001
+      });
+    }
+
+    // 3. Sharp brass striker clink transient
+    playNoiseBurst({
+      start: start,
+      dur: 0.016,
+      filterType: "bandpass",
+      freq: 4200,
+      q: 4.8,
+      gain: v * 0.55,
+      attack: 0.001
+    });
+  }
+
+  // Comic electric KO star chime for thunderous counter-punches
+  function playCounterStarChime(start) {
+    const stars = [1318.51, 1760.00, 2093.00, 2637.02]; // E6, A6, C7, E7
+    for (let i = 0; i < stars.length; i++) {
+      const t = start + i * 0.024;
+      playTone({
+        start: t,
+        dur: 0.26 - i * 0.02,
+        type: i % 2 === 0 ? "triangle" : "sine",
+        freq: stars[i],
+        freqEnd: stars[i] * 1.015,
+        detune: i % 2 === 0 ? -6 : 6,
+        gain: 0.13 - i * 0.015,
+        attack: 0.002
+      });
+    }
+    playNoiseBurst({
+      start: start + 0.01,
+      dur: 0.20,
+      filterType: "bandpass",
+      freq: 4600,
+      freqEnd: 6600,
+      q: 2.5,
+      gain: 0.085,
+      attack: 0.008
+    });
+  }
+
+  // Punchy short victory organ riff for winning a mound brawl
+  function playBrawlVictoryOrgan(start) {
+    const notes = [
+      { f: 523.25, t: 0.00, d: 0.095 }, // C5
+      { f: 659.25, t: 0.095, d: 0.095 }, // E5
+      { f: 783.99, t: 0.19, d: 0.11 }, // G5
+      { f: 1046.50, t: 0.31, d: 0.42 }  // C6!
+    ];
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      playOrganNote(n.f, start + n.t, n.d, i === 3 ? 0.19 : 0.16, {
+        brass: i === 3
+      });
+    }
+    playOrganNote(523.25, start + 0.31, 0.42, 0.10, { noClick: true });
+    playOrganNote(659.25, start + 0.31, 0.42, 0.09, { noClick: true });
+    playOrganNote(783.99, start + 0.31, 0.42, 0.09, { noClick: true });
+  }
+
+  // Bright sparkling BUFF UNLOCKED major arpeggio shimmer (C5-E5-G5-B5-C6) + cheering clap
+  function playBuffArpeggio(start, withClap) {
+    const notes = [523.25, 659.25, 783.99, 987.77, 1046.50]; // C5, E5, G5, B5, C6
+    for (let i = 0; i < notes.length; i++) {
+      const t = start + i * 0.068;
+      const isLast = i === notes.length - 1;
+      playTone({
+        start: t,
+        dur: isLast ? 0.48 : 0.20,
+        type: "triangle",
+        freq: notes[i],
+        freqEnd: notes[i] * 1.005,
+        gain: isLast ? 0.20 : 0.15,
+        attack: 0.003
+      });
+      playTone({
+        start: t,
+        dur: isLast ? 0.42 : 0.16,
+        type: "sine",
+        freq: notes[i] * 2,
+        detune: i % 2 === 0 ? -4 : 4,
+        gain: isLast ? 0.09 : 0.065,
+        attack: 0.003
+      });
+      if (isLast) {
+        playOrganNote(notes[i], t, 0.40, 0.12, { lpFreq: 4200, noClick: true });
+      }
+    }
+
+    // Sparkling high shimmer veil on the final C6 peak
+    playNoiseBurst({
+      start: start + 0.26,
+      dur: 0.32,
+      filterType: "bandpass",
+      freq: 3800,
+      freqEnd: 6200,
+      q: 2.2,
+      gain: 0.08,
+      attack: 0.015
+    });
+
+    if (withClap) {
+      // Crisp celebratory hand-clap bursts + upbeat crowd pop
+      const clapOffsets = [0.16, 0.22, 0.27, 0.33, 0.39, 0.46, 0.53];
+      for (let c = 0; c < clapOffsets.length; c++) {
+        playNoiseBurst({
+          start: start + clapOffsets[c] + randRange(-0.008, 0.008),
+          dur: randRange(0.032, 0.052),
+          filterType: "bandpass",
+          freq: randRange(1350, 2150),
+          q: 1.5,
+          gain: randRange(0.11, 0.17) * (1 - c * 0.06),
+          attack: 0.002
+        });
+      }
+      playCrowdRoar(start + 0.20, 0.95, 0.20);
+    }
+  }
+
+  // Soft playful sad-trombone 2-note sigh (D4 -> C#4) for missed dugout minigames
+  function playSoftSadTrombone(start) {
+    const steps = [
+      { f0: 293.66, f1: 288.0, t: 0.00, d: 0.22 }, // D4
+      { f0: 277.18, f1: 256.0, t: 0.23, d: 0.46 }  // C#4 gently drooping
+    ];
+    for (let i = 0; i < steps.length; i++) {
+      const s = steps[i];
+      playTone({
+        start: start + s.t,
+        dur: s.d,
+        type: "sawtooth",
+        freq: s.f0,
+        freqEnd: s.f1,
+        gain: 0.13,
+        attack: 0.02,
+        sustain: s.d * 0.52,
+        filterType: "lowpass",
+        filterFreq: 960,
+        filterQ: 2.2
+      });
+      playTone({
+        start: start + s.t,
+        dur: s.d,
+        type: "triangle",
+        freq: s.f0 * 0.5,
+        freqEnd: s.f1 * 0.5,
+        gain: 0.08,
+        attack: 0.02,
+        sustain: s.d * 0.52
+      });
+    }
+  }
+
   // --- Event Dispatcher ---
 
   function dispatchEvent(ev) {
@@ -956,17 +1285,90 @@
       case "field_result": {
         const outcome = ev.result || ev.outcome || ev.kind || ev.quality || "";
         if (outcome === "out" || outcome === "snag" || outcome === "catch") {
-          playMittPop(now, 0.96);
+          if (ev.diving) {
+            // Extra-crisp leather snag + bright 3-note stadium chime + huge WEB GEM crowd roar
+            playMittPop(now, 1.15);
+            playNoiseBurst({
+              start: now,
+              dur: 0.032,
+              filterType: "bandpass",
+              freq: 2200,
+              freqEnd: 1100,
+              q: 2.2,
+              gain: 0.28,
+              attack: 0.001
+            });
+            playWebGemChime(now + 0.06);
+            playCrowdRoar(now + 0.07, 2.05, 0.32);
+          } else {
+            playMittPop(now, 0.96);
+            playTone({
+              start: now + 0.05,
+              dur: 0.11,
+              type: "triangle",
+              freq: 659.25,
+              freqEnd: 987.77,
+              gain: 0.11,
+              attack: 0.005
+            });
+            playCrowdRoar(now + 0.07, 1.15, 0.23);
+          }
+        } else if (outcome === "hit") {
+          // Clean base-hit turf bounce + light secondary skip + crowd murmur
           playTone({
-            start: now + 0.05,
-            dur: 0.11,
-            type: "triangle",
-            freq: 659.25,
-            freqEnd: 987.77,
-            gain: 0.11,
-            attack: 0.005
+            start: now,
+            dur: 0.055,
+            type: "sine",
+            freq: 190,
+            freqEnd: 82,
+            gain: 0.26,
+            attack: 0.002
           });
-          playCrowdRoar(now + 0.07, 1.15, 0.23);
+          playNoiseBurst({
+            start: now,
+            dur: 0.065,
+            filterType: "bandpass",
+            freq: 980,
+            freqEnd: 460,
+            q: 1.5,
+            gain: 0.22,
+            attack: 0.002,
+            pink: true
+          });
+          playTone({
+            start: now + 0.14,
+            dur: 0.04,
+            type: "sine",
+            freq: 170,
+            freqEnd: 90,
+            gain: 0.11,
+            attack: 0.002
+          });
+          playNoiseBurst({
+            start: now + 0.14,
+            dur: 0.042,
+            filterType: "bandpass",
+            freq: 820,
+            freqEnd: 420,
+            q: 1.4,
+            gain: 0.10,
+            attack: 0.002,
+            pink: true
+          });
+          playNoiseBurst({
+            start: now + 0.06,
+            dur: 0.72,
+            filterType: "bandpass",
+            freq: 460,
+            freqMid: 680,
+            freqEnd: 420,
+            midRatio: 0.35,
+            q: 0.85,
+            gain: 0.14,
+            attack: 0.12,
+            linearDecay: true,
+            pink: true
+          });
         } else if (outcome === "cpu_k" || outcome === "strikeout") {
           playMittPop(now, 1.0);
           // Punchy strikeout cheer chime (rising major triad stab)
@@ -1130,6 +1532,986 @@
           gain: 0.09,
           attack: 0.002
         });
+        break;
+      }
+
+      // --- Phase 2 Tactical & Interactive Mechanics ---
+
+      case "pitch_select": {
+        // Crisp mechanical pitch-call click (two-tone soft tick, 520Hz -> 760Hz, 30ms)
+        playTone({
+          start: now,
+          dur: 0.015,
+          type: "triangle",
+          freq: 520,
+          freqEnd: 550,
+          gain: 0.14,
+          attack: 0.001
+        });
+        playTone({
+          start: now + 0.014,
+          dur: 0.017,
+          type: "sine",
+          freq: 760,
+          freqEnd: 740,
+          gain: 0.16,
+          attack: 0.001
+        });
+        playNoiseBurst({
+          start: now,
+          dur: 0.010,
+          filterType: "bandpass",
+          freq: 2400,
+          q: 2.0,
+          gain: 0.07,
+          attack: 0.001
+        });
+        break;
+      }
+
+      case "pitch_lock": {
+        const acc = ev.accuracy || "good";
+        if (acc === "dot") {
+          // Razor-sharp crystalline "PAINTED CORNER!" lock-in chime (1046Hz + 1568Hz + crisp snap)
+          playNoiseBurst({
+            start: now,
+            dur: 0.018,
+            filterType: "bandpass",
+            freq: 3200,
+            freqEnd: 2100,
+            q: 2.6,
+            gain: 0.24,
+            attack: 0.001
+          });
+          playTone({
+            start: now,
+            dur: 0.28,
+            type: "sine",
+            freq: 1046.5,
+            freqEnd: 1046.5,
+            gain: 0.23,
+            attack: 0.002
+          });
+          playTone({
+            start: now + 0.010,
+            dur: 0.30,
+            type: "sine",
+            freq: 1568.0,
+            freqEnd: 1568.0,
+            gain: 0.19,
+            attack: 0.002
+          });
+          playTone({
+            start: now + 0.016,
+            dur: 0.21,
+            type: "triangle",
+            freq: 2093.0,
+            freqEnd: 2105.0,
+            gain: 0.07,
+            attack: 0.003
+          });
+        } else if (acc === "wild") {
+          // Brief low wobbly slip tone (260Hz -> 195Hz) signaling a hanger/miss
+          playTone({
+            start: now,
+            dur: 0.16,
+            type: "sawtooth",
+            freq: 260,
+            freqMid: 236,
+            freqEnd: 195,
+            midRatio: 0.45,
+            gain: 0.17,
+            attack: 0.006,
+            filterType: "lowpass",
+            filterFreq: 720,
+            filterQ: 1.8
+          });
+          playTone({
+            start: now,
+            dur: 0.16,
+            type: "sine",
+            freq: 266,
+            freqMid: 224,
+            freqEnd: 189,
+            midRatio: 0.50,
+            gain: 0.12,
+            attack: 0.006
+          });
+        } else {
+          // "good": clean solid lock tick (680Hz, 45ms)
+          playTone({
+            start: now,
+            dur: 0.045,
+            type: "triangle",
+            freq: 680,
+            freqEnd: 655,
+            gain: 0.20,
+            attack: 0.002
+          });
+          playTone({
+            start: now,
+            dur: 0.036,
+            type: "sine",
+            freq: 340,
+            freqEnd: 320,
+            gain: 0.08,
+            attack: 0.002
+          });
+          playNoiseBurst({
+            start: now,
+            dur: 0.012,
+            filterType: "bandpass",
+            freq: 1850,
+            q: 2.0,
+            gain: 0.08,
+            attack: 0.001
+          });
+        }
+        break;
+      }
+
+      case "bunt_contact": {
+        // Deadened soft bunt tap: muted short low-mid woody knock (bandpass 420Hz, 35ms, zero metallic ring)
+        const pMul = randRange(0.95, 1.05);
+        playNoiseBurst({
+          start: now,
+          dur: 0.035,
+          filterType: "bandpass",
+          freq: 420 * pMul,
+          freqEnd: 290 * pMul,
+          q: 2.2,
+          gain: 0.46,
+          attack: 0.001,
+          pink: true
+        });
+        playTone({
+          start: now,
+          dur: 0.035,
+          type: "sine",
+          freq: 210 * pMul,
+          freqEnd: 115,
+          gain: 0.28,
+          attack: 0.001,
+          filterType: "lowpass",
+          filterFreq: 560
+        });
+        playNoiseBurst({
+          start: now,
+          dur: 0.024,
+          filterType: "lowpass",
+          freq: 640,
+          gain: 0.17,
+          attack: 0.001,
+          pink: true
+        });
+        break;
+      }
+
+      case "steal_start": {
+        // Quick dirt cleat-scrape burst + brief rising crowd anticipation murmur
+        playNoiseBurst({
+          start: now,
+          dur: 0.095,
+          filterType: "bandpass",
+          freq: 1450,
+          freqMid: 2400,
+          freqEnd: 920,
+          midRatio: 0.40,
+          q: 1.4,
+          gain: 0.28,
+          attack: 0.004
+        });
+        playNoiseBurst({
+          start: now + 0.085,
+          dur: 0.082,
+          filterType: "bandpass",
+          freq: 1220,
+          freqEnd: 740,
+          q: 1.5,
+          gain: 0.22,
+          attack: 0.004
+        });
+        playTone({
+          start: now + 0.08,
+          dur: 0.045,
+          type: "sine",
+          freq: 135,
+          freqEnd: 70,
+          gain: 0.14,
+          attack: 0.002
+        });
+        // Brief rising crowd anticipation murmur
+        playNoiseBurst({
+          start: now + 0.04,
+          dur: 0.42,
+          filterType: "bandpass",
+          freq: 380,
+          freqEnd: 780,
+          q: 1.0,
+          gain: 0.16,
+          attack: 0.12,
+          linearDecay: true,
+          pink: true
+        });
+        playNoiseBurst({
+          start: now + 0.06,
+          dur: 0.36,
+          filterType: "bandpass",
+          freq: 1050,
+          freqEnd: 1750,
+          q: 1.1,
+          gain: 0.075,
+          attack: 0.11,
+          linearDecay: true,
+          pink: true
+        });
+        break;
+      }
+
+      case "steal_result": {
+        if (ev.safe === true) {
+          // Energetic 2-note upbeat safe chime (587Hz -> 880Hz) + short crowd pop cheer
+          playTone({
+            start: now,
+            dur: 0.095,
+            type: "triangle",
+            freq: 587.33,
+            freqEnd: 590,
+            gain: 0.19,
+            attack: 0.003
+          });
+          playOrganNote(587.33, now, 0.085, 0.11, { lpFreq: 3500 });
+          playTone({
+            start: now + 0.085,
+            dur: 0.22,
+            type: "triangle",
+            freq: 880.0,
+            freqEnd: 884,
+            gain: 0.21,
+            attack: 0.003
+          });
+          playTone({
+            start: now + 0.085,
+            dur: 0.18,
+            type: "sine",
+            freq: 1760.0,
+            gain: 0.065,
+            attack: 0.003
+          });
+          playOrganNote(880.0, now + 0.085, 0.20, 0.12, { lpFreq: 3600, noClick: true });
+          playCrowdRoar(now + 0.05, 0.85, 0.20);
+        } else {
+          // Leather tag thump + low brass out buzz + brief crowd groan
+          playMittPop(now, 0.96);
+          playOrganNote(164.81, now + 0.06, 0.11, 0.19, { brass: true, lpFreq: 1050 });
+          playOrganNote(130.81, now + 0.16, 0.26, 0.21, { brass: true, lpFreq: 950 });
+          playCrowdSigh(now + 0.10, 0.65, 0.18);
+        }
+        break;
+      }
+
+      case "dive": {
+        // Athletic dirt/grass turf slide whoosh (900Hz -> 280Hz over 240ms + soft body thump)
+        playTone({
+          start: now,
+          dur: 0.095,
+          type: "sine",
+          freq: 130,
+          freqEnd: 48,
+          gain: 0.34,
+          attack: 0.003
+        });
+        playNoiseBurst({
+          start: now,
+          dur: 0.09,
+          filterType: "lowpass",
+          freq: 320,
+          freqEnd: 120,
+          gain: 0.24,
+          attack: 0.003,
+          pink: true
+        });
+        playNoiseBurst({
+          start: now + 0.015,
+          dur: 0.24,
+          filterType: "bandpass",
+          freq: 900,
+          freqEnd: 280,
+          q: 1.1,
+          gain: 0.34,
+          attack: 0.018,
+          pink: true
+        });
+        playNoiseBurst({
+          start: now + 0.02,
+          dur: 0.20,
+          filterType: "bandpass",
+          freq: 2400,
+          freqEnd: 950,
+          q: 1.6,
+          gain: 0.13,
+          attack: 0.015
+        });
+        break;
+      }
+
+      case "throw_release": {
+        const quality = ev.quality || "good";
+        if (quality === "laser") {
+          // Blistering laser throw whip: fast downward-then-upward zip (1400Hz -> 480Hz -> 1750Hz) + crisp 880Hz snap
+          playNoiseBurst({
+            start: now,
+            dur: 0.17,
+            filterType: "bandpass",
+            freq: 1400,
+            freqMid: 480,
+            freqEnd: 1750,
+            midRatio: 0.45,
+            q: 1.5,
+            gain: 0.38,
+            attack: 0.006
+          });
+          playNoiseBurst({
+            start: now,
+            dur: 0.13,
+            filterType: "bandpass",
+            freq: 1400,
+            freqEnd: 480,
+            q: 2.6,
+            gain: 0.24,
+            attack: 0.004
+          });
+          playTone({
+            start: now,
+            dur: 0.055,
+            type: "triangle",
+            freq: 880,
+            freqEnd: 1320,
+            gain: 0.22,
+            attack: 0.001
+          });
+          playTone({
+            start: now,
+            dur: 0.04,
+            type: "sine",
+            freq: 880,
+            freqEnd: 440,
+            gain: 0.16,
+            attack: 0.001
+          });
+        } else if (quality === "errant") {
+          // Sloppy wild-throw whoosh + brief comic off-key clank
+          playNoiseBurst({
+            start: now,
+            dur: 0.19,
+            filterType: "bandpass",
+            freq: 440,
+            freqMid: 780,
+            freqEnd: 220,
+            midRatio: 0.38,
+            q: 0.9,
+            gain: 0.24,
+            attack: 0.015,
+            pink: true
+          });
+          playTone({
+            start: now + 0.06,
+            dur: 0.11,
+            type: "triangle",
+            freq: 311,
+            freqEnd: 275,
+            gain: 0.14,
+            attack: 0.003
+          });
+          playTone({
+            start: now + 0.065,
+            dur: 0.11,
+            type: "sawtooth",
+            freq: 438,
+            freqEnd: 395,
+            gain: 0.11,
+            attack: 0.003,
+            filterType: "lowpass",
+            filterFreq: 1400
+          });
+          playNoiseBurst({
+            start: now + 0.06,
+            dur: 0.055,
+            filterType: "bandpass",
+            freq: 980,
+            q: 5.0,
+            gain: 0.18,
+            attack: 0.001
+          });
+        } else {
+          // "good": clean baseball throw whoosh
+          playNoiseBurst({
+            start: now,
+            dur: 0.14,
+            filterType: "bandpass",
+            freq: 520,
+            freqMid: 1150,
+            freqEnd: 460,
+            midRatio: 0.42,
+            q: 1.3,
+            gain: 0.24,
+            attack: 0.014
+          });
+          playTone({
+            start: now,
+            dur: 0.10,
+            type: "sine",
+            freq: 340,
+            freqEnd: 210,
+            gain: 0.05,
+            attack: 0.008
+          });
+        }
+        break;
+      }
+
+      case "double_play": {
+        // Signature twin glove pops (pop... POP! spaced 160ms apart) + triumphant crowd roar + 4-note organ sting
+        playMittPop(now, 0.88);
+        playMittPop(now + 0.16, 1.15);
+        playCrowdRoar(now + 0.22, 1.75, 0.29);
+        playDoublePlaySting(now + 0.26);
+        break;
+      }
+
+      case "sac_fly": {
+        // Glove catch pop + warm rising crowd cheer
+        playMittPop(now, 0.92);
+        playTone({
+          start: now + 0.07,
+          dur: 0.12,
+          type: "triangle",
+          freq: 698.46, // F5
+          freqEnd: 880.0, // A5
+          gain: 0.095,
+          attack: 0.006
+        });
+        playCrowdRoar(now + 0.08, 1.35, 0.23);
+        break;
+      }
+
+      // --- Phase 3 Drama, Mound Brawls & Dugout Buff Minigames ---
+
+      case "hbp": {
+        // Heavy dull padded body thud (lowpass thump 130Hz -> 55Hz + soft cloth impact) + angry shocked crowd gasp/boo!
+        playTone({
+          start: now,
+          dur: 0.12,
+          type: "sine",
+          freq: 130,
+          freqEnd: 55,
+          gain: 0.50,
+          attack: 0.002,
+          filterType: "lowpass",
+          filterFreq: 260
+        });
+        playNoiseBurst({
+          start: now,
+          dur: 0.11,
+          filterType: "lowpass",
+          freq: 320,
+          freqEnd: 95,
+          gain: 0.38,
+          attack: 0.002,
+          pink: true
+        });
+        // Soft padded cloth impact slap
+        playNoiseBurst({
+          start: now,
+          dur: 0.062,
+          filterType: "bandpass",
+          freq: 680,
+          freqEnd: 280,
+          q: 1.2,
+          gain: 0.26,
+          attack: 0.002,
+          pink: true
+        });
+        playCrowdGaspBoo(now + 0.07);
+        break;
+      }
+
+      case "umpire_warning": {
+        // Stern authoritative two-tone umpire whistle/warning horn (sharp 880Hz + 660Hz brassy buzz, 260ms)
+        const dur = 0.26;
+        // 880Hz sharp brassy upper tone
+        playTone({
+          start: now,
+          dur: dur,
+          type: "sawtooth",
+          freq: 880,
+          freqEnd: 874,
+          gain: 0.20,
+          attack: 0.006,
+          sustain: 0.18,
+          filterType: "lowpass",
+          filterFreq: 2300,
+          filterQ: 1.9
+        });
+        playTone({
+          start: now,
+          dur: dur,
+          type: "triangle",
+          freq: 880,
+          freqEnd: 878,
+          detune: 5,
+          gain: 0.14,
+          attack: 0.005,
+          sustain: 0.18
+        });
+        // 660Hz stern brassy lower tone
+        playTone({
+          start: now,
+          dur: dur,
+          type: "sawtooth",
+          freq: 660,
+          freqEnd: 656,
+          detune: -5,
+          gain: 0.20,
+          attack: 0.006,
+          sustain: 0.18,
+          filterType: "lowpass",
+          filterFreq: 1900,
+          filterQ: 1.8
+        });
+        // Grounding lower octave brass body (330Hz)
+        playTone({
+          start: now,
+          dur: dur,
+          type: "triangle",
+          freq: 330,
+          freqEnd: 328,
+          gain: 0.10,
+          attack: 0.008,
+          sustain: 0.17
+        });
+        // Sharp whistle air chiff on attack
+        playNoiseBurst({
+          start: now,
+          dur: 0.042,
+          filterType: "bandpass",
+          freq: 2600,
+          q: 2.8,
+          gain: 0.12,
+          attack: 0.002
+        });
+        break;
+      }
+
+      case "brawl_start": {
+        // Classic boxing ring bell "DING! DING! DING!" (0ms, 140ms, 280ms) + rowdy stadium crowd roar!
+        playBoxingBell(now, 0.34, 0.31);
+        playBoxingBell(now + 0.14, 0.34, 0.32);
+        playBoxingBell(now + 0.28, 0.72, 0.36);
+        playCrowdRoar(now + 0.06, 2.15, 0.32);
+        break;
+      }
+
+      case "brawl_swing": {
+        // Snappy boxing glove air-jab whoosh: higher pitch for "L" jab, heavier lower swoosh for "R" hook
+        const rawHand = String(ev.hand || ev.side || ev.punch || ev.dir || ev.kind || "L").toUpperCase();
+        const isRightHook = rawHand === "R" || rawHand === "RIGHT" || rawHand === "HOOK" || rawHand === "HEAVY";
+        if (isRightHook) {
+          playNoiseBurst({
+            start: now,
+            dur: 0.165,
+            filterType: "bandpass",
+            freq: 250,
+            freqMid: 960,
+            freqEnd: 300,
+            midRatio: 0.44,
+            q: 1.5,
+            gain: 0.38,
+            attack: 0.014,
+            pink: true
+          });
+          playTone({
+            start: now + 0.01,
+            dur: 0.11,
+            type: "sine",
+            freq: 175,
+            freqEnd: 74,
+            gain: 0.16,
+            attack: 0.012
+          });
+        } else {
+          playNoiseBurst({
+            start: now,
+            dur: 0.105,
+            filterType: "bandpass",
+            freq: 760,
+            freqMid: 2150,
+            freqEnd: 940,
+            midRatio: 0.42,
+            q: 2.3,
+            gain: 0.32,
+            attack: 0.008
+          });
+          playNoiseBurst({
+            start: now,
+            dur: 0.045,
+            filterType: "highpass",
+            freq: 2400,
+            gain: 0.12,
+            attack: 0.005
+          });
+        }
+        break;
+      }
+
+      case "brawl_hit": {
+        if (ev.counter === true) {
+          // THUNDEROUS COUNTER-PUNCH KO IMPACT!
+          // Heavy bass punch (110Hz -> 36Hz)
+          playTone({
+            start: now,
+            dur: 0.28,
+            type: "sine",
+            freq: 110,
+            freqEnd: 36,
+            gain: 0.58,
+            attack: 0.002
+          });
+          playTone({
+            start: now,
+            dur: 0.12,
+            type: "triangle",
+            freq: 220,
+            freqEnd: 62,
+            gain: 0.26,
+            attack: 0.001
+          });
+          // Crisp leather slap + meaty impact body
+          playNoiseBurst({
+            start: now,
+            dur: 0.048,
+            filterType: "bandpass",
+            freq: 1950,
+            freqEnd: 920,
+            q: 1.8,
+            gain: 0.50,
+            attack: 0.001
+          });
+          playNoiseBurst({
+            start: now,
+            dur: 0.024,
+            filterType: "highpass",
+            freq: 2800,
+            gain: 0.32,
+            attack: 0.001
+          });
+          playNoiseBurst({
+            start: now,
+            dur: 0.095,
+            filterType: "bandpass",
+            freq: 250,
+            freqEnd: 110,
+            q: 1.5,
+            gain: 0.44,
+            attack: 0.001,
+            pink: true
+          });
+          // Comic electric star chime
+          playCounterStarChime(now + 0.02);
+          // Huge crowd "OOOOH!" roar
+          playNoiseBurst({
+            start: now + 0.05,
+            dur: 1.30,
+            filterType: "bandpass",
+            freq: 520,
+            freqMid: 1080,
+            freqEnd: 620,
+            midRatio: 0.26,
+            q: 1.8,
+            gain: 0.29,
+            attack: 0.10,
+            hold: 0.24,
+            linearDecay: true,
+            pink: true
+          });
+          playCrowdRoar(now + 0.07, 1.85, 0.33);
+        } else {
+          // Normal punch (target === "cpu" or "you"): punchy arcade boxing leather thwack
+          const isPlayerHit = ev.target === "you";
+          const pMul = (isPlayerHit ? 0.90 : 1.05) * randRange(0.96, 1.04);
+          // Low punch thump
+          playTone({
+            start: now,
+            dur: 0.105,
+            type: "sine",
+            freq: 145 * pMul,
+            freqEnd: 52,
+            gain: 0.42,
+            attack: 0.001
+          });
+          // Tight mid leather crack
+          playNoiseBurst({
+            start: now,
+            dur: 0.042,
+            filterType: "bandpass",
+            freq: 1450 * pMul,
+            freqEnd: 760 * pMul,
+            q: 2.2,
+            gain: 0.40,
+            attack: 0.001
+          });
+          // Meaty boxing glove pocket thwack
+          playNoiseBurst({
+            start: now,
+            dur: 0.075,
+            filterType: "bandpass",
+            freq: 340 * pMul,
+            freqEnd: 160,
+            q: 1.7,
+            gain: 0.38,
+            attack: 0.001,
+            pink: true
+          });
+        }
+        break;
+      }
+
+      case "brawl_end": {
+        if (ev.winner === "you") {
+          // Knockout bell + triumphant crowd cheer & short organ riff!
+          playBoxingBell(now, 0.52, 0.33);
+          playBoxingBell(now + 0.15, 0.85, 0.38);
+          playCrowdRoar(now + 0.10, 2.20, 0.33);
+          playBrawlVictoryOrgan(now + 0.24);
+        } else {
+          // Heavy canvas KO thud + comic downward whistle/groan!
+          playTone({
+            start: now,
+            dur: 0.24,
+            type: "sine",
+            freq: 95,
+            freqEnd: 32,
+            gain: 0.52,
+            attack: 0.002
+          });
+          playNoiseBurst({
+            start: now,
+            dur: 0.22,
+            filterType: "lowpass",
+            freq: 290,
+            freqEnd: 85,
+            gain: 0.42,
+            attack: 0.003,
+            pink: true
+          });
+          // Secondary ring-canvas bounce thump
+          playTone({
+            start: now + 0.13,
+            dur: 0.11,
+            type: "sine",
+            freq: 76,
+            freqEnd: 42,
+            gain: 0.18,
+            attack: 0.004
+          });
+          // Comic downward KO slide-whistle
+          playTone({
+            start: now + 0.06,
+            dur: 0.48,
+            type: "sine",
+            freq: 1380,
+            freqMid: 680,
+            freqEnd: 310,
+            midRatio: 0.55,
+            gain: 0.19,
+            attack: 0.012
+          });
+          playTone({
+            start: now + 0.06,
+            dur: 0.44,
+            type: "triangle",
+            freq: 690,
+            freqEnd: 155,
+            gain: 0.065,
+            attack: 0.014
+          });
+          // Crowd groan
+          playCrowdSigh(now + 0.16, 1.05, 0.23);
+        }
+        break;
+      }
+
+      case "dugout_flip": {
+        // Playful hollow plastic water-bottle toss swoosh (320Hz -> 620Hz rising whoosh)
+        playNoiseBurst({
+          start: now,
+          dur: 0.18,
+          filterType: "bandpass",
+          freq: 320,
+          freqEnd: 620,
+          q: 2.8,
+          gain: 0.29,
+          attack: 0.016,
+          pink: true
+        });
+        playTone({
+          start: now,
+          dur: 0.16,
+          type: "triangle",
+          freq: 320,
+          freqEnd: 620,
+          gain: 0.15,
+          attack: 0.012,
+          filterType: "lowpass",
+          filterFreq: 1200
+        });
+        // Subtle playful spinning bottle flutter
+        playTone({
+          start: now + 0.055,
+          dur: 0.095,
+          type: "sine",
+          freq: 480,
+          freqEnd: 740,
+          gain: 0.07,
+          attack: 0.008
+        });
+        break;
+      }
+
+      case "dugout_pop": {
+        // Hilarious rubbery bubblegum "BLOOP-POP!" (tension stretch + elastic pop + comic crowd chuckle/chime!)
+        // 1. Rapid bubble-tension pitch stretch ("BLOOP-")
+        playTone({
+          start: now,
+          dur: 0.095,
+          type: "sine",
+          freq: 220,
+          freqMid: 540,
+          freqEnd: 920,
+          midRatio: 0.62,
+          gain: 0.22,
+          attack: 0.008
+        });
+        playTone({
+          start: now + 0.008,
+          dur: 0.085,
+          type: "triangle",
+          freq: 440,
+          freqEnd: 1380,
+          gain: 0.08,
+          attack: 0.008
+        });
+        // 2. Sharp elastic rubbery "POP!" transient
+        playTone({
+          start: now + 0.092,
+          dur: 0.028,
+          type: "sine",
+          freq: 1180,
+          freqEnd: 240,
+          gain: 0.42,
+          attack: 0.001
+        });
+        playNoiseBurst({
+          start: now + 0.092,
+          dur: 0.026,
+          filterType: "bandpass",
+          freq: 2100,
+          freqEnd: 950,
+          q: 3.6,
+          gain: 0.36,
+          attack: 0.001
+        });
+        // Tiny rubbery elastic bounce tail
+        playTone({
+          start: now + 0.116,
+          dur: 0.045,
+          type: "sine",
+          freq: 360,
+          freqEnd: 560,
+          gain: 0.12,
+          attack: 0.003
+        });
+        // 3. Comic crowd chuckle + playful pop chime
+        playTone({
+          start: now + 0.14,
+          dur: 0.085,
+          type: "triangle",
+          freq: 783.99, // G5
+          gain: 0.12,
+          attack: 0.003
+        });
+        playTone({
+          start: now + 0.205,
+          dur: 0.16,
+          type: "triangle",
+          freq: 1046.50, // C6
+          gain: 0.13,
+          attack: 0.003
+        });
+        const chuckles = [0.15, 0.23, 0.31];
+        for (let i = 0; i < chuckles.length; i++) {
+          playNoiseBurst({
+            start: now + chuckles[i],
+            dur: 0.068,
+            filterType: "bandpass",
+            freq: 820 + i * 95,
+            freqEnd: 580 + i * 40,
+            q: 2.2,
+            gain: 0.13 - i * 0.022,
+            attack: 0.008,
+            pink: true
+          });
+        }
+        break;
+      }
+
+      case "dugout_tick": {
+        // Crisp wooden peg Prize Wheel click (short high-Q woody click 1400Hz, 18ms)
+        const pMul = randRange(0.97, 1.04);
+        playNoiseBurst({
+          start: now,
+          dur: 0.018,
+          filterType: "bandpass",
+          freq: 1400 * pMul,
+          freqEnd: 1180 * pMul,
+          q: 8.5,
+          gain: 0.36,
+          attack: 0.001
+        });
+        playTone({
+          start: now,
+          dur: 0.018,
+          type: "triangle",
+          freq: 1400 * pMul,
+          freqEnd: 980 * pMul,
+          gain: 0.24,
+          attack: 0.001
+        });
+        playNoiseBurst({
+          start: now,
+          dur: 0.009,
+          filterType: "highpass",
+          freq: 2800,
+          gain: 0.12,
+          attack: 0.001
+        });
+        break;
+      }
+
+      case "dugout_result": {
+        if (ev.won === true) {
+          // Bright sparkling BUFF UNLOCKED major arpeggio shimmer (C5-E5-G5-B5-C6) + cheering clap!
+          playBuffArpeggio(now, true);
+        } else {
+          // Soft playful sad-trombone 2-note sigh (D4 -> C#4)
+          playSoftSadTrombone(now);
+        }
+        break;
+      }
+
+      case "buff_activate": {
+        // Crisp sparkling buff power-up chime
+        playBuffArpeggio(now, false);
         break;
       }
 
