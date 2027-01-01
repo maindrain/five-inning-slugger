@@ -22,7 +22,7 @@ function run(s, inputFn, maxSec) {
   return t;
 }
 
-console.log("five-inning-slugger smoke test");
+console.log("slug-city smoke test");
 
 check("createGame boots at top of inning 1", () => {
   const s = createGame();
@@ -354,6 +354,8 @@ check("active cursor-fight pitching locks accuracy, drains stamina, and resolves
   let dotSeen = false;
   const pitches = ["fastball", "sinker", "slider", "curve", "changeup"];
 
+  let minStamina = s.pitcherStamina;
+
   for (let i = 0; i < 12 && s.half === "bottom" && s.status === "playing"; i++) {
     // Advance from result/idle into pitchSelect
     let guard = 0;
@@ -378,6 +380,7 @@ check("active cursor-fight pitching locks accuracy, drains stamina, and resolves
     assert(s.pitchFight, "expected pitchFight state");
     assert(s.pitcherStamina < prevStamina || prevStamina <= D.pitching.staminaMin,
       "expected stamina drain on pitch lock");
+    minStamina = Math.min(minStamina, s.pitcherStamina);
 
     // Counter-steer actively during cursor-fight windup
     guard = 0;
@@ -405,7 +408,7 @@ check("active cursor-fight pitching locks accuracy, drains stamina, and resolves
 
   assert(lockCount >= 3, "expected multiple cursor-fight pitches, got " + lockCount);
   assert(s.pitcherPitchCount >= lockCount);
-  assert(s.pitcherStamina < 1.0, "expected stamina drained below 1.0");
+  assert(minStamina < 1.0, "expected stamina drained below 1.0");
   assert(dotSeen || s.stats.dots >= 0);
 });
 

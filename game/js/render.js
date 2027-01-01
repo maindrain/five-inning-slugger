@@ -627,7 +627,7 @@
     // Decorative top arch truss
     FX.poly(g, [374, 24, 412, 10, 548, 10, 586, 24]);
     FX.ink(g, "#1d263d", 2, "#47587c");
-    FX.text(g, "SLUGGER PARK", 480, 18.5, { size: 9, weight: 900, font: FONT, color: "#ffd54f" });
+    FX.text(g, "SLUG CITY PARK", 480, 18.5, { size: 9, weight: 900, font: FONT, color: "#ffd54f" });
     // Outer bezel
     FX.box(g, 354, 24, 252, 94, 8);
     FX.ink(g, "#121829", 2.5, "#4b5d85");
@@ -1171,7 +1171,7 @@
       // Subtle bottom ticker bar
       ctx.fillStyle = "rgba(255,255,255,0.06)";
       ctx.fillRect(jx, jy + 66, jw, 16);
-      FX.text(ctx, "FIVE INNING SLUGGER  ·  SLUGGER PARK", jx + jw * 0.5, jy + 74.5, { size: 8.5, weight: 700, font: FONT, color: "#94a3b8" });
+      FX.text(ctx, "SLUG CITY  ·  SLUG CITY PARK", jx + jw * 0.5, jy + 74.5, { size: 8.5, weight: 700, font: FONT, color: "#94a3b8" });
     }
 
     // Subtle LED scanline overlay
@@ -4647,11 +4647,11 @@
     FX.glow(ctx, 480, 215, 220, "#00e5ff", 0.12);
 
     // Layered arcade title emblem
-    FX.text(ctx, "FIVE INNING", 480, 128, { size: 62, weight: 900, font: FONT, color: "#fff5d6", line: INK, width: 10 });
-    // Shadow depth layer for SLUGGER
-    FX.text(ctx, "SLUGGER", 480, 208, { size: 88, weight: 900, font: FONT, color: "#7a3b00", line: INK, width: 14 });
-    FX.text(ctx, "SLUGGER", 480, 202, {
-      size: 88, weight: 900, font: FONT,
+    FX.text(ctx, "SLUG", 480, 126, { size: 74, weight: 900, font: FONT, color: "#fff5d6", line: INK, width: 11 });
+    // Shadow depth layer for CITY
+    FX.text(ctx, "CITY", 480, 208, { size: 94, weight: 900, font: FONT, color: "#7a3b00", line: INK, width: 14 });
+    FX.text(ctx, "CITY", 480, 202, {
+      size: 94, weight: 900, font: FONT,
       color: FX.fade(ctx, 480, 160, 480, 240, ["#fff9c4", "#ffd54f", "#ff9100"]),
       line: INK, width: 12
     });
