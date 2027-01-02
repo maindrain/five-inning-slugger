@@ -4,7 +4,7 @@ const D = require("../js/data.js");
 const ROSTER = require("../js/roster.js");
 const STATS = require("../js/stats.js");
 const LEAGUE = require("../js/league.js");
-const { createGame, step, INNINGS, getCurrentBatter, getCurrentPitcher, startDugoutGame } = require("../js/sim.js");
+const { createGame, step, INNINGS, getCurrentBatter, getCurrentPitcher, startDugoutGame, startFieldPlay, wallYAt } = require("../js/sim.js");
 const assert = require("assert");
 
 const DT = 1 / 60;
@@ -21,6 +21,13 @@ function run(s, inputFn, maxSec) {
     t += DT;
   }
   return t;
+}
+
+function waitForPitch(s, inp) {
+  let g = 0;
+  while (s.phase === "idle" && g++ < 120) {
+    step(s, inp || {}, DT);
+  }
 }
 
 console.log("slug-city smoke test");
@@ -109,7 +116,7 @@ check("barreled hits are guaranteed uncatchable across 50 swings", () => {
   for (let i = 0; i < 50; i++) {
     s.phase = "idle";
     s.prevSwing = false;
-    step(s, {}, DT); // spawns pitch
+    waitForPitch(s); // settles batter & spawns pitch
     assert.strictEqual(s.phase, "pitch");
     // Force strike inside zone and align PCI + timing dead-center for barrel
     s.pitch.isStrike = true;
@@ -155,7 +162,7 @@ check("4 balls triggers walk and forces bases properly (including bases-loaded R
   function takeOneBall() {
     s.phase = "idle";
     s.prevSwing = false;
-    step(s, {}, DT); // spawns pitch
+    waitForPitch(s); // settles batter & spawns pitch
     s.pitch.isStrike = false;
     s.pitch.targetX = 1.25;
     s.pitch.targetY = 0.0;
@@ -193,7 +200,7 @@ check("out-of-zone chase pitch produces contact when PCI tracks it and is never 
   for (let i = 0; i < 20; i++) {
     s.phase = "idle";
     s.prevSwing = false;
-    step(s, {}, DT);
+    waitForPitch(s);
     s.pitch.isStrike = false;
     s.pitch.targetX = 1.22;
     s.pitch.targetY = 0.25;
@@ -219,7 +226,7 @@ check("2-strike normal foul preserves 2 strikes (does not auto-strikeout)", () =
     s.prevSwing = false;
     s.strikes = 2;
     s.outs[0] = 0;
-    step(s, {}, DT);
+    waitForPitch(s);
     s.pitch.isStrike = true;
     s.pitch.targetX = 0;
     s.pitch.targetY = 0;
@@ -253,7 +260,7 @@ check("contact vs power swing PCI radii differ as configured", () => {
   // At pciDist = 0.56 (between power.radius*1.25 = 0.525 and contact.radius = 0.62):
   // Contact swing makes GOOD contact; Power swing whiffs!
   const sc = createGame({ mode: "bp" });
-  step(sc, {}, DT);
+  waitForPitch(sc);
   sc.pitch.isStrike = true;
   sc.pitch.targetX = 0.56;
   sc.pitch.targetY = 0;
@@ -263,7 +270,7 @@ check("contact vs power swing PCI radii differ as configured", () => {
   assert.strictEqual(sc.lastResult.quality, "good");
 
   const sp = createGame({ mode: "bp" });
-  step(sp, {}, DT);
+  waitForPitch(sp);
   sp.pitch.isStrike = true;
   sp.pitch.targetX = 0.56;
   sp.pitch.targetY = 0;
@@ -561,7 +568,7 @@ check("bunting produces soft exit velocity (<65), never barreled, and advances r
     s.bases[0] = [true, false, false];
     s.prevSwing = false;
     s.events = [];
-    step(s, {}, DT); // spawns pitch
+    waitForPitch(s); // spawns pitch
     s.pitch.isStrike = true;
     s.pitch.targetX = 0.05;
     s.pitch.targetY = 0.05;
@@ -611,7 +618,7 @@ check("base stealing arms on 1B, launches on pitch release, and resolves cleanly
     s.events = [];
 
     // Arm steal before pitch spawns
-    step(s, { steal: true }, DT);
+    waitForPitch(s, { steal: true });
     assert.strictEqual(s.phase, "pitch");
     assert.strictEqual(s.stealArmed, true, "expected stealArmed=true");
 
@@ -664,7 +671,7 @@ check("sacrifice fly with runner on 3B and <2 outs scores a run cleanly", () => 
     s.score[0] = 0;
     s.prevSwing = false;
     s.events = [];
-    step(s, {}, DT);
+    waitForPitch(s);
     s.pitch.isStrike = true;
     s.pitch.targetX = 0;
     s.pitch.targetY = 0;
@@ -843,7 +850,7 @@ check("9-player lineup rotates cleanly across completed plate appearances and su
     assert.strictEqual(s.currentBatter.name, s.roster.lineup[pa % 9].name);
     for (let b = 0; b < 4; b++) {
       s.phase = "idle";
-      step(s, {}, DT);
+      waitForPitch(s);
       s.pitch.isStrike = false;
       s.pitch.targetX = 1.25;
       s.pitch.targetY = 0;
@@ -981,7 +988,7 @@ check("all 3 Dugout Minigames (bottle_flip, bubblegum, wheel) resolve cleanly an
   assert.strictEqual(s.stats.dugoutWins, 1);
 
   // Verify barrel_boost applies during batting without NaN
-  step(s, {}, DT);
+  waitForPitch(s);
   s.pitch.isStrike = true;
   s.pitch.targetX = 0;
   s.pitch.targetY = 0;
@@ -1077,7 +1084,7 @@ check("Ballparks: all 4 ballparks apply distinct wallMul/windX/turfMul with zero
     for (let i = 0; i < 5; i++) {
       s.phase = "idle";
       s.prevSwing = false;
-      step(s, {}, DT);
+      waitForPitch(s);
       s.pitch.isStrike = true;
       s.pitch.targetX = 0.05;
       s.pitch.targetY = -0.05;
@@ -1121,7 +1128,7 @@ check("Home Run Derby: HR scoring, fireball multiplier, non-HR outs, clean gameO
     s.phase = "idle";
     s.prevSwing = false;
     s.events = [];
-    step(s, {}, DT);
+    waitForPitch(s);
     assert.strictEqual(s.phase, "pitch");
     s.pitch.isStrike = true;
     s.pitch.targetX = 0;
@@ -1149,7 +1156,7 @@ check("Home Run Derby: HR scoring, fireball multiplier, non-HR outs, clean gameO
     s.phase = "idle";
     s.prevSwing = false;
     s.events = [];
-    step(s, {}, DT);
+    waitForPitch(s);
     s.pitch.isStrike = true;
     s.pitch.targetX = 0.8;
     s.pitch.targetY = 0.8;
@@ -1270,7 +1277,7 @@ check("2P Versus Multiplayer: passAndPlay handoff + P2 batting AND simultaneous 
   for (let i = 0; i < 6 && sp.score[0] === 0; i++) {
     sp.phase = "idle";
     sp.prevSwing = false;
-    step(sp, {}, DT);
+    waitForPitch(sp);
     sp.pitch.isStrike = true;
     sp.pitch.targetX = 0;
     sp.pitch.targetY = 0;
@@ -1301,7 +1308,7 @@ check("2P Versus Multiplayer: passAndPlay handoff + P2 batting AND simultaneous 
   for (let i = 0; i < 6 && sp.score[1] === 0; i++) {
     sp.phase = "idle";
     sp.prevSwing = false;
-    step(sp, {}, DT);
+    waitForPitch(sp);
     assert.strictEqual(sp.phase, "pitch", "passAndPlay bottom half must spawn pitch for P2");
     sp.pitch.isStrike = true;
     sp.pitch.targetX = 0;
@@ -1362,7 +1369,7 @@ check("2P Versus Multiplayer: passAndPlay handoff + P2 batting AND simultaneous 
       assert.strictEqual(ss.activeControlRole, "field");
       // P2 actively fields and throws!
       g = 0;
-      while (ss.phase === "fieldPlay" && g++ < 300) {
+      while (ss.phase === "fieldPlay" && g++ < 480) {
         const fp = ss.fieldPlay;
         const p2In = fp.stage === "chase"
           ? { fieldX: fp.bounced ? fp.bx : fp.landX, fieldY: fp.bounced ? fp.by : fp.landY }
@@ -1426,6 +1433,204 @@ check("Mercy Rule & Custom Innings: 3-inning blitz ends after 3 innings and 10-r
   assert.strictEqual(sm.mercyEnded, true);
   assert(sm.events.some((e) => e.type === "mercy_rule" && e.winner === "player"));
   assert(sm.events.some((e) => e.type === "game_over" && e.mercyEnded === true));
+});
+
+/* --- Playtest Polish new tests --- */
+
+check("Opening intro animation (withIntro: true) plays, supports skip, and batter settle pause precedes first pitch", () => {
+  // Part A: Standard game with intro -> cannot skip before 0.5s, skips after 0.5s, enters 1.2s batter settle before pitch
+  const s = createGame({ withIntro: true, ballpark: "harbor" });
+  assert.strictEqual(s.phase, "intro");
+  assert.strictEqual(s.activeControlRole, "intro");
+  assert.strictEqual(s.introDur, 2.3);
+  assert.strictEqual(s.introT, 0);
+  assert(s.events.some((e) => e.type === "game_intro" && e.mode === "game" && e.ballpark === "harbor"),
+    "expected game_intro event on createGame({ withIntro: true })");
+
+  // Step 0.3s and try to skip early — must stay in intro
+  for (let i = 0; i < 18; i++) step(s, { swing: i === 10 }, DT);
+  assert.strictEqual(s.phase, "intro", "intro must not skip before 0.5s");
+  assert.strictEqual(s.activeControlRole, "intro");
+
+  // Step past 0.5s and trigger skip with swing edge
+  for (let i = 0; i < 16; i++) step(s, { swing: false }, DT);
+  assert(s.introT >= 0.5);
+  step(s, { swing: true }, DT);
+  assert.strictEqual(s.phase, "idle", "intro must transition to idle on skip after 0.5s");
+  assert(s.events.some((e) => e.type === "play_ball"), "expected play_ball event after intro");
+  assert.strictEqual(s.msg, "PLAY BALL!");
+  assert.strictEqual(s.batterSetDur, 1.2);
+  assert.strictEqual(s.batterSetT, 1.2);
+  assert.strictEqual(s.batterSetProgress, 0);
+
+  // Batter settle pause must hold in idle for ~1.2s while batterSetProgress rises 0..1 before spawning pitch
+  let idleFrames = 0;
+  let midProgressSeen = false;
+  while (s.phase === "idle" && idleFrames++ < 120) {
+    step(s, { swing: false }, DT);
+    if (s.phase === "idle" && s.batterSetProgress > 0.25 && s.batterSetProgress < 0.75) {
+      midProgressSeen = true;
+    }
+  }
+  assert.strictEqual(s.phase, "pitch", "expected pitch spawn after batter settle completes");
+  assert(idleFrames >= 65 && idleFrames <= 80, "expected ~72 frames (1.2s) of batter settle, got " + idleFrames);
+  assert(midProgressSeen, "expected smooth batterSetProgress transition in 0..1");
+  assert.strictEqual(s.batterSetProgress, 1);
+  assert.strictEqual(s.isNewBatter, false);
+
+  // Part B: BP mode intro completes naturally in 1.1s without skipping
+  const bp = createGame({ mode: "bp", withIntro: true });
+  assert.strictEqual(bp.phase, "intro");
+  assert.strictEqual(bp.introDur, 1.1);
+  let g = 0;
+  while (bp.phase === "intro" && g++ < 120) step(bp, {}, DT);
+  assert.strictEqual(bp.phase, "idle");
+  assert(bp.events.some((e) => e.type === "play_ball"));
+  waitForPitch(bp);
+  assert.strictEqual(bp.phase, "pitch");
+
+  // Part C: fastSettle option spawns pitch immediately on frame 1
+  const sf = createGame({ fastSettle: true });
+  assert.strictEqual(sf.phase, "idle");
+  step(sf, {}, DT);
+  assert.strictEqual(sf.phase, "pitch", "fastSettle: true must spawn pitch immediately");
+});
+
+check("Deeper curved outfield fielding: fly balls stay inside curved wall arc with realistic >= 2.0s hang time", () => {
+  // Verify updated D.fielding geometry and tuning
+  assert.deepStrictEqual(D.fielding.baseCoords, [[668, 396], [480, 304], [292, 396], [480, 500]]);
+  assert.strictEqual(D.fielding.fielderSpeed, 238);
+  assert.strictEqual(D.fielding.catchRadius, 36);
+  assert.strictEqual(D.fielding.diveRadius, 72);
+  assert.strictEqual(D.fielding.throwWaitTimeout, 2.35);
+  assert(D.fielding.fielderCoords.some((f) => f.role === "P" && f.x === 480 && f.y === 368), "expected P fielderCoord");
+  assert(D.fielding.fielderCoords.some((f) => f.role === "CF" && f.x === 480 && f.y === 194), "expected deep CF coord");
+
+  const parks = ["slug_city", "sandlot", "harbor", "dome"];
+  for (let i = 0; i < 40; i++) {
+    const s = createGame({ ballpark: parks[i % parks.length] });
+    s.half = "bottom";
+    startFieldPlay(s, "flyBall");
+    const fp = s.fieldPlay;
+    assert(fp, "expected fieldPlay");
+    assert(fp.flightDur >= 2.0, "flyBall hang time must be >= 2.0s, got " + fp.flightDur);
+    assert(fp.landX >= 140 && fp.landX <= 820, "flyBall landX out of bounds: " + fp.landX);
+    assert(fp.landY >= wallYAt(fp.landX) + 12 - 1e-6,
+      "flyBall landY (" + fp.landY + ") must stay inside curved wall arc (" + (wallYAt(fp.landX) + 12) + ")");
+    assert(fp.peakZ >= 180, "expected high flyBall arc peakZ");
+
+    // Verify player fielder clamping inside curved wall arc even with extreme out-of-bounds steering & diving
+    fp.fx = 120;
+    fp.fy = 205;
+    step(s, { fieldX: 10, fieldY: 20, swing: true }, DT);
+    for (let k = 0; k < 25 && s.phase === "fieldPlay"; k++) {
+      step(s, { fieldX: 10, fieldY: 20 }, DT);
+      if (s.fieldPlay) {
+        assert(s.fieldPlay.fx >= 70 && s.fieldPlay.fx <= 890, "fielder fx out of bounds: " + s.fieldPlay.fx);
+        assert(s.fieldPlay.fy >= wallYAt(s.fieldPlay.fx) + 8 - 1e-6,
+          "fielder fy (" + s.fieldPlay.fy + ") clipped past curved wall (" + (wallYAt(s.fieldPlay.fx) + 8) + ")");
+        assert(s.fieldPlay.fy <= 465 + 1e-6, "fielder fy exceeded 465: " + s.fieldPlay.fy);
+      }
+    }
+  }
+
+  // Also check grounder & lineDrive hang times and curved wall bounds
+  const sg = createGame({ ballpark: "slug_city" });
+  sg.half = "bottom";
+  startFieldPlay(sg, "grounder");
+  assert(Math.abs(sg.fieldPlay.flightDur - 1.32) < 1e-6);
+  assert(Math.abs(sg.fieldPlay.runnerSpeed - 0.27) < 1e-6);
+
+  const sl = createGame({ ballpark: "slug_city" });
+  sl.half = "bottom";
+  startFieldPlay(sl, "lineDrive");
+  assert(Math.abs(sl.fieldPlay.flightDur - 1.55) < 1e-6);
+  assert(sl.fieldPlay.landY >= wallYAt(sl.fieldPlay.landX) + 18 - 1e-6);
+});
+
+check("Barreled defense rule: CPU barreled gapper (uncatchable) cannot be caught on the fly or by diving", () => {
+  // Part A: Fielder parked dead-center on landing spot + diving in landing window CANNOT catch barreled gapper!
+  const s = createGame({ ballpark: "slug_city" });
+  s.half = "bottom";
+  s.outs[1] = 0;
+  s.events = [];
+  startFieldPlay(s, "lineDrive", { barreled: true });
+  const fp = s.fieldPlay;
+  assert(fp, "expected fieldPlay");
+  assert.strictEqual(fp.barreled, true);
+  assert.strictEqual(fp.uncatchable, true);
+  assert(Math.abs(fp.flightDur - 0.62) < 1e-6, "expected 0.62s laser flightDur, got " + fp.flightDur);
+  assert(Math.abs(fp.landY - (wallYAt(fp.landX) + 10)) < 1e-6,
+    "expected barreled gapper to rocket to warning track wallYAt(landX)+10");
+  assert(s.events.some((e) => e.type === "field_start" && e.barreled === true),
+    "expected field_start event with barreled: true");
+
+  // Park fielder right on top of landing spot and dive during the landing window (0.88..1.0 * flightDur)
+  fp.fx = fp.landX;
+  fp.fy = fp.landY;
+  let divedInWindow = false;
+  let guard = 0;
+  while (s.phase === "fieldPlay" && s.fieldPlay && !s.fieldPlay.bounced && guard++ < 60) {
+    s.fieldPlay.fx = s.fieldPlay.landX;
+    s.fieldPlay.fy = s.fieldPlay.landY;
+    const inWindow = s.fieldPlay.t >= s.fieldPlay.flightDur * 0.88;
+    const doDive = inWindow && !divedInWindow;
+    if (doDive) divedInWindow = true;
+    step(s, { fieldX: s.fieldPlay.landX, fieldY: s.fieldPlay.landY, swing: doDive }, DT);
+  }
+
+  assert(divedInWindow, "expected dive attempt inside landing window");
+  assert.strictEqual(s.phase, "fieldPlay", "barreled gapper must NOT be caught on the fly or by diving");
+  assert.strictEqual(s.fieldPlay.bounced, true, "barreled gapper must bounce off warning track");
+  assert.strictEqual(s.fieldPlay.caughtOnFly, false);
+  assert.strictEqual(s.outs[1], 0, "defense must NOT get an out on barreled gapper");
+
+  // Now field the bounced ball and fire a clean laser throw -> holds to a DOUBLE (never an out!)
+  guard = 0;
+  while (s.phase === "fieldPlay" && s.fieldPlay && s.fieldPlay.stage === "chase" && guard++ < 120) {
+    step(s, { fieldX: s.fieldPlay.bx, fieldY: s.fieldPlay.by }, DT);
+  }
+  assert.strictEqual(s.fieldPlay.stage, "throw", "expected pickup after bounce");
+  guard = 0;
+  while (s.phase === "fieldPlay" && s.fieldPlay && s.fieldPlay.stage === "throw" &&
+         s.fieldPlay.throwCharge < 0.72 && guard++ < 120) {
+    step(s, { hold: true }, DT);
+  }
+  step(s, { hold: false }, DT);
+  guard = 0;
+  while (s.phase === "fieldPlay" && guard++ < 120) {
+    step(s, {}, DT);
+  }
+
+  assert.strictEqual(s.outs[1], 0, "barreled gapper must NEVER become an out even after laser throw");
+  const resEv = s.events.find((e) => e.type === "field_result");
+  assert(resEv && resEv.outcome === "hit" && resEv.barreled === true && resEv.adv >= 2,
+    "expected barreled extra-base hit field_result, got " + JSON.stringify(resEv));
+  assert.strictEqual(resEv.adv, 2, "clean laser throw should hold barreled gapper to a double");
+
+  // Part B: Overcharged/errant throw on barreled gapper yields a TRIPLE (adv === 3)
+  const s2 = createGame({ ballpark: "slug_city" });
+  s2.half = "bottom";
+  s2.outs[1] = 0;
+  s2.events = [];
+  startFieldPlay(s2, "lineDrive", { barreled: true });
+  guard = 0;
+  while (s2.phase === "fieldPlay" && s2.fieldPlay && s2.fieldPlay.stage === "chase" && guard++ < 240) {
+    step(s2, { fieldX: s2.fieldPlay.bx, fieldY: s2.fieldPlay.by }, DT);
+  }
+  // Overcharge throw (>= 0.96 -> errant)
+  guard = 0;
+  while (s2.phase === "fieldPlay" && s2.fieldPlay && s2.fieldPlay.stage === "throw" && guard++ < 180) {
+    step(s2, { hold: true }, DT);
+  }
+  guard = 0;
+  while (s2.phase === "fieldPlay" && guard++ < 120) {
+    step(s2, {}, DT);
+  }
+  const resEv2 = s2.events.find((e) => e.type === "field_result");
+  assert(resEv2 && resEv2.outcome === "hit" && resEv2.barreled === true && resEv2.adv === 3,
+    "expected errant throw on barreled gapper to give up a triple, got " + JSON.stringify(resEv2));
+  assert.strictEqual(s2.outs[1], 0);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

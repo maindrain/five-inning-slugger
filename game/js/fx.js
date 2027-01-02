@@ -564,6 +564,47 @@
       } else if (p.kind === 'ring') {
         ctx.globalAlpha = f; ctx.strokeStyle = p.color; ctx.lineWidth = (p.width || 5) * f; disc(ctx, p.x, p.y, size); ctx.stroke();
 
+      } else if (p.kind === 'comicBurst') {
+        // Jagged graphic-novel comic starburst with crisp dark ink outline & hot inner core
+        const pop = f > 0.72 ? lerp(0.55, 1.18, (1 - f) / 0.28) : lerp(0.88, 1.18, f / 0.72);
+        const spikes = p.spikes || 12;
+        const outerR = size * pop;
+        const innerR = outerR * 0.48;
+        ctx.globalAlpha = Math.min(1, f * 2.6);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.beginPath();
+        for (let i = 0; i < spikes * 2; i++) {
+          const jitter = 0.86 + rnd(p.seed + i * 7.3) * 0.28;
+          const r = (i % 2 === 0 ? outerR : innerR) * jitter;
+          const a = (i / (spikes * 2)) * TAU;
+          if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ink(ctx, p.color || '#ffd54f', 2.4, '#09101f');
+        // Hot comic white inner flash
+        ctx.beginPath();
+        for (let i = 0; i < spikes * 2; i++) {
+          const r = (i % 2 === 0 ? outerR * 0.56 : innerR * 0.44);
+          const a = (i / (spikes * 2)) * TAU + 0.08;
+          if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ctx.fillStyle = '#fffde7';
+        ctx.fill();
+
+      } else if (p.kind === 'speedline') {
+        // Tapered comic-book radial speed wedge shooting outward
+        ctx.globalAlpha = Math.min(1, f * 2.0);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.angle || 0);
+        const len = (p.len || 38) * (0.45 + 0.55 * f);
+        const hw = Math.max(1.0, size * 0.48 * f);
+        poly(ctx, [-len * 0.35, 0, len * 0.42, -hw, len, 0, len * 0.42, hw]);
+        ink(ctx, p.color || '#ffd54f', 1.3, '#09101f');
+
       } else if (p.kind === 'text') {
         ctx.globalAlpha = Math.min(1, f * 2);
         text(ctx, p.str, p.x, p.y, { size, color: p.color, line: 'rgba(0,0,0,.75)' });
@@ -577,10 +618,43 @@
 
   // ---------- High-Level Baseball VFX Presets ----------
 
+  /** Jagged comic-book starburst + radial speed-lines for BARRELED!, Home Runs & big plays. */
+  function comicBurst(x, y, color, count) {
+    const col = color || '#ffd54f';
+    const n = view.calm ? Math.max(4, Math.ceil((count || 12) / 3)) : (count || 12);
+    // Central graphic-novel comic starburst
+    emit({
+      x, y, vx: 0, vy: 0,
+      size: 28, grow: 52, spikes: 12,
+      spin: view.calm ? 0 : 1.4,
+      life: 0.34, color: col, kind: 'comicBurst'
+    });
+    // Radial comic action speed-lines bursting outward
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU + (Math.random() - 0.5) * 0.22;
+      const spd = 210 + Math.random() * 190;
+      const altCol = i % 3 === 0 ? '#ffffff' : (i % 3 === 1 ? col : '#00e5ff');
+      emit({
+        x: x + Math.cos(a) * 14,
+        y: y + Math.sin(a) * 14,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        angle: a,
+        len: 28 + Math.random() * 26,
+        drag: 3.2,
+        size: 3.6 + Math.random() * 2.2,
+        spin: 0,
+        life: 0.28 + Math.random() * 0.14,
+        color: altCol,
+        kind: 'speedline'
+      });
+    }
+  }
+
   /**
    * Electric BARRELED! impact preset: camera shake, punch zoom, hit-stop,
-   * gold/cyan flash, dual shockwaves, 6 jagged lightning bolts, 36 sparks,
-   * star bursts, and an iconic spinning bat flip on HRs!
+   * gold/cyan flash, comic starburst + speed-lines, dual shockwaves, 6 jagged
+   * lightning bolts, 36 sparks, star bursts, and an iconic spinning bat flip on HRs!
    */
   function barrelImpact(x, y, isHR) {
     shake(isHR ? 14 : 10, isHR ? 0.36 : 0.28);
@@ -588,6 +662,7 @@
     hitStop(isHR ? 0.085 : 0.06);
     flash('#ffd54f', isHR ? 0.32 : 0.22, 0.20);
     flash('#00e5ff', isHR ? 0.20 : 0.14, 0.15);
+    comicBurst(x, y, isHR ? '#ffd54f' : '#00e5ff', isHR ? 14 : 10);
 
     // Expanding shockwaves
     emit({ x, y, vx: 0, vy: 0, size: 12, grow: isHR ? 320 : 250, width: 7, life: 0.42, color: '#ffd54f', coreColor: '#ffffff', kind: 'shockwave' });
@@ -645,6 +720,7 @@
       zoomPulse(1.03, 0.22, x, y);
       hitStop(0.04);
       flash('#ffe082', 0.18, 0.14);
+      comicBurst(x, y, '#ffd54f', 10);
     }
     emit({ x, y, vx: 0, vy: 0, size: 10, grow: isHR ? 230 : 165, width: 5, life: 0.30, color: isHR ? '#ffd54f' : '#fff8e1', coreColor: '#ffffff', kind: 'shockwave' });
     burst(isHR ? 22 : 14, isHR ? 260 : 195, { x, y, color: isHR ? '#ffd54f' : '#fff59d', life: 0.45, size: 2.8, drag: 2.6, g: 120, kind: 'spark' });
@@ -1053,7 +1129,7 @@
     emit, burst, particles, clear,
     shake, zoomPulse, hitStop, isFrozen, flash, post, hasKind,
     setCamera, diveSpray, dotLock, laserThrow,
-    barrelImpact, solidImpact, fireworks,
+    comicBurst, barrelImpact, solidImpact, fireworks,
     hbpImpact, brawlPunch, bubblePop, buffSparkle,
     fireballBurst, coinSparkle, trophyFireworks
   };

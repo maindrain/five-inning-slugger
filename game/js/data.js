@@ -65,25 +65,28 @@
       aiHitChance: 0.42,               // chance AI puts ball in play per PA
       aiHomeRun: 0.10,                 // of hits, fraction are HRs
       fielderCoords: [
-        { role: "1B", x: 682, y: 368 },
-        { role: "2B", x: 576, y: 294 },
-        { role: "SS", x: 384, y: 294 },
-        { role: "3B", x: 278, y: 368 },
-        { role: "LF", x: 204, y: 266 },
-        { role: "CF", x: 480, y: 250 },
-        { role: "RF", x: 756, y: 266 }
+        { role: "P",  x: 480, y: 368 },
+        { role: "1B", x: 636, y: 342 },
+        { role: "2B", x: 568, y: 298 },
+        { role: "SS", x: 392, y: 298 },
+        { role: "3B", x: 324, y: 342 },
+        { role: "LF", x: 228, y: 226 },
+        { role: "CF", x: 480, y: 194 },
+        { role: "RF", x: 732, y: 226 }
       ],
-      baseCoords: [[700, 392], [480, 262], [260, 392], [480, 520]], // 1B, 2B, 3B, HOME
-      moveSpeed: 215,                  // stage px/sec for mouse-steered fielder
-      catchRadius: 34,
-      diveRadius: 68,
+      baseCoords: [[668, 396], [480, 304], [292, 396], [480, 500]], // 1B, 2B, 3B, HOME
+      fielderSpeed: 238,               // stage px/sec for responsive curved-outfield fielding
+      moveSpeed: 238,                  // alias kept for compatibility
+      catchRadius: 36,
+      diveRadius: 72,
       diveDur: 0.42,
       diveImpulse: 120,
       throwSweetLo: 0.60,
       throwSweetHi: 0.86,
       throwOvercharge: 0.96,
       throwChargeRate: 1.05,
-      throwTimeout: 2.6                // auto-release if player/bot doesn't hold/release in time
+      throwWaitTimeout: 2.35,          // time to charge Hold-SPACE / Hold-THROW before auto-release
+      throwTimeout: 2.35               // alias kept for compatibility
     },
     bases: { count: 3 },
     heckles: {

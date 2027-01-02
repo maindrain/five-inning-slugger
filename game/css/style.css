@@ -68,10 +68,10 @@ body.pointer #cv {
   -webkit-touch-callout: none;
   touch-action: none;
   padding:
-    calc(12px + env(safe-area-inset-top, 0px))
-    calc(16px + env(safe-area-inset-right, 0px))
-    calc(20px + env(safe-area-inset-bottom, 0px))
-    calc(16px + env(safe-area-inset-left, 0px));
+    calc(10px + env(safe-area-inset-top, 0px))
+    calc(12px + env(safe-area-inset-right, 0px))
+    calc(14px + env(safe-area-inset-bottom, 0px))
+    calc(12px + env(safe-area-inset-left, 0px));
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -84,8 +84,8 @@ body.pointer #cv {
 /* Left Virtual Thumbstick */
 .sc-stick-zone {
   position: relative;
-  width: 138px;
-  height: 138px;
+  width: 118px;
+  height: 118px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -96,16 +96,17 @@ body.pointer #cv {
 
 .sc-stick-base {
   position: relative;
-  width: 124px;
-  height: 124px;
+  width: 106px;
+  height: 106px;
   border-radius: 50%;
-  background: radial-gradient(circle at 50% 45%, rgba(18, 30, 62, 0.36) 0%, rgba(8, 15, 36, 0.62) 100%);
-  border: 2px solid rgba(148, 197, 255, 0.34);
+  background: radial-gradient(circle at 50% 45%, rgba(16, 26, 54, 0.24) 0%, rgba(8, 14, 30, 0.48) 100%);
+  border: 2px solid rgba(148, 197, 255, 0.42);
   box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.42),
-    inset 0 0 18px rgba(56, 189, 248, 0.14);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+    0 0 0 2px rgba(9, 16, 31, 0.78),
+    0 6px 18px rgba(0, 0, 0, 0.36),
+    inset 0 0 14px rgba(56, 189, 248, 0.12);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -113,16 +114,17 @@ body.pointer #cv {
 }
 
 .sc-stick-zone.sc-active .sc-stick-base {
-  border-color: rgba(56, 224, 255, 0.82);
+  border-color: rgba(56, 224, 255, 0.88);
   box-shadow:
-    0 8px 26px rgba(0, 0, 0, 0.5),
-    0 0 22px rgba(0, 229, 255, 0.36),
-    inset 0 0 22px rgba(0, 229, 255, 0.24);
+    0 0 0 2px rgba(9, 16, 31, 0.90),
+    0 6px 20px rgba(0, 0, 0, 0.45),
+    0 0 18px rgba(0, 229, 255, 0.34),
+    inset 0 0 18px rgba(0, 229, 255, 0.22);
 }
 
 .sc-stick-cross {
   position: absolute;
-  inset: 14px;
+  inset: 12px;
   border-radius: 50%;
   border: 1px dashed rgba(186, 230, 253, 0.22);
   pointer-events: none;
@@ -153,14 +155,15 @@ body.pointer #cv {
 }
 
 .sc-stick-knob {
-  width: 52px;
-  height: 52px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #f8fafc 0%, #7dd3fc 38%, #0284c7 100%);
-  border: 2px solid rgba(255, 255, 255, 0.88);
+  background: radial-gradient(circle at 35% 30%, rgba(248, 250, 252, 0.92) 0%, rgba(125, 211, 252, 0.85) 40%, rgba(2, 132, 199, 0.88) 100%);
+  border: 2px solid #09101f;
   box-shadow:
-    0 6px 14px rgba(0, 0, 0, 0.55),
-    0 0 14px rgba(56, 189, 248, 0.5);
+    0 4px 12px rgba(0, 0, 0, 0.48),
+    inset 0 1px 4px rgba(255, 255, 255, 0.72),
+    0 0 12px rgba(56, 189, 248, 0.42);
   will-change: transform;
   transform: translate3d(0px, 0px, 0px);
   transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.12s ease;
@@ -171,8 +174,8 @@ body.pointer #cv {
   transition: none;
   background: radial-gradient(circle at 35% 30%, #ffffff 0%, #fde047 36%, #00e5ff 100%);
   box-shadow:
-    0 6px 16px rgba(0, 0, 0, 0.6),
-    0 0 22px rgba(253, 224, 71, 0.72);
+    0 5px 14px rgba(0, 0, 0, 0.55),
+    0 0 20px rgba(253, 224, 71, 0.70);
 }
 
 .sc-stick-label {
@@ -180,15 +183,15 @@ body.pointer #cv {
   bottom: -2px;
   left: 50%;
   transform: translateX(-50%);
-  font-size: 10px;
-  font-weight: 800;
+  font-size: 9px;
+  font-weight: 900;
   letter-spacing: 0.12em;
-  color: rgba(226, 232, 240, 0.86);
-  background: rgba(11, 16, 36, 0.78);
-  border: 1px solid rgba(148, 197, 255, 0.35);
-  padding: 2px 8px;
+  color: rgba(241, 245, 249, 0.92);
+  background: rgba(9, 16, 31, 0.82);
+  border: 1.5px solid rgba(148, 197, 255, 0.45);
+  padding: 1.5px 7px;
   border-radius: 999px;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
   pointer-events: none;
 }
 
@@ -205,7 +208,7 @@ body.pointer #cv {
   display: none;
   flex-direction: column;
   align-items: flex-end;
-  gap: 10px;
+  gap: 7px;
   pointer-events: none;
 }
 
@@ -225,11 +228,11 @@ body.pointer #cv {
 .sc-dugout-row {
   display: flex;
   align-items: flex-end;
-  gap: 8px;
+  gap: 6px;
   pointer-events: none;
 }
 
-/* Base Tactile Arcade Button */
+/* Base Tactile Arcade Button with Crisp Comic Ink Rim */
 .sc-btn {
   appearance: none;
   -webkit-appearance: none;
@@ -241,23 +244,25 @@ body.pointer #cv {
   justify-content: center;
   font-family: inherit;
   font-weight: 900;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   color: #ffffff;
   text-transform: uppercase;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.65);
-  border: 2px solid rgba(255, 255, 255, 0.42);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  text-shadow: 0 1.5px 3px rgba(0, 0, 0, 0.72);
+  border: 2px solid #09101f;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   cursor: pointer;
   outline: none;
+  opacity: 0.88;
   transform: translate3d(0, 0, 0) scale(1);
-  transition: transform 0.08s ease, box-shadow 0.1s ease, filter 0.1s ease;
+  transition: transform 0.08s ease, box-shadow 0.1s ease, filter 0.1s ease, opacity 0.1s ease;
 }
 
 .sc-btn:active,
 .sc-btn.sc-pressed {
+  opacity: 1;
   transform: translate3d(0, 2px, 0) scale(0.92);
-  filter: brightness(1.18);
+  filter: brightness(1.16);
 }
 
 .sc-btn-invisible {
@@ -270,40 +275,40 @@ body.pointer #cv {
 }
 
 .sc-btn-sub {
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 800;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.09em;
   opacity: 0.88;
   margin-top: 2px;
 }
 
-/* Sizes */
+/* Compact Ergonomic Sizes */
 .sc-btn-primary {
-  width: 96px;
-  height: 96px;
+  width: 82px;
+  height: 82px;
   border-radius: 50%;
-  font-size: 18px;
+  font-size: 15.5px;
 }
 
 .sc-btn-med {
-  width: 72px;
-  height: 72px;
+  width: 64px;
+  height: 64px;
   border-radius: 50%;
-  font-size: 14px;
+  font-size: 12.5px;
 }
 
 .sc-btn-sm {
-  min-width: 56px;
-  height: 40px;
-  padding: 0 11px;
-  border-radius: 14px;
-  font-size: 12px;
+  min-width: 50px;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 11px;
+  font-size: 11px;
 }
 
 .sc-btn-ready {
-  width: 112px;
-  height: 112px;
-  font-size: 20px;
+  width: 98px;
+  height: 98px;
+  font-size: 18px;
 }
 
 /* Color Themes */
@@ -399,22 +404,23 @@ body.pointer #cv {
 }
 
 .sc-btn-bean {
-  background: linear-gradient(180deg, rgba(225, 29, 72, 0.86), rgba(136, 19, 55, 0.92));
-  border-color: rgba(253, 164, 175, 0.84);
-  box-shadow: 0 4px 14px rgba(225, 29, 72, 0.4);
-  height: 48px;
-  min-width: 62px;
+  background: linear-gradient(180deg, rgba(225, 29, 72, 0.84), rgba(136, 19, 55, 0.90));
+  border-color: #09101f;
+  box-shadow: 0 3px 0 #09101f, inset 0 1px 0 rgba(253, 164, 175, 0.65);
+  height: 40px;
+  min-width: 54px;
 }
 
 .sc-btn-slate {
-  background: linear-gradient(180deg, rgba(51, 65, 85, 0.82), rgba(15, 23, 42, 0.9));
-  border-color: rgba(148, 163, 184, 0.6);
-  height: 46px;
+  background: linear-gradient(180deg, rgba(51, 65, 85, 0.78), rgba(15, 23, 42, 0.86));
+  border-color: #09101f;
+  box-shadow: 0 3px 0 #09101f, inset 0 1px 0 rgba(148, 163, 184, 0.45);
+  height: 40px;
 }
 
-/* Compact Pitch Selection Pills */
+/* Sleek Comic-Bordered Pitch Selection Pills */
 .sc-pitch-pills {
-  gap: 5px;
+  gap: 4px;
 }
 
 .sc-pill {
@@ -422,20 +428,20 @@ body.pointer #cv {
   -webkit-appearance: none;
   pointer-events: auto;
   touch-action: none;
-  min-width: 38px;
-  height: 34px;
-  padding: 0 7px;
-  border-radius: 10px;
+  min-width: 34px;
+  height: 30px;
+  padding: 0 6px;
+  border-radius: 9px;
   font-family: inherit;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 900;
-  letter-spacing: 0.05em;
-  color: rgba(226, 232, 240, 0.92);
-  background: rgba(15, 23, 42, 0.78);
-  border: 1.5px solid rgba(148, 163, 184, 0.48);
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.38);
+  letter-spacing: 0.04em;
+  color: rgba(241, 245, 249, 0.92);
+  background: rgba(11, 18, 36, 0.72);
+  border: 2px solid #09101f;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  box-shadow: 0 2.5px 0 #09101f, inset 0 1px 0 rgba(255, 255, 255, 0.24);
   cursor: pointer;
   outline: none;
   transition: transform 0.08s ease, background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
@@ -443,14 +449,14 @@ body.pointer #cv {
 
 .sc-pill:active,
 .sc-pill.sc-pressed {
-  transform: scale(0.9);
+  transform: translate3d(0, 1.5px, 0) scale(0.92);
 }
 
 .sc-pill.sc-pill-active {
-  color: #081226;
+  color: #09101f;
   background: linear-gradient(180deg, #67e8f9 0%, #06b6d4 100%);
-  border-color: #ecfeff;
-  box-shadow: 0 0 14px rgba(34, 211, 238, 0.65);
+  border-color: #09101f;
+  box-shadow: 0 2.5px 0 #09101f, 0 0 12px rgba(34, 211, 238, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.75);
 }
 
 /* ---------- Compact Landscape Phone Responsive Scaling ---------- */
@@ -464,60 +470,60 @@ body.pointer #cv {
   }
 
   .sc-stick-zone {
-    width: 112px;
-    height: 112px;
-  }
-
-  .sc-stick-base {
     width: 102px;
     height: 102px;
   }
 
+  .sc-stick-base {
+    width: 92px;
+    height: 92px;
+  }
+
   .sc-stick-knob {
-    width: 44px;
-    height: 44px;
+    width: 38px;
+    height: 38px;
   }
 
   .sc-cluster {
-    gap: 7px;
+    gap: 5px;
   }
 
   .sc-btn-primary {
-    width: 80px;
-    height: 80px;
-    font-size: 15px;
+    width: 72px;
+    height: 72px;
+    font-size: 13.5px;
   }
 
   .sc-btn-ready {
-    width: 94px;
-    height: 94px;
-    font-size: 17px;
+    width: 86px;
+    height: 86px;
+    font-size: 15.5px;
   }
 
   .sc-btn-med {
-    width: 62px;
-    height: 62px;
-    font-size: 12px;
+    width: 56px;
+    height: 56px;
+    font-size: 11px;
   }
 
   .sc-btn-sm {
-    min-width: 48px;
-    height: 34px;
-    padding: 0 8px;
-    font-size: 11px;
-    border-radius: 11px;
+    min-width: 44px;
+    height: 30px;
+    padding: 0 7px;
+    font-size: 10px;
+    border-radius: 9px;
   }
 
   .sc-btn-bean {
-    height: 40px;
-    min-width: 52px;
+    height: 34px;
+    min-width: 48px;
   }
 
   .sc-pill {
-    min-width: 33px;
-    height: 30px;
-    padding: 0 5px;
-    font-size: 10px;
+    min-width: 30px;
+    height: 26px;
+    padding: 0 4px;
+    font-size: 9.5px;
   }
 }
 
