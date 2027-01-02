@@ -36,6 +36,9 @@ echo "[1/6] Staging game web assets -> ${ASSETS_WWW}"
 cp "${ROOT_DIR}/game/index.html" "${ASSETS_WWW}/index.html"
 cp -R "${ROOT_DIR}/game/css" "${ASSETS_WWW}/css"
 cp -R "${ROOT_DIR}/game/js" "${ASSETS_WWW}/js"
+if [[ -d "${ROOT_DIR}/game/assets" ]]; then
+  cp -R "${ROOT_DIR}/game/assets" "${ASSETS_WWW}/assets"
+fi
 # Hide external GitHub source link inside the native Android APK shell.
 sed -i 's|<a id="source-link"[^>]*>Source on GitHub</a>||' "${ASSETS_WWW}/index.html"
 

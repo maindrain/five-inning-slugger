@@ -649,7 +649,7 @@
 
   function syncTouchHudDom() {
     if (!hudEl) return;
-    const isVisibleCtx = currentContext !== "hidden" && currentContext !== "menu";
+    const isVisibleCtx = currentContext !== "hidden" && currentContext !== "menu" && currentContext !== "intro" && currentContext !== "paused";
     const visible = Boolean(touchEnabled && isVisibleCtx);
 
     hudEl.classList.toggle("sc-hidden", !visible);
@@ -798,7 +798,7 @@
 
       // Menu navigation & Start toggle
       if (btnStart.edge) menuToggle = true;
-      if (ctx === "menu" || ctx === "hidden") {
+      if (ctx === "menu" || ctx === "hidden" || ctx === "paused") {
         if (btnA.edge) menuConfirm = true;
         if (btnB.edge) menuBack = true;
         if (btnLB.edge) menuCycle -= 1;
@@ -830,7 +830,7 @@
         } else if (ctx === "dugout") {
           out.dugoutSkip = true;
           out.skip = true;
-        } else if (ctx === "menu" || ctx === "hidden") {
+        } else if (ctx === "menu" || ctx === "hidden" || ctx === "paused") {
           menuBack = true;
         }
       }
@@ -1118,7 +1118,7 @@
       if (opts.stage !== undefined) currentOpts.stage = opts.stage;
       if (opts.showSteal !== undefined) currentOpts.showSteal = Boolean(opts.showSteal);
     }
-    if (changed && (nextCtx === "hidden" || nextCtx === "menu")) {
+    if (changed && (nextCtx === "hidden" || nextCtx === "menu" || nextCtx === "intro" || nextCtx === "paused")) {
       clearTouchState();
     }
     syncTouchHudDom();

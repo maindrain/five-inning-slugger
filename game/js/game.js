@@ -28,6 +28,7 @@
 
   // Screens: "title" | "setup" | "league" | "customizer" | "playing"
   let screen = "title";
+  let paused = false;
   let custIdx = 0;
 
   let setup = {
@@ -145,6 +146,7 @@
     FX.clear();
     heckles = [];
     leagueReward = null;
+    paused = false;
     clearHeldInputs();
     screen = "playing";
     if (swingMode === "bunt") swingMode = lastNonBuntMode;
@@ -155,6 +157,7 @@
 
     const simOpts = Object.assign({}, cfg, {
       roster,
+      withIntro: true,
       pitchFilter: cfg.mode === "bp" ? bpPitchFilter : "all",
       batterIdx: cfg.mode === "bp" ? custIdx : 0
     });
@@ -521,7 +524,28 @@
     if (id === "play_game") { startMode("game"); return true; }
     if (id === "rematch" || id === "play_again") { rematchCurrent(); return true; }
     if (id === "play_bp") { startMode("bp"); return true; }
-    if (id === "exit_bp" || id === "go_title") { goToTitle(); return true; }
+    if (id === "open_pause") {
+      SFX.unlock();
+      SFX.play({ type: "ui_click" });
+      paused = true;
+      clearHeldInputs();
+      updateCursor();
+      return true;
+    }
+    if (id === "pause_resume") {
+      SFX.unlock();
+      SFX.play({ type: "ui_click" });
+      paused = false;
+      clearHeldInputs();
+      updateCursor();
+      return true;
+    }
+    if (id === "pause_restart") {
+      paused = false;
+      rematchCurrent();
+      return true;
+    }
+    if (id === "exit_bp" || id === "go_title") { paused = false; goToTitle(); return true; }
     if (id === "mute" || id === "toggle_mute") { toggleMute(); return true; }
     if (id === "toggle_touch") { toggleTouchControls(); return true; }
     if (id === "handoff_ready") {
@@ -564,8 +588,8 @@
   }
 
   function updateCursor() {
-    const isActivePlay = screen === "playing" && state.status === "playing" &&
-      state.phase !== "dugoutGame" && state.phase !== "handoff";
+    const isActivePlay = screen === "playing" && state.status === "playing" && !paused &&
+      state.phase !== "dugoutGame" && state.phase !== "handoff" && state.phase !== "intro";
     canvas.classList.toggle("playing", isActivePlay && !hoverBtn);
     canvas.classList.toggle("hover-btn", Boolean(hoverBtn));
   }
@@ -573,13 +597,13 @@
   function updatePointerCoords(clientX, clientY) {
     const pt = GF_RENDER.toStage(clientX, clientY);
     hoverBtn = GF_RENDER.hitButton(pt.x, pt.y);
-    if (screen === "playing" && state.status === "playing") {
+    if (screen === "playing" && state.status === "playing" && !paused) {
       pciX = pt.pciX;
       pciY = pt.pciY;
       aimX = clamp(pt.pciX, -1.35, 1.35);
       aimY = clamp(pt.pciY, -1.35, 1.35);
       fieldX = clamp(pt.worldX !== undefined ? pt.worldX : pt.x, -40, 1000);
-      fieldY = clamp(pt.worldY !== undefined ? pt.worldY : pt.y, 160, 560);
+      fieldY = clamp(pt.worldY !== undefined ? pt.worldY : pt.y, 145, 560);
       hasMouseAim = true;
       hasMouseField = true;
     }
@@ -600,13 +624,14 @@
       handleButton(btn);
       return;
     }
+    if (paused) return;
     if (screen === "customizer" || screen === "setup" || screen === "league") return;
     if (screen === "title" && e.button === 0) {
       openSetup();
       return;
     }
     if (screen === "playing" && state.status === "playing") {
-      if (state.phase === "handoff") {
+      if (state.phase === "handoff" || state.phase === "intro") {
         if (e.button === 0) pendingConfirmHandoff = true;
         return;
       }
@@ -641,10 +666,11 @@
     const pt = updatePointerCoords(t0.clientX, t0.clientY);
     const btn = GF_RENDER.hitButton(pt.x, pt.y);
     if (btn) { handleButton(btn); return; }
+    if (paused) return;
     if (screen === "customizer" || screen === "setup" || screen === "league") return;
     if (screen === "title") { openSetup(); return; }
     if (screen === "playing" && state.status === "playing") {
-      if (state.phase === "handoff") {
+      if (state.phase === "handoff" || state.phase === "intro") {
         pendingConfirmHandoff = true;
         return;
       }
@@ -712,8 +738,23 @@
       return;
     }
 
-    if (state.phase === "handoff") {
-      if (k === "Escape") { goToTitle(); return; }
+    if (paused) {
+      if (k === "Escape" || k === "Enter" || k === " ") {
+        e.preventDefault();
+        paused = false;
+        SFX.play({ type: "ui_click" });
+        updateCursor();
+      }
+      return;
+    }
+
+    if (state.phase === "handoff" || state.phase === "intro") {
+      if (k === "Escape") {
+        paused = true;
+        clearHeldInputs();
+        updateCursor();
+        return;
+      }
       if (k === " " || k === "Enter") { e.preventDefault(); pendingConfirmHandoff = true; return; }
       return;
     }
@@ -749,14 +790,20 @@
 
     // Brawl minigame keyboard shortcuts
     if (state.phase === "brawl") {
-      if (k === "Escape") { goToTitle(); return; }
+      if (k === "Escape") { paused = true; clearHeldInputs(); updateCursor(); return; }
       if (k === "j" || k === "J" || k === " ") { e.preventDefault(); pendingPunchL = true; return; }
       if (k === "k" || k === "K") { pendingPunchR = true; return; }
       return;
     }
 
     if (k === "p" || k === "P") { toggleContactPower(); return; }
-    if (k === "Escape") { goToTitle(); return; }
+    if (k === "Escape") {
+      paused = true;
+      clearHeldInputs();
+      SFX.play({ type: "ui_click" });
+      updateCursor();
+      return;
+    }
 
     // X: Intentional Brushback / Bean Pitch in pitchSelect
     if ((k === "x" || k === "X") && state.phase === "pitchSelect" && !state.isMultiplayer) {
@@ -814,10 +861,10 @@
   }
 
   function baseStagePos(baseNum) {
-    if (baseNum === 1) return [700, 392];
-    if (baseNum === 2) return [480, 262];
-    if (baseNum === 3) return [260, 392];
-    return [480, 520];
+    if (baseNum === 1) return [668, 396];
+    if (baseNum === 2) return [480, 304];
+    if (baseNum === 3) return [292, 396];
+    return [480, 500];
   }
 
   function processEvents() {
@@ -831,6 +878,8 @@
       if (ev.type === "dugout_action") {
         if (ev.kind === "bottle_flip") SFX.play({ type: "dugout_flip" });
         else if (ev.kind === "wheel") SFX.play({ type: "dugout_tick" });
+      } else if (ev.type === "play_ball") {
+        SFX.play({ type: "handoff", player: 1 });
       } else {
         SFX.play(ev);
       }
@@ -1009,7 +1058,9 @@
 
   function currentInputContext() {
     if (screen !== "playing" || state.status !== "playing") return "menu";
+    if (paused) return "paused";
     const role = state.activeControlRole;
+    if (role === "intro" || state.phase === "intro") return "intro";
     if (role === "handoff" || state.phase === "handoff") return "handoff";
     if (role === "brawl" || state.phase === "brawl") return "brawl";
     if (role === "dugout" || state.phase === "dugoutGame") return "dugout";
@@ -1063,8 +1114,10 @@
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
     last = now;
 
-    if (brawlBtnDuckT > 0) brawlBtnDuckT = Math.max(0, brawlBtnDuckT - dt);
-    stepKeyboardAim(dt);
+    if (!paused) {
+      if (brawlBtnDuckT > 0) brawlBtnDuckT = Math.max(0, brawlBtnDuckT - dt);
+      stepKeyboardAim(dt);
+    }
 
     // Sync contextual touch overlay & poll Gamepad + Touch controls
     const ctxName = currentInputContext();
@@ -1095,9 +1148,22 @@
 
     // Gamepad menu navigation & pause shortcuts
     if (gp.menuToggle) {
-      if (screen === "playing") goToTitle();
-      else if (screen === "title") openSetup();
-      else goToTitle();
+      if (screen === "playing" && state.status === "playing") {
+        paused = !paused;
+        clearHeldInputs();
+        SFX.play({ type: "ui_click" });
+        updateCursor();
+      } else if (screen === "title") {
+        openSetup();
+      } else {
+        goToTitle();
+      }
+    } else if (paused) {
+      if (gp.menuBack || gp.menuConfirm) {
+        paused = false;
+        SFX.play({ type: "ui_click" });
+        updateCursor();
+      }
     } else if (screen !== "playing" || state.status === "gameOver") {
       if (gp.menuBack && screen !== "title") {
         goToTitle();
@@ -1111,12 +1177,14 @@
     }
 
     // Advance dugout/crowd heckle bubbles
-    for (let i = heckles.length - 1; i >= 0; i--) {
-      heckles[i].t += dt;
-      if (heckles[i].t >= heckles[i].dur) heckles.splice(i, 1);
+    if (!paused) {
+      for (let i = heckles.length - 1; i >= 0; i--) {
+        heckles[i].t += dt;
+        if (heckles[i].t >= heckles[i].dur) heckles.splice(i, 1);
+      }
     }
 
-    if (screen === "playing") {
+    if (screen === "playing" && !paused) {
       if (!FX.isFrozen || !FX.isFrozen()) {
         const p1g = gp.p1 || {};
         const p2g = gp.p2 || {};
@@ -1134,7 +1202,7 @@
         }
         if (p1g.fieldActive) {
           fieldX = clamp(p1g.fieldX, -40, 1000);
-          fieldY = clamp(p1g.fieldY, 160, 560);
+          fieldY = clamp(p1g.fieldY, 145, 560);
           hasMouseField = true;
         }
 
@@ -1156,7 +1224,7 @@
           duck,
           punchL: Boolean(pendingPunchL || p1g.punchL),
           punchR: Boolean(pendingPunchR || p1g.punchR),
-          confirmHandoff: Boolean(pendingConfirmHandoff || p1g.confirmHandoff || p2g.confirmHandoff)
+          confirmHandoff: Boolean(pendingConfirmHandoff || p1g.confirmHandoff || p2g.confirmHandoff || p1g.swing || p2g.swing)
         };
         if (hasMouseAim) {
           input.aimX = aimX;
@@ -1183,7 +1251,7 @@
           }
           if (p2g.fieldActive) {
             p2FieldX = clamp(p2g.fieldX, -40, 1000);
-            p2FieldY = clamp(p2g.fieldY, 160, 560);
+            p2FieldY = clamp(p2g.fieldY, 145, 560);
           }
           input.p2 = {
             swing: Boolean(pendingP2Swing || p2g.swing || p2g.dugoutAction),
@@ -1237,6 +1305,7 @@
 
     const ui = {
       screen,
+      paused,
       custIdx,
       roster,
       league,

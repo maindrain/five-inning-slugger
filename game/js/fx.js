@@ -88,14 +88,15 @@
    */
   function begin(ctx, vw, vh) {
     const c = ctx.canvas, ratio = Math.min(MAX_PIXEL_RATIO, root.devicePixelRatio || 1);
-    const pw = Math.max(1, Math.round(root.innerWidth * ratio)), ph = Math.max(1, Math.round(root.innerHeight * ratio));
-    if (c.width !== pw || c.height !== ph) { c.width = pw; c.height = ph; layers.clear(); }
-    const now = performance.now() / 1000;
+    const pw = Math.max(1, Math.round((root.innerWidth || (c && c.width) || vw) * ratio));
+    const ph = Math.max(1, Math.round((root.innerHeight || (c && c.height) || vh) * ratio));
+    if (c && (c.width !== pw || c.height !== ph)) { c.width = pw; c.height = ph; layers.clear(); }
+    const now = (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now()) / 1000;
     const rawDt = Math.min(MAX_FRAME, last ? Math.max(0, now - last) : 0);
     last = now;
     view.dt = rawDt;
     view.t += rawDt;
-    view.calm = calmQuery.matches;
+    view.calm = Boolean(calmQuery && calmQuery.matches);
 
     // Step hit-stop freeze timer cleanly using real frame dt
     if (freezeT > 0) freezeT = Math.max(0, freezeT - rawDt);
@@ -185,6 +186,7 @@
   function layer(key, w, h, paint, scale) {
     let c = layers.get(key);
     if (!c) {
+      if (typeof document === 'undefined' || !document.createElement) return null;
       const k = scale || view.k;
       c = document.createElement('canvas');
       c.width = Math.max(1, Math.ceil(w * k)); c.height = Math.max(1, Math.ceil(h * k));
@@ -223,17 +225,26 @@
 
   /** Additive soft light. */
   function glow(ctx, x, y, r, color, alpha) {
+    if (!r || r <= 0) return;
+    const a = ctx.globalAlpha, op = ctx.globalCompositeOperation;
+    ctx.globalAlpha = a * (alpha === undefined ? 1 : alpha);
+    ctx.globalCompositeOperation = 'lighter';
     let c = glows.get(color);
-    if (!c) {
+    if (!c && typeof document !== 'undefined' && document.createElement) {
       c = document.createElement('canvas'); c.width = c.height = 128;
       const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
       gr.addColorStop(0, color); gr.addColorStop(1, 'rgba(0,0,0,0)');
       g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
       glows.set(color, c);
     }
-    const a = ctx.globalAlpha, op = ctx.globalCompositeOperation;
-    ctx.globalAlpha = a * (alpha === undefined ? 1 : alpha); ctx.globalCompositeOperation = 'lighter';
-    ctx.drawImage(c, x - r, y - r, r * 2, r * 2);
+    if (c) {
+      ctx.drawImage(c, x - r, y - r, r * 2, r * 2);
+    } else if (ctx.createRadialGradient) {
+      const gr = ctx.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, color); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = gr;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+    }
     ctx.globalAlpha = a; ctx.globalCompositeOperation = op;
   }
 
@@ -301,7 +312,228 @@
       gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, color || '#000');
       g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
     }, 1);
+    if (!c) return;
     ctx.save(); ctx.globalAlpha = alpha; ctx.drawImage(c, view.x, view.y, view.w, view.h); ctx.restore();
+  }
+
+  // ---------- Retro-Modern Graphic-Novel Comic VFX Primitives ----------
+
+  /**
+   * Draws a crisp circular Ben-Day comic halftone dot cluster centered at (x, y).
+   * Dot radii taper smoothly from center to outer radius `r` in a single batched path.
+   */
+  function halftone(ctx, x, y, r, color, alpha, step) {
+    const radius = Math.max(4, r || 36);
+    const sp = Math.max(4, step || 8);
+    const maxDotR = sp * 0.36;
+    const cols = Math.ceil(radius / sp);
+    ctx.save();
+    ctx.globalAlpha *= (alpha === undefined ? 0.32 : alpha);
+    ctx.fillStyle = color || '#f5a142';
+    ctx.beginPath();
+    for (let gy = -cols; gy <= cols; gy++) {
+      const py = y + gy * sp;
+      const stagger = (gy & 1) ? sp * 0.5 : 0;
+      for (let gx = -cols; gx <= cols; gx++) {
+        const px = x + gx * sp + stagger;
+        const d = Math.hypot(px - x, py - y);
+        if (d >= radius) continue;
+        const t = 1 - d / radius;
+        const dr = maxDotR * (0.22 + 0.78 * t);
+        if (dr < 0.45) continue;
+        ctx.moveTo(px + dr, py);
+        ctx.arc(px, py, dr, 0, TAU);
+      }
+    }
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /**
+   * Draws a jagged crackling electric-cyan comic lightning bolt from (x1, y1) to (x2, y2)
+   * with neon outer glow, mid electric stroke, and hot white core. Calm-safe under reduced motion.
+   */
+  function lightningArc(ctx, x1, y1, x2, y2, color, width, segs) {
+    const dx = x2 - x1, dy = y2 - y1;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 2) return;
+    const count = Math.max(3, Math.min(12, segs || 6));
+    const lw = Math.max(1, width || 2.4);
+    const col = color || '#00e5ff';
+    const nx = -dy / dist, ny = dx / dist;
+    const amp = Math.min(20, dist * 0.16);
+    const tick = view.calm ? 1 : Math.floor(view.t * 24);
+    const pts = [[x1, y1]];
+    for (let i = 1; i < count; i++) {
+      const u = i / count;
+      const env = Math.sin(u * Math.PI);
+      const zig = (i % 2 === 0 ? 1 : -1) * (0.45 + 0.55 * rnd(tick * 13.7 + i * 29.3 + x1 * 0.07 + y2 * 0.05));
+      pts.push([
+        x1 + dx * u + nx * zig * amp * env,
+        y1 + dy * u + ny * zig * amp * env
+      ]);
+    }
+    pts.push([x2, y2]);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineJoin = 'miter';
+    ctx.lineCap = 'round';
+    const trace = () => {
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    };
+    // Outer neon aura
+    ctx.strokeStyle = col;
+    ctx.globalAlpha = 0.42;
+    ctx.lineWidth = lw * 2.8;
+    trace(); ctx.stroke();
+    // Crisp electric body
+    ctx.strokeStyle = col;
+    ctx.globalAlpha = 0.88;
+    ctx.lineWidth = lw * 1.35;
+    trace(); ctx.stroke();
+    // Hot white comic core
+    ctx.strokeStyle = '#ffffff';
+    ctx.globalAlpha = 0.96;
+    ctx.lineWidth = Math.max(0.8, lw * 0.6);
+    trace(); ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * Draws a sharp 4-point metallic glint star matching the sparkling stars on the Slug City SC crest.
+   */
+  function comicStar(ctx, x, y, r, color) {
+    const rad = Math.max(2, r || 8);
+    const inner = rad * 0.22;
+    const col = color || '#fffbeb';
+    ctx.save();
+    ctx.translate(x, y);
+    if (rad >= 5) glow(ctx, 0, 0, rad * 1.5, col, 0.36);
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const rr = (i % 2 === 0) ? rad : inner;
+      const a = -Math.PI * 0.5 + i * (Math.PI * 0.25);
+      if (i === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+      else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+    }
+    ctx.closePath();
+    ctx.fillStyle = col;
+    ctx.fill();
+    // Hot white needle core
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const rr = (i % 2 === 0) ? rad * 0.58 : inner * 0.6;
+      const a = -Math.PI * 0.5 + i * (Math.PI * 0.25);
+      if (i === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+      else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /**
+   * Emits stylized comic flame licks & fiery orange-gold embers at (x, y).
+   * Respects prefers-reduced-motion.
+   */
+  function flameSparks(ctx, x, y, count) {
+    // Supports both FX.flameSparks(ctx, x, y, count) and FX.flameSparks(x, y, count)
+    let px = x, py = y, n = count;
+    if (typeof ctx === 'number') { n = y; py = x; px = ctx; }
+    const total = view.calm ? Math.max(3, Math.ceil((n || 10) / 3)) : (n || 10);
+    const flameCols = ['#f97316', '#fb923c', '#dc2626', '#fde047', '#f59e0b'];
+    for (let i = 0; i < total; i++) {
+      const a = (i / total) * TAU + (Math.random() - 0.5) * 0.45;
+      const spd = 110 + Math.random() * 195;
+      emit({
+        x: px + Math.cos(a) * 6,
+        y: py + Math.sin(a) * 6,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 35,
+        g: -30,
+        drag: 2.6,
+        size: 6.5 + Math.random() * 6.0,
+        rot: a,
+        spin: 0,
+        life: 0.30 + Math.random() * 0.22,
+        color: flameCols[i % flameCols.length],
+        kind: 'flame'
+      });
+    }
+    // Fiery comic embers
+    burst(Math.ceil(total * 0.7), 240, {
+      x: px, y: py, vy: -45, color: '#fb923c', life: 0.48, size: 2.8, drag: 2.2, g: 80, kind: 'spark'
+    });
+  }
+
+  /**
+   * Draws the signature Retro-Modern Slug City concentric gold & electric-cyan diamond crest
+   * with chamfered metallic bevel, inner twilight navy badge, subtle halftone sheen, and corner rivets.
+   */
+  function diamondCrest(ctx, cx, cy, r, t) {
+    const rad = Math.max(10, r || 36);
+    const time = t !== undefined ? t : view.t;
+    const pulse = view.calm ? 0.85 : (0.72 + 0.28 * Math.sin(time * 4.2));
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Subtle electric-cyan outer halo
+    glow(ctx, 0, 0, rad * 1.45, '#00e5ff', 0.24 * pulse);
+
+    // Outer electric-cyan neon diamond rim
+    poly(ctx, [0, -rad * 1.08, rad * 1.08, 0, 0, rad * 1.08, -rad * 1.08, 0]);
+    ctx.strokeStyle = '#00e5ff';
+    ctx.lineWidth = Math.max(1.5, rad * 0.065);
+    ctx.stroke();
+
+    // Metallic cream-to-gold primary diamond bezel with crisp graphic-novel ink contour
+    poly(ctx, [0, -rad, rad, 0, 0, rad, -rad, 0]);
+    ink(ctx, fade(ctx, -rad * 0.5, -rad, rad * 0.5, rad, ['#fffbeb', '#fde047', '#f59e0b', '#9a5a08']), Math.max(1.8, rad * 0.07), '#080d1a');
+
+    // Inner twilight navy diamond core
+    const ir = rad * 0.76;
+    poly(ctx, [0, -ir, ir, 0, 0, ir, -ir, 0]);
+    ink(ctx, fade(ctx, 0, -ir, 0, ir, ['#1b2d56', '#101c38', '#091124']), Math.max(1.4, rad * 0.05), '#080d1a');
+
+    // Clipped inner warm sunset halftone + cyan hairline diamond
+    ctx.save();
+    poly(ctx, [0, -ir, ir, 0, 0, ir, -ir, 0]);
+    ctx.clip();
+    halftone(ctx, 0, ir * 0.22, ir * 0.92, '#f5a142', 0.22, Math.max(4, rad * 0.16));
+    const hr = ir * 0.84;
+    poly(ctx, [0, -hr, hr, 0, 0, hr, -hr, 0]);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+    ctx.lineWidth = Math.max(1, rad * 0.032);
+    ctx.stroke();
+    ctx.restore();
+
+    // 4 crisp metallic corner rivets on diamond points
+    const rv = rad * 0.88;
+    const rivetR = Math.max(1.3, rad * 0.055);
+    for (const [rx, ry] of [[0, -rv], [rv, 0], [0, rv], [-rv, 0]]) {
+      disc(ctx, rx, ry, rivetR);
+      ink(ctx, '#fffbeb', Math.max(0.8, rad * 0.025), '#080d1a');
+    }
+
+    // Crisp SC varsity monogram inside crest when large enough
+    if (rad >= 22) {
+      text(ctx, 'SC', 0, rad * 0.04, {
+        size: rad * 0.72,
+        weight: 900,
+        color: fade(ctx, 0, -rad * 0.36, 0, rad * 0.36, ['#fffbeb', '#fde047', '#f59e0b']),
+        line: '#080d1a',
+        width: Math.max(2.2, rad * 0.12)
+      });
+    }
+
+    // Sparkling 4-point metallic corner glint star
+    const gScale = view.calm ? 0.85 : (0.72 + 0.28 * Math.sin(time * 5.6 + 1.2));
+    comicStar(ctx, rad * 0.42, -rad * 0.46, Math.max(3.5, rad * 0.24) * gScale, '#fffbeb');
+    ctx.restore();
   }
 
   /**
@@ -320,8 +552,10 @@
       gr.addColorStop(1, 'rgba(255,244,210,0)');
       g.fillStyle = gr; g.fillRect(0, 0, 256, 64);
     }, 1);
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.drawImage(bloom, view.x, view.y, view.w, 120);
+    if (bloom) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(bloom, view.x, view.y, view.w, 120);
+    }
 
     // Impact screen flashes
     for (let i = 0; i < flashes.length; i++) {
@@ -403,40 +637,45 @@
     ctx.closePath();
   }
 
-  /** Draws a detailed miniature wooden baseball bat for bat-flip VFX. */
+  /** Draws a detailed metallic-gold retro-modern comic baseball bat for HR bat-flip VFX. */
   function drawFlipBat(ctx, scale) {
     const s = scale || 1;
     ctx.scale(s, s);
-    // Subtle golden-white motion aura around spinning bat
+    // Dual golden & electric-cyan motion spin arcs around flipping bat
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    ctx.strokeStyle = 'rgba(255, 224, 130, 0.35)';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.42)';
+    ctx.lineWidth = 4.2;
     ctx.beginPath();
-    ctx.arc(0, 0, 26, -0.7, 0.7);
+    ctx.arc(0, 0, 27, -0.75, 0.75);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(0, 229, 255, 0.34)';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, 31, 2.35, 3.65);
     ctx.stroke();
     ctx.restore();
 
-    // Handle & tapered ash wood barrel centered around COM
-    // Knob at x = -28, barrel tip at x = +28
+    // Handle & tapered metallic cream-to-gold barrel centered around COM
     poly(ctx, [-27, -2.8, -24, -2.8, -23, -1.8, -6, -2.2, 16, -5.2, 26, -5.6, 29, -3.6, 29, 3.6, 26, 5.6, 16, 5.2, -6, 2.2, -23, 1.8, -24, 2.8, -27, 2.8]);
-    ink(ctx, fade(ctx, 0, -5, 0, 5, ['#f3cc82', '#d79e43', '#9e6a22']), 1.4, '#4e3010');
+    ink(ctx, fade(ctx, 0, -5.5, 0, 5.5, ['#fffbeb', '#fde047', '#f59e0b', '#9a5a08']), 1.8, '#080d1a');
 
     // Grip tape wrap on handle
-    ctx.fillStyle = '#1b263b';
+    ctx.fillStyle = '#0f172a';
     ctx.fillRect(-23.5, -2.1, 15, 4.2);
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+    ctx.lineWidth = 0.9;
     for (let gx = -21; gx <= -10; gx += 3.2) {
       ctx.beginPath(); ctx.moveTo(gx, -2); ctx.lineTo(gx + 1.8, 2); ctx.stroke();
     }
-    // Specular wood highlight along top barrel
-    ctx.strokeStyle = 'rgba(255, 250, 230, 0.55)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.moveTo(-2, -1.8); ctx.lineTo(24, -3.6); ctx.stroke();
-    // Brand ring near sweet spot
-    ctx.fillStyle = '#1565c0';
-    ctx.fillRect(6, -3.6, 3, 7.2);
+    // Bright comic specular highlight along top barrel
+    ctx.strokeStyle = 'rgba(255, 254, 245, 0.85)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(-2, -2.0); ctx.lineTo(25, -3.8); ctx.stroke();
+    // Electric-cyan brand ring & 4-point glint star near sweet spot
+    ctx.fillStyle = '#00e5ff';
+    ctx.fillRect(6, -3.8, 3, 7.6);
+    comicStar(ctx, 21, -3.4, 5.5, '#fffbeb');
   }
 
   /** Moves and draws all particles in the current coordinate space. */
@@ -564,6 +803,78 @@
       } else if (p.kind === 'ring') {
         ctx.globalAlpha = f; ctx.strokeStyle = p.color; ctx.lineWidth = (p.width || 5) * f; disc(ctx, p.x, p.y, size); ctx.stroke();
 
+      } else if (p.kind === 'comicBurst') {
+        // Jagged graphic-novel comic starburst with crisp dark ink outline & hot inner core
+        const pop = f > 0.72 ? lerp(0.55, 1.18, (1 - f) / 0.28) : lerp(0.88, 1.18, f / 0.72);
+        const spikes = p.spikes || 12;
+        const outerR = size * pop;
+        const innerR = outerR * 0.48;
+        ctx.globalAlpha = Math.min(1, f * 2.6);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.beginPath();
+        for (let i = 0; i < spikes * 2; i++) {
+          const jitter = 0.86 + rnd(p.seed + i * 7.3) * 0.28;
+          const r = (i % 2 === 0 ? outerR : innerR) * jitter;
+          const a = (i / (spikes * 2)) * TAU;
+          if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ink(ctx, p.color || '#ffd54f', 2.4, '#09101f');
+        // Hot comic white inner flash
+        ctx.beginPath();
+        for (let i = 0; i < spikes * 2; i++) {
+          const r = (i % 2 === 0 ? outerR * 0.56 : innerR * 0.44);
+          const a = (i / (spikes * 2)) * TAU + 0.08;
+          if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ctx.fillStyle = '#fffde7';
+        ctx.fill();
+
+      } else if (p.kind === 'speedline') {
+        // Tapered comic-book radial speed wedge shooting outward
+        ctx.globalAlpha = Math.min(1, f * 2.0);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.angle || 0);
+        const len = (p.len || 38) * (0.45 + 0.55 * f);
+        const hw = Math.max(1.0, size * 0.48 * f);
+        poly(ctx, [-len * 0.35, 0, len * 0.42, -hw, len, 0, len * 0.42, hw]);
+        ink(ctx, p.color || '#ffd54f', 1.3, '#09101f');
+
+      } else if (p.kind === 'flame') {
+        // Stylized comic flame lick silhouette with crisp #080d1a ink outline & hot golden core
+        ctx.globalAlpha = Math.min(1, f * 2.2);
+        ctx.translate(p.x, p.y);
+        const dirAng = Math.atan2(p.vy || -1, p.vx || 0);
+        ctx.rotate(dirAng);
+        const len = size * (1.25 + f * 0.9);
+        const hw = Math.max(2, size * 0.48 * (0.45 + 0.55 * f));
+        ctx.beginPath();
+        ctx.moveTo(-len * 0.35, 0);
+        ctx.quadraticCurveTo(0, -hw * 1.25, len, 0);
+        ctx.quadraticCurveTo(0, hw * 1.25, -len * 0.35, 0);
+        ctx.closePath();
+        ink(ctx, p.color || '#f97316', 1.4, '#080d1a');
+        ctx.beginPath();
+        ctx.moveTo(-len * 0.16, 0);
+        ctx.quadraticCurveTo(len * 0.12, -hw * 0.58, len * 0.58, 0);
+        ctx.quadraticCurveTo(len * 0.12, hw * 0.58, -len * 0.16, 0);
+        ctx.closePath();
+        ctx.fillStyle = '#fffbeb';
+        ctx.fill();
+
+      } else if (p.kind === 'glint') {
+        // Crisp 4-point metallic comic glint star particle
+        ctx.globalAlpha = Math.min(1, f * 1.8);
+        comicStar(ctx, p.x, p.y, size * (0.45 + f * 0.7), p.color || '#fffbeb');
+
+      } else if (p.kind === 'halftoneRing') {
+        // Expanding Ben-Day comic halftone sunburst disc
+        halftone(ctx, p.x, p.y, size, p.color || '#f5a142', f * (p.alpha || 0.44), p.step || 8);
+
       } else if (p.kind === 'text') {
         ctx.globalAlpha = Math.min(1, f * 2);
         text(ctx, p.str, p.x, p.y, { size, color: p.color, line: 'rgba(0,0,0,.75)' });
@@ -577,50 +888,99 @@
 
   // ---------- High-Level Baseball VFX Presets ----------
 
+  /** Jagged comic-book starburst + radial speed-lines for BARRELED!, Home Runs & big plays. */
+  function comicBurst(x, y, color, count) {
+    const col = color || '#ffd54f';
+    const n = view.calm ? Math.max(4, Math.ceil((count || 12) / 3)) : (count || 12);
+    // Central graphic-novel comic starburst
+    emit({
+      x, y, vx: 0, vy: 0,
+      size: 28, grow: 52, spikes: 12,
+      spin: view.calm ? 0 : 1.4,
+      life: 0.34, color: col, kind: 'comicBurst'
+    });
+    // Radial comic action speed-lines bursting outward
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU + (Math.random() - 0.5) * 0.22;
+      const spd = 210 + Math.random() * 190;
+      const altCol = i % 3 === 0 ? '#ffffff' : (i % 3 === 1 ? col : '#00e5ff');
+      emit({
+        x: x + Math.cos(a) * 14,
+        y: y + Math.sin(a) * 14,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        angle: a,
+        len: 28 + Math.random() * 26,
+        drag: 3.2,
+        size: 3.6 + Math.random() * 2.2,
+        spin: 0,
+        life: 0.28 + Math.random() * 0.14,
+        color: altCol,
+        kind: 'speedline'
+      });
+    }
+  }
+
   /**
-   * Electric BARRELED! impact preset: camera shake, punch zoom, hit-stop,
-   * gold/cyan flash, dual shockwaves, 6 jagged lightning bolts, 36 sparks,
-   * star bursts, and an iconic spinning bat flip on HRs!
+   * Retro-Modern Graphic-Novel BARRELED! impact preset (matching cover.jpg & icon.png):
+   * camera shake, punch zoom, hit-stop, halftone sunburst ring, fiery comic flame spikes,
+   * crackling electric-cyan lightning bolts, 4-point metallic star glints, dual shockwaves,
+   * comic starburst + speed-lines, and an iconic spinning metallic gold bat flip on HRs!
    */
   function barrelImpact(x, y, isHR) {
     shake(isHR ? 14 : 10, isHR ? 0.36 : 0.28);
     zoomPulse(isHR ? 1.055 : 1.045, isHR ? 0.34 : 0.26, x, y);
     hitStop(isHR ? 0.085 : 0.06);
-    flash('#ffd54f', isHR ? 0.32 : 0.22, 0.20);
-    flash('#00e5ff', isHR ? 0.20 : 0.14, 0.15);
+    flash('#fde047', isHR ? 0.32 : 0.22, 0.20);
+    flash('#00e5ff', isHR ? 0.22 : 0.15, 0.16);
 
-    // Expanding shockwaves
-    emit({ x, y, vx: 0, vy: 0, size: 12, grow: isHR ? 320 : 250, width: 7, life: 0.42, color: '#ffd54f', coreColor: '#ffffff', kind: 'shockwave' });
-    emit({ x, y, vx: 0, vy: 0, size: 8, grow: isHR ? 220 : 180, width: 5, life: 0.34, color: '#00e5ff', coreColor: '#e0f7fa', kind: 'shockwave' });
+    // Expanding Ben-Day comic halftone sunburst backdrop
+    emit({
+      x, y, vx: 0, vy: 0,
+      size: isHR ? 24 : 18, grow: isHR ? 225 : 175,
+      step: 8, alpha: 0.48, life: 0.36,
+      color: isHR ? '#f97316' : '#38bdf8',
+      kind: 'halftoneRing'
+    });
 
-    // 6 jagged electric lightning bolts radiating outward
-    const boltCount = view.calm ? 3 : 6;
-    const boltColors = ['#00e5ff', '#ffd54f', '#80f5ff', '#ffe082', '#00e5ff', '#ffd54f'];
+    comicBurst(x, y, isHR ? '#f97316' : '#fde047', isHR ? 14 : 10);
+
+    // Fiery comic flame licks & embers bursting from the sweet spot!
+    flameSparks(x, y, isHR ? 14 : 9);
+
+    // Expanding golden & electric-cyan shockwaves
+    emit({ x, y, vx: 0, vy: 0, size: 12, grow: isHR ? 330 : 255, width: 7, life: 0.42, color: '#fde047', coreColor: '#fffbeb', kind: 'shockwave' });
+    emit({ x, y, vx: 0, vy: 0, size: 8, grow: isHR ? 235 : 185, width: 5, life: 0.34, color: '#00e5ff', coreColor: '#e0f7fa', kind: 'shockwave' });
+
+    // Crackling electric-cyan & gold comic lightning bolts radiating outward
+    const boltCount = view.calm ? 3 : (isHR ? 8 : 6);
+    const boltColors = ['#00e5ff', '#38bdf8', '#fde047', '#00e5ff', '#80f5ff', '#fb923c', '#00e5ff', '#fde047'];
     for (let i = 0; i < boltCount; i++) {
-      const baseA = (i / boltCount) * TAU + (Math.random() - 0.5) * 0.4;
+      const baseA = (i / boltCount) * TAU + (Math.random() - 0.5) * 0.38;
       emit({
         x: x + Math.cos(baseA) * 6,
         y: y + Math.sin(baseA) * 6,
-        vx: Math.cos(baseA) * 45,
-        vy: Math.sin(baseA) * 45,
+        vx: Math.cos(baseA) * 48,
+        vy: Math.sin(baseA) * 48,
         angle: baseA,
-        len: (isHR ? 68 : 52) + Math.random() * 26,
-        jitter: 14,
-        size: 3.0,
-        life: 0.30 + Math.random() * 0.12,
+        len: (isHR ? 74 : 56) + Math.random() * 28,
+        jitter: 15,
+        size: 3.1,
+        life: 0.32 + Math.random() * 0.12,
         color: boltColors[i % boltColors.length],
         kind: 'bolt'
       });
     }
 
-    // 36 glowing sparks (20 gold + 16 electric cyan)
-    burst(20, isHR ? 360 : 290, { x, y, color: '#ffd54f', life: 0.58, size: 3.6, drag: 2.2, g: 140, kind: 'spark' });
-    burst(16, isHR ? 320 : 260, { x, y, color: '#00e5ff', life: 0.50, size: 3.0, drag: 2.5, g: 90, kind: 'spark' });
+    // Glowing fiery gold + electric-cyan sparks
+    burst(18, isHR ? 360 : 290, { x, y, color: '#fde047', life: 0.56, size: 3.6, drag: 2.2, g: 135, kind: 'spark' });
+    burst(16, isHR ? 330 : 260, { x, y, color: '#00e5ff', life: 0.50, size: 3.0, drag: 2.5, g: 90, kind: 'spark' });
 
-    // Golden/white 5-point stars
-    burst(view.calm ? 3 : 8, isHR ? 240 : 190, { x, y, color: '#fff59d', life: 0.65, size: 7.5, drag: 2.0, g: 110, kind: 'star' });
+    // 4-point metallic glint stars + 5-point burst stars
+    burst(view.calm ? 3 : (isHR ? 10 : 7), isHR ? 255 : 195, { x, y, color: '#fffbeb', life: 0.62, size: 9.5, drag: 2.2, g: 80, kind: 'glint' });
+    burst(view.calm ? 2 : 5, isHR ? 220 : 175, { x, y, color: '#fde047', life: 0.58, size: 6.8, drag: 2.1, g: 100, kind: 'star' });
 
-    // Dramatic spinning bat flip on Barreled Home Runs
+    // Dramatic spinning metallic gold bat flip on Barreled Home Runs
     if (isHR && !view.calm) {
       emit({
         x: x - 44,
@@ -645,6 +1005,7 @@
       zoomPulse(1.03, 0.22, x, y);
       hitStop(0.04);
       flash('#ffe082', 0.18, 0.14);
+      comicBurst(x, y, '#ffd54f', 10);
     }
     emit({ x, y, vx: 0, vy: 0, size: 10, grow: isHR ? 230 : 165, width: 5, life: 0.30, color: isHR ? '#ffd54f' : '#fff8e1', coreColor: '#ffffff', kind: 'shockwave' });
     burst(isHR ? 22 : 14, isHR ? 260 : 195, { x, y, color: isHR ? '#ffd54f' : '#fff59d', life: 0.45, size: 2.8, drag: 2.6, g: 120, kind: 'spark' });
@@ -905,26 +1266,50 @@
     }
   }
 
-  /** Blazing orange/gold/magenta flame sparks + rising ember ring for HR Derby Fireball streaks. */
+  /** Retro-modern blazing comic flame licks, halftone sunburst, electric lightning & rising embers for HR Derby Fireball streaks. */
   function fireballBurst(x, y) {
     const cx = x !== undefined ? x : 480;
     const cy = y !== undefined ? y : 450;
-    shake(8.5, 0.24);
-    flash('#ff6d00', 0.24, 0.18);
-    flash('#e040fb', 0.14, 0.14);
+    shake(9.5, 0.26);
+    flash('#f97316', 0.26, 0.18);
+    flash('#00e5ff', 0.16, 0.14);
 
-    // Dual blazing shockwaves (molten orange + hot magenta-gold)
-    emit({ x: cx, y: cy, vx: 0, vy: 0, size: 10, grow: 260, width: 6.5, life: 0.38, color: '#ff6d00', coreColor: '#fff59d', kind: 'shockwave' });
-    emit({ x: cx, y: cy, vx: 0, vy: 0, size: 6, grow: 190, width: 4.5, life: 0.32, color: '#ff4081', coreColor: '#ffd54f', kind: 'shockwave' });
+    // Expanding comic halftone fire ring
+    emit({
+      x: cx, y: cy, vx: 0, vy: 0,
+      size: 20, grow: 210, step: 8, alpha: 0.46, life: 0.36,
+      color: '#f97316', kind: 'halftoneRing'
+    });
 
-    // Blazing orange / gold / magenta flame sparks with upward thermal lift
-    burst(18, 300, { x: cx, y: cy, vy: -75, color: '#ff6d00', life: 0.56, size: 3.6, drag: 2.0, g: -35, kind: 'spark' });
-    burst(14, 260, { x: cx, y: cy, vy: -90, color: '#ffd54f', life: 0.52, size: 3.2, drag: 2.2, g: -25, kind: 'spark' });
-    burst(12, 240, { x: cx, y: cy, vy: -60, color: '#ff4081', life: 0.48, size: 3.0, drag: 2.3, g: -15, kind: 'spark' });
+    // Stylized comic flame licks + fiery sparks
+    flameSparks(cx, cy, 14);
+
+    // Dual blazing shockwaves (molten orange-gold + electric cyan accent)
+    emit({ x: cx, y: cy, vx: 0, vy: 0, size: 10, grow: 270, width: 6.5, life: 0.38, color: '#f97316', coreColor: '#fffbeb', kind: 'shockwave' });
+    emit({ x: cx, y: cy, vx: 0, vy: 0, size: 6, grow: 195, width: 4.5, life: 0.32, color: '#00e5ff', coreColor: '#fde047', kind: 'shockwave' });
+
+    // Crackling cyan & fiery gold lightning bolts
+    const boltCount = view.calm ? 2 : 5;
+    for (let i = 0; i < boltCount; i++) {
+      const a = (i / boltCount) * TAU + (Math.random() - 0.5) * 0.45;
+      emit({
+        x: cx + Math.cos(a) * 6, y: cy + Math.sin(a) * 6,
+        vx: Math.cos(a) * 42, vy: Math.sin(a) * 42 - 18,
+        angle: a, len: 54 + Math.random() * 24, jitter: 13,
+        size: 2.8, life: 0.28 + Math.random() * 0.10,
+        color: i % 2 === 0 ? '#00e5ff' : '#fde047',
+        kind: 'bolt'
+      });
+    }
+
+    // Blazing orange / gold / crimson flame sparks with upward thermal lift
+    burst(16, 300, { x: cx, y: cy, vy: -75, color: '#f97316', life: 0.56, size: 3.6, drag: 2.0, g: -35, kind: 'spark' });
+    burst(12, 260, { x: cx, y: cy, vy: -90, color: '#fde047', life: 0.52, size: 3.2, drag: 2.2, g: -25, kind: 'spark' });
+    burst(view.calm ? 3 : 8, 220, { x: cx, y: cy, vy: -65, color: '#fffbeb', life: 0.56, size: 8.5, drag: 2.3, g: -20, kind: 'glint' });
 
     // Rising ember ring expanding outward and floating upward
-    const ringCount = view.calm ? 6 : 16;
-    const emberCols = ['#ff9100', '#ffd54f', '#ff4081', '#e040fb', '#ffab40'];
+    const ringCount = view.calm ? 6 : 14;
+    const emberCols = ['#fb923c', '#fde047', '#dc2626', '#00e5ff', '#f59e0b'];
     for (let i = 0; i < ringCount; i++) {
       const a = (i / ringCount) * TAU;
       emit({
@@ -934,11 +1319,11 @@
         vy: Math.sin(a) * 52 - 110,
         drag: 1.5,
         g: -42,
-        size: i % 2 === 0 ? 5.6 : 3.2,
+        size: i % 2 === 0 ? 6.2 : 3.2,
         spin: (Math.random() - 0.5) * 10,
         life: 0.62 + Math.random() * 0.32,
         color: emberCols[i % emberCols.length],
-        kind: i % 2 === 0 ? 'star' : 'dot'
+        kind: i % 2 === 0 ? 'glint' : 'dot'
       });
     }
   }
@@ -1050,11 +1435,12 @@
   root.FX = {
     TAU, view, begin, layer, mem, follow, rnd, lerp, clamp, ease,
     glow, shadow, ink, poly, disc, box, fade, text, bar, vignette,
+    halftone, lightningArc, comicStar, flameSparks, diamondCrest,
     emit, burst, particles, clear,
     shake, zoomPulse, hitStop, isFrozen, flash, post, hasKind,
     setCamera, diveSpray, dotLock, laserThrow,
-    barrelImpact, solidImpact, fireworks,
+    comicBurst, barrelImpact, solidImpact, fireworks,
     hbpImpact, brawlPunch, bubblePop, buffSparkle,
     fireballBurst, coinSparkle, trophyFireworks
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);
