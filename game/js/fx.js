@@ -37,7 +37,7 @@
    * pull-back to the outfield during fieldPlay). Respects prefers-reduced-motion.
    */
   function setCamera(zoom, focusX, focusY, rate) {
-    camFollow.targetZoom = clamp(zoom !== undefined ? zoom : 1, 0.72, 1.25);
+    camFollow.targetZoom = clamp(zoom !== undefined ? zoom : 1, 0.72, 1.38);
     camFollow.targetX = focusX !== undefined ? focusX : 480;
     camFollow.targetY = focusY !== undefined ? focusY : 300;
     camFollow.rate = rate !== undefined ? Math.max(0.5, rate) : 10;

@@ -234,15 +234,17 @@
         { id: "electric_cyan", name: "ELECTRIC CYAN", top: "#80f6ff", mid: "#00bcd4", bot: "#006064", grip: "#0f172a" }
       ],
       skinTones: ["#f5d0b5", "#f1c9a5", "#d9a074", "#b5784d", "#8d5b3c", "#5e3a24"],
+      hairStyles: ["fade", "flow", "dreads", "pompadour", "spiky", "surfer", "braids", "buzz", "curls"],
       facialHairs: ["none", "goatee", "mustache", "beard"],
-      eyewears: ["none", "shades", "eyeblack"],
+      eyewears: ["none", "cyan_shades", "amber_glasses", "aviators", "eyeblack", "round_shades", "gold_visor", "rose_shades", "clear_glasses", "shades"],
+      jewelries: ["none", "gold_chain", "iced_chain", "rope_chain", "studs_chain"],
       stances: ["balanced", "open", "closed", "crouched"],
       funNames: [
-        "Dingus Dingerson", "Babe Blitz", "Manny Masher", "Ace Maverick",
-        "Slider Sam", "Bucky Barrel", "Ricky Rockets", "Tater Tot",
-        "Flash Gordon", "Duke Diamond", "Hondo Hammer", "Clutch Carter",
-        "Ziggy Zoom", "Boomer Brooks", "Slick Rick", "Jett Jackson",
-        "Gordy Glove", "Chaz Crusher"
+        "Ricky Rockets", "Mateo Vega", "Marcus Vance", "Dante Cruz",
+        "Kenji Sato", "Trey Callahan", "Devon Brooks", "Carlos Mendez",
+        "Jaxon Cole", "Ace Maverick", "Kobe Reyes", "Vicente Ortiz",
+        "Babe Blitz", "Duke Diamond", "Clutch Carter", "Jett Jackson",
+        "Nico Alvarez", "Miles Sterling"
       ]
     },
     ballparks: [

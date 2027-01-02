@@ -5,7 +5,7 @@
 (function (root) {
   "use strict";
 
-  const STORAGE_KEY = "fis_roster_v1";
+  const STORAGE_KEY = "sc_roster_v2";
 
   function getData() {
     if (root.GF_DATA) return root.GF_DATA;
@@ -26,15 +26,17 @@
     { id: "ash", name: "CLASSIC ASH", top: "#e6c387", mid: "#c89d54", bot: "#966d2e", grip: "#231c18" }
   ];
   const FALLBACK_SKIN_COUNT = 6;
+  const FALLBACK_HAIRSTYLES = ["fade", "flow", "dreads", "pompadour", "spiky", "surfer", "braids", "buzz", "curls"];
   const FALLBACK_FACIAL = ["none", "goatee", "mustache", "beard"];
-  const FALLBACK_EYEWEAR = ["none", "shades", "eyeblack"];
+  const FALLBACK_EYEWEAR = ["none", "cyan_shades", "amber_glasses", "aviators", "eyeblack", "round_shades", "gold_visor", "rose_shades", "clear_glasses", "shades"];
+  const FALLBACK_JEWELRIES = ["none", "gold_chain", "iced_chain", "rope_chain", "studs_chain"];
   const FALLBACK_STANCES = ["balanced", "open", "closed", "crouched"];
   const FALLBACK_NAMES = [
-    "Dingus Dingerson", "Babe Blitz", "Manny Masher", "Ace Maverick",
-    "Slider Sam", "Bucky Barrel", "Ricky Rockets", "Tater Tot",
-    "Flash Gordon", "Duke Diamond", "Hondo Hammer", "Clutch Carter",
-    "Ziggy Zoom", "Boomer Brooks", "Slick Rick", "Jett Jackson",
-    "Gordy Glove", "Chaz Crusher"
+    "Ricky Rockets", "Mateo Vega", "Marcus Vance", "Dante Cruz",
+    "Kenji Sato", "Trey Callahan", "Devon Brooks", "Carlos Mendez",
+    "Jaxon Cole", "Ace Maverick", "Kobe Reyes", "Vicente Ortiz",
+    "Babe Blitz", "Duke Diamond", "Clutch Carter", "Jett Jackson",
+    "Nico Alvarez", "Miles Sterling"
   ];
 
   function getCustomizer() {
@@ -44,8 +46,10 @@
       teamColors: Array.isArray(c.teamColors) && c.teamColors.length ? c.teamColors : FALLBACK_COLORS,
       batStyles: Array.isArray(c.batStyles) && c.batStyles.length ? c.batStyles : FALLBACK_BATS,
       skinTones: Array.isArray(c.skinTones) && c.skinTones.length ? c.skinTones : new Array(FALLBACK_SKIN_COUNT).fill("#f1c9a5"),
+      hairStyles: Array.isArray(c.hairStyles) && c.hairStyles.length ? c.hairStyles : FALLBACK_HAIRSTYLES,
       facialHairs: Array.isArray(c.facialHairs) && c.facialHairs.length ? c.facialHairs : FALLBACK_FACIAL,
       eyewears: Array.isArray(c.eyewears) && c.eyewears.length ? c.eyewears : FALLBACK_EYEWEAR,
+      jewelries: Array.isArray(c.jewelries) && c.jewelries.length ? c.jewelries : FALLBACK_JEWELRIES,
       stances: Array.isArray(c.stances) && c.stances.length ? c.stances : FALLBACK_STANCES,
       funNames: Array.isArray(c.funNames) && c.funNames.length ? c.funNames : FALLBACK_NAMES
     };
@@ -56,20 +60,20 @@
     colorId: "royal",
     batStyle: "ash",
     lineup: [
-      { id: 0, name: "Ricky Rockets",    pos: "CF", num: "1",  contact: 82, power: 68, eye: 80, speed: 94, skin: 2, facialHair: "none",     eyewear: "shades",   stance: "crouched" },
-      { id: 1, name: "Slick Rick",       pos: "SS", num: "7",  contact: 86, power: 72, eye: 82, speed: 84, skin: 1, facialHair: "mustache", eyewear: "none",     stance: "balanced" },
-      { id: 2, name: "Dingus Dingerson", pos: "1B", num: "99", contact: 84, power: 94, eye: 78, speed: 58, skin: 0, facialHair: "goatee",   eyewear: "shades",   stance: "open" },
-      { id: 3, name: "Babe Blitz",       pos: "DH", num: "44", contact: 76, power: 95, eye: 74, speed: 52, skin: 3, facialHair: "beard",    eyewear: "eyeblack", stance: "closed" },
-      { id: 4, name: "Duke Diamond",     pos: "RF", num: "27", contact: 80, power: 84, eye: 76, speed: 78, skin: 4, facialHair: "goatee",   eyewear: "eyeblack", stance: "balanced" },
-      { id: 5, name: "Clutch Carter",    pos: "3B", num: "15", contact: 78, power: 82, eye: 80, speed: 68, skin: 1, facialHair: "none",     eyewear: "none",     stance: "open" },
-      { id: 6, name: "Jett Jackson",     pos: "LF", num: "21", contact: 77, power: 74, eye: 75, speed: 88, skin: 5, facialHair: "mustache", eyewear: "shades",   stance: "crouched" },
-      { id: 7, name: "Gordy Glove",      pos: "C",  num: "12", contact: 74, power: 76, eye: 84, speed: 54, skin: 2, facialHair: "beard",    eyewear: "none",     stance: "balanced" },
-      { id: 8, name: "Ziggy Zoom",       pos: "2B", num: "4",  contact: 81, power: 62, eye: 80, speed: 92, skin: 0, facialHair: "none",     eyewear: "eyeblack", stance: "crouched" }
+      { id: 0, name: "Ricky Rockets", pos: "CF", num: "1",  contact: 82, power: 68, eye: 80, speed: 94, skin: 4, hairStyle: "fade",      facialHair: "none",     eyewear: "cyan_shades",   jewelry: "gold_chain",  stance: "crouched", portrait: "b0" },
+      { id: 1, name: "Mateo Vega",    pos: "SS", num: "7",  contact: 86, power: 72, eye: 82, speed: 84, skin: 2, hairStyle: "flow",      facialHair: "goatee",   eyewear: "amber_glasses", jewelry: "studs_chain", stance: "balanced", portrait: "b1" },
+      { id: 2, name: "Marcus Vance",  pos: "1B", num: "99", contact: 84, power: 94, eye: 78, speed: 58, skin: 5, hairStyle: "dreads",    facialHair: "beard",    eyewear: "aviators",      jewelry: "gold_chain",  stance: "open",     portrait: "b2" },
+      { id: 3, name: "Dante Cruz",    pos: "DH", num: "44", contact: 76, power: 95, eye: 74, speed: 52, skin: 1, hairStyle: "pompadour", facialHair: "mustache", eyewear: "eyeblack",      jewelry: "rope_chain",  stance: "closed",   portrait: "b3" },
+      { id: 4, name: "Kenji Sato",    pos: "RF", num: "27", contact: 84, power: 82, eye: 82, speed: 78, skin: 1, hairStyle: "spiky",     facialHair: "none",     eyewear: "round_shades",  jewelry: "iced_chain",  stance: "balanced", portrait: "b4" },
+      { id: 5, name: "Trey Callahan", pos: "3B", num: "15", contact: 78, power: 84, eye: 78, speed: 70, skin: 0, hairStyle: "surfer",    facialHair: "beard",    eyewear: "gold_visor",    jewelry: "rope_chain",  stance: "open",     portrait: "b5" },
+      { id: 6, name: "Devon Brooks",  pos: "LF", num: "21", contact: 79, power: 76, eye: 76, speed: 88, skin: 5, hairStyle: "braids",    facialHair: "goatee",   eyewear: "rose_shades",   jewelry: "studs_chain", stance: "crouched", portrait: "b6" },
+      { id: 7, name: "Carlos Mendez", pos: "C",  num: "12", contact: 76, power: 78, eye: 84, speed: 54, skin: 2, hairStyle: "buzz",      facialHair: "mustache", eyewear: "none",          jewelry: "gold_chain",  stance: "balanced", portrait: "b7" },
+      { id: 8, name: "Jaxon Cole",    pos: "2B", num: "4",  contact: 83, power: 64, eye: 82, speed: 92, skin: 2, hairStyle: "curls",     facialHair: "mustache", eyewear: "clear_glasses", jewelry: "gold_chain",  stance: "crouched", portrait: "b8" }
     ],
     pitchers: [
-      { id: 0, name: "Ace Maverick",  pos: "SP", num: "34", velocity: 88, control: 84, stamina: 86, skin: 1, facialHair: "goatee",   eyewear: "none" },
-      { id: 1, name: "Slider Sam",    pos: "RP", num: "52", velocity: 84, control: 88, stamina: 74, skin: 3, facialHair: "mustache", eyewear: "shades" },
-      { id: 2, name: "Boomer Brooks", pos: "CL", num: "98", velocity: 95, control: 76, stamina: 68, skin: 4, facialHair: "beard",    eyewear: "eyeblack" }
+      { id: 0, name: "Ace Maverick",  pos: "SP", num: "34", velocity: 88, control: 84, stamina: 86, skin: 1, hairStyle: "flow",   facialHair: "goatee",   eyewear: "cyan_shades", jewelry: "gold_chain",  portrait: "p0" },
+      { id: 1, name: "Kobe Reyes",    pos: "RP", num: "52", velocity: 85, control: 88, stamina: 74, skin: 4, hairStyle: "dreads", facialHair: "beard",    eyewear: "shades",      jewelry: "studs_chain", portrait: "p1" },
+      { id: 2, name: "Vicente Ortiz", pos: "CL", num: "98", velocity: 95, control: 76, stamina: 68, skin: 2, hairStyle: "flow",   facialHair: "beard",    eyewear: "eyeblack",    jewelry: "gold_chain",  portrait: "p2" }
     ]
   };
 
@@ -121,9 +125,12 @@
         eye: normRating(p.eye, def.eye),
         speed: normRating(p.speed, def.speed),
         skin: skinNum,
+        hairStyle: c.hairStyles.includes(p.hairStyle) ? p.hairStyle : def.hairStyle,
         facialHair: c.facialHairs.includes(p.facialHair) ? p.facialHair : def.facialHair,
         eyewear: c.eyewears.includes(p.eyewear) ? p.eyewear : def.eyewear,
-        stance: c.stances.includes(p.stance) ? p.stance : def.stance
+        jewelry: c.jewelries.includes(p.jewelry) ? p.jewelry : def.jewelry,
+        stance: c.stances.includes(p.stance) ? p.stance : def.stance,
+        portrait: typeof p.portrait === "string" && p.portrait.trim().length > 0 ? p.portrait.trim().slice(0, 16) : def.portrait
       };
     });
 
@@ -143,8 +150,11 @@
         control: normRating(p.control, def.control),
         stamina: normRating(p.stamina, def.stamina),
         skin: skinNum,
+        hairStyle: c.hairStyles.includes(p.hairStyle) ? p.hairStyle : def.hairStyle,
         facialHair: c.facialHairs.includes(p.facialHair) ? p.facialHair : def.facialHair,
-        eyewear: c.eyewears.includes(p.eyewear) ? p.eyewear : def.eyewear
+        eyewear: c.eyewears.includes(p.eyewear) ? p.eyewear : def.eyewear,
+        jewelry: c.jewelries.includes(p.jewelry) ? p.jewelry : def.jewelry,
+        portrait: typeof p.portrait === "string" && p.portrait.trim().length > 0 ? p.portrait.trim().slice(0, 16) : def.portrait
       };
     });
 
@@ -247,12 +257,18 @@
     const c = getCustomizer();
     const step = dir !== undefined && dir < 0 ? -1 : 1;
 
-    if (field === "facialHair") {
+    if (field === "hairStyle") {
+      const i = c.hairStyles.indexOf(p.hairStyle);
+      p.hairStyle = c.hairStyles[cycleList(c.hairStyles, i, step)];
+    } else if (field === "facialHair") {
       const i = c.facialHairs.indexOf(p.facialHair);
       p.facialHair = c.facialHairs[cycleList(c.facialHairs, i, step)];
     } else if (field === "eyewear") {
       const i = c.eyewears.indexOf(p.eyewear);
       p.eyewear = c.eyewears[cycleList(c.eyewears, i, step)];
+    } else if (field === "jewelry") {
+      const i = c.jewelries.indexOf(p.jewelry);
+      p.jewelry = c.jewelries[cycleList(c.jewelries, i, step)];
     } else if (field === "stance") {
       const i = c.stances.indexOf(p.stance);
       p.stance = c.stances[cycleList(c.stances, i, step)];
