@@ -34,7 +34,7 @@
     flameRed: "#dc2626"
   };
 
-  // Safe browser-only preloader for Retro-Modern brand artwork, 12 portraits & all 26 transparent Nano Banana human ballplayer sprites (zero DOM crash in Node!)
+  // Safe browser-only preloader for Retro-Modern brand artwork, 12 portraits, 40 transparent Nano Banana sprites & 3 dugout minigame assets (zero DOM crash in Node!)
   const PORTRAIT_IDS = ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "p0", "p1", "p2"];
   const SPRITE_KEYS = [
     "batter_you_0", "batter_you_1", "batter_you_2", "batter_you_3",
@@ -43,15 +43,26 @@
     "pitcher_cpu_0", "pitcher_cpu_1", "pitcher_cpu_2", "pitcher_cpu_3",
     "fielder_you_0", "fielder_you_1", "fielder_you_2", "fielder_you_3",
     "fielder_cpu_0", "fielder_cpu_1", "fielder_cpu_2", "fielder_cpu_3",
+    "runner_you_0", "runner_you_1",
+    "runner_cpu_0", "runner_cpu_1",
+    "brawl_you_0", "brawl_you_1", "brawl_you_2", "brawl_you_3", "brawl_you_4",
+    "brawl_cpu_0", "brawl_cpu_1", "brawl_cpu_2", "brawl_cpu_3", "brawl_cpu_4",
     "catcher", "umpire"
   ];
+  const MINIGAME_FILES = {
+    dugout_bg: "assets/minigames/dugout_bg.jpg",
+    gum_batter_blow: "assets/minigames/gum_batter_blow.png",
+    gum_batter_splat: "assets/minigames/gum_batter_splat.png"
+  };
   const ASSETS = {
     cover: null, coverReady: false,
     icon: null, iconReady: false,
     portraits: Object.create(null),
     portraitsReady: Object.create(null),
     sprites: Object.create(null),
-    spritesReady: Object.create(null)
+    spritesReady: Object.create(null),
+    minigames: Object.create(null),
+    minigamesReady: Object.create(null)
   };
   if (typeof Image !== "undefined") {
     try {
@@ -77,6 +88,14 @@
         simg.src = "assets/sprites/" + sk + ".png";
         ASSETS.sprites[sk] = simg;
       }
+      const mgKeys = Object.keys(MINIGAME_FILES);
+      for (let i = 0; i < mgKeys.length; i++) {
+        const mk = mgKeys[i];
+        const mimg = new Image();
+        mimg.onload = () => { ASSETS.minigamesReady[mk] = true; };
+        mimg.src = MINIGAME_FILES[mk];
+        ASSETS.minigames[mk] = mimg;
+      }
     } catch (_) {}
   }
 
@@ -85,6 +104,16 @@
     if (!key || !ASSETS.sprites) return null;
     const img = ASSETS.sprites[key];
     if (img && (ASSETS.spritesReady[key] || img.complete) && img.naturalWidth > 0) {
+      return img;
+    }
+    return null;
+  }
+
+  /** Returns the loaded Retro-Modern dugout minigame asset Image if ready, else null (Node-safe). */
+  function getMinigameAsset(key) {
+    if (!key || !ASSETS.minigames) return null;
+    const img = ASSETS.minigames[key];
+    if (img && (ASSETS.minigamesReady[key] || img.complete) && img.naturalWidth > 0) {
       return img;
     }
     return null;
@@ -2783,23 +2812,7 @@
     ]);
     FX.ink(g, "#ffffff", 2.0, INK);
 
-    // ---- H. CLEAN OPEN FOUL TERRITORY: ON-DECK CIRCLES & LOW PADDED BASELINE RAILS ----
-    for (const [oxc, oyc] of [[186, 492], [774, 492]]) {
-      FX.disc(g, oxc, oyc + 1.5, 41, 15.2);
-      g.fillStyle = "rgba(18, 52, 22, 0.24)"; g.fill();
-      g.strokeStyle = "rgba(255, 254, 248, 0.78)";
-      g.lineWidth = 2.0;
-      FX.disc(g, oxc, oyc, 35, 12.8);
-      g.stroke();
-      FX.disc(g, oxc, oyc + 1.4, 22, 8.2);
-      g.fillStyle = "rgba(6, 10, 22, 0.42)"; g.fill();
-      FX.disc(g, oxc, oyc, 21.5, 7.8);
-      FX.ink(g, "#162038", 1.6, INK);
-      g.strokeStyle = parkId === "dome" ? "rgba(0, 229, 255, 0.55)" : "rgba(253, 224, 71, 0.52)";
-      g.lineWidth = 1.2;
-      FX.disc(g, oxc, oyc, 14.5, 5.2);
-      g.stroke();
-    }
+    // ---- H. CLEAN OPEN FOUL TERRITORY: LOW PADDED BASELINE RAILS (on-deck circles removed in v0.8.0!) ----
 
     for (const side of [-1, 1]) {
       const xOuter = side < 0 ? -310 : 1270;
@@ -3692,7 +3705,8 @@
       FX.disc(ctx, fx, fy + 2, 13.5 * sc, 5.5 * sc);
       ctx.stroke();
 
-      if (fp.stage === "chase" && !(fp.diveT > 0)) {
+      const isAutoInfield = fp.controlMode === "auto_infield" || fp.playType === "infield_grounder";
+      if (fp.stage === "chase" && !(fp.diveT > 0) && !isAutoInfield) {
         const curX = fp.mouseX !== undefined ? fp.mouseX : (ui && ui.fieldX !== undefined ? ui.fieldX : (ui && ui.worldX !== undefined ? ui.worldX : fp.landX));
         const curY = fp.mouseY !== undefined ? fp.mouseY : (ui && ui.fieldY !== undefined ? ui.fieldY : (ui && ui.worldY !== undefined ? ui.worldY : fp.landY));
         if (curX !== undefined && curY !== undefined) {
@@ -3723,31 +3737,82 @@
         }
         drawDivingFielder(ctx, fx, fy, sc, defColors, dvx, dvy, fp.diveT, fp.diveDur, { appearance: fApp, side: defSide });
       } else {
-        const vx = fp.vx || ((fp.landX || fx) - fx);
+        const ballX = fp.ballX !== undefined ? fp.ballX : (fp.bx !== undefined ? fp.bx : fx);
+        const ballY = fp.ballY !== undefined ? fp.ballY : (fp.by !== undefined ? fp.by : fy);
+        const ballZ = fp.ballZ !== undefined ? fp.ballZ : (fp.bz !== undefined ? fp.bz : 0);
+        const fvx = fp.fvx !== undefined ? fp.fvx : (fp.vx !== undefined ? fp.vx : (ballX - fx));
+        const fvy = fp.fvy !== undefined ? fp.fvy : (fp.vy !== undefined ? fp.vy : (ballY - fy));
         const moving = fp.stage === "chase" && (
-          Math.hypot(fp.vx || 0, fp.vy || 0) > 12 ||
-          Math.hypot((fp.landX || fx) - fx, (fp.landY || fy) - fy) > 10
+          Math.hypot(fvx || 0, fvy || 0) > 12 ||
+          Math.hypot(ballX - fx, ballY - fy) > 10
         );
         const throwPose = fp.stage === "throw" ? "cocked" : (fp.stage === "throwFlight" ? "follow" : null);
-        const ballDist = Math.hypot((fp.bx !== undefined ? fp.bx : (fp.ballX || fx)) - fx, (fp.by !== undefined ? fp.by : (fp.ballY || fy)) - fy);
+        const ballDist = Math.hypot(ballX - fx, ballY - fy);
         const reach = fp.stage === "chase" ? FX.clamp(1 - ballDist / 70, 0, 1) : 0.2;
-        const isGrounder = fp.contactKind === "grounder" || fp.isGrounder || (fp.bz !== undefined && fp.bz < 12);
-        const scoop = (fp.stage === "chase" && isGrounder && ballDist < 48) ? FX.clamp(1 - ballDist / 48, 0, 1) : 0;
+        const isGrounder = fp.playType === "infield_grounder" || fp.playType === "outfield_grounder" || fp.contactKind === "grounder" || fp.isGrounder || ballZ < 12;
+        const scoop = (fp.stage === "chase" && isGrounder && ballDist < 54) ? FX.clamp(1 - ballDist / 54, 0, 1) : 0;
         if (moving && !calm && Math.random() < 0.24) {
           FX.emit({
             x: fx + (Math.random() - 0.5) * 6, y: fy + 2,
-            vx: -Math.sign(vx || 1) * (12 + Math.random() * 18), vy: -8 - Math.random() * 12,
+            vx: -Math.sign(fvx || 1) * (12 + Math.random() * 18), vy: -8 - Math.random() * 12,
             grow: 8, size: 3.2, alpha: 0.26, life: 0.25, color: "#c9a67a", kind: "smoke"
           });
         }
         drawFielder(ctx, fx, fy, sc, defColors, reach, 0, bob, moving ? t * 18 : null, throwPose, {
           appearance: fApp,
           side: defSide,
-          dir: vx >= 0 ? 1 : -1,
-          facing: vx >= 0 ? 1 : -1,
+          dir: fvx >= 0 ? 1 : -1,
+          facing: fvx >= 0 ? 1 : -1,
           scoop
         });
       }
+    }
+
+    // v0.8.0: When fp.fielders array is present during fieldPlay, draw ALL 7+ live defenders (base coverage + auto-infield scoopers!)
+    if (isFieldPlay && Array.isArray(fp.fielders) && fp.fielders.length > 0) {
+      const sorted = fp.fielders.map((ff, idx) => ({ ff, idx })).sort((a, b) => (a.ff.y || 0) - (b.ff.y || 0));
+      for (let si = 0; si < sorted.length; si++) {
+        const { ff, idx } = sorted[si];
+        if (!ff) continue;
+        const role = ff.role || (FIELDERS[idx] ? FIELDERS[idx].role : "CF");
+        const bob = calm ? 0 : Math.sin(t * 3.4 + idx * 1.3) * 1.2;
+        const isActive = Boolean(ff.active || idx === fp.fielderIdx || idx === fp.activeIdx || (fp.role && role === fp.role && fp.fielderIdx === undefined && fp.activeIdx === undefined));
+        if (isActive) {
+          const ax = fp.fx !== undefined ? fp.fx : (ff.x !== undefined ? ff.x : 480);
+          const ay = fp.fy !== undefined ? fp.fy : (ff.y !== undefined ? ff.y : 300);
+          drawActiveFielder(ax, ay, bob, role);
+          continue;
+        }
+        // Non-active pitcher is already drawn by drawPitcher() on the mound!
+        if (role === "P") continue;
+        const fx = ff.x !== undefined ? ff.x : (FIELDERS[idx] ? FIELDERS[idx].x : 480);
+        const fy = ff.y !== undefined ? ff.y : (FIELDERS[idx] ? FIELDERS[idx].y : 300);
+        const sc = FX.clamp(0.58 + ((fy - 180) / 315) * 0.36, 0.58, 0.96);
+        const fApp = fielderAppearance(idx, role);
+        const fvx = ff.vx || 0;
+        const fvy = ff.vy || 0;
+        const spd = Math.hypot(fvx, fvy);
+        const facing = ff.facing !== undefined ? ff.facing : (Math.abs(fvx) > 6 ? (fvx >= 0 ? 1 : -1) : (fx < 480 ? 1 : -1));
+        const pose = ff.pose || (spd > 18 ? "sprint" : "ready");
+        const isSprinting = pose === "sprint" || spd > 18;
+        if (pose === "dive") {
+          drawDivingFielder(ctx, fx, fy, sc, defColors, facing * 80, 0, 0.25, 0.4, { appearance: fApp, side: defSide });
+        } else {
+          if (isSprinting && !calm && Math.random() < 0.16) {
+            FX.emit({
+              x: fx + (Math.random() - 0.5) * 5, y: fy + 2,
+              vx: -facing * (10 + Math.random() * 14), vy: -6 - Math.random() * 8,
+              grow: 7, size: 2.8, alpha: 0.22, life: 0.22, color: "#c9a67a", kind: "smoke"
+            });
+          }
+          drawFielder(ctx, fx, fy, sc, defColors, pose === "scoop" ? 0.85 : (ff.covering ? 0.35 : 0.1), 0, bob,
+            isSprinting ? t * 17 + idx : null,
+            pose === "throw" ? "cocked" : null,
+            { appearance: fApp, side: defSide, dir: facing, facing, scoop: pose === "scoop" ? 0.85 : 0 }
+          );
+        }
+      }
+      return;
     }
 
     // Build lookup map of animated s.defPlay actors (primary, secondary, tertiary) by fielder index
@@ -3964,9 +4029,9 @@
     const skinCol = app ? getSkinColor(app.skin) : "#e2b591";
     const num = opt.num !== undefined && opt.num !== null ? String(opt.num) : "";
 
-    // Nano Banana sprinting / lead-off human baserunner sprite (zero block figures anywhere on the field!)
+    // v0.8.0 Retro-Modern glove-free baserunner sprite (batting helmet + batting gloves, ZERO fielding glove!)
     const side = isCpuTeam(colors, opt.side) ? "cpu" : "you";
-    const rSp = getSprite("fielder_" + side + "_" + (running ? 1 : 0));
+    const rSp = getSprite("runner_" + side + "_" + (running ? 1 : 0));
     if (rSp) {
       const sc = FX.clamp(0.62 + ((y - 290) / 220) * 0.34, 0.62, 0.96);
       const hop = running && !FX.view.calm ? Math.abs(Math.cos(stridePhase)) * 3.6 : 0;
@@ -3976,7 +4041,7 @@
       drawPlayerShadow(ctx, 0, 2, 16, 4.6, 0.40);
       ctx.translate(0, -hop);
       if (dir < 0) ctx.scale(-1, 1);
-      if (running) ctx.rotate(0.08);
+      if (running) ctx.rotate(0.06);
       drawSpriteAnchored(ctx, rSp, running ? 70 : 64, 0.5, 0.985);
       ctx.restore();
       return;
@@ -4124,26 +4189,51 @@
       }
     }
 
-    // 1c. Live FieldPlay offensive runner(s) sprinting along base-rounding arcs if not already in s.runners
+    // 1c. Live FieldPlay offensive runner(s): prefer v0.8.0 fp.liveRunners (exact per-runner curBase!) with legacy runnerProgress fallback
     if (s.phase === "fieldPlay" && s.fieldPlay && activeRunners.length === 0) {
       const fp = s.fieldPlay;
-      const prog = Math.max(0, fp.runnerProgress || 0);
-      if (prog > 0.005) {
-        const maxSeg = Math.min(3, Math.floor(prog));
-        const segT = prog >= 4 ? 1 : (prog - maxSeg);
-        const pt = evalRunnerPathPoint(0, maxSeg, segT, Math.max(1, maxSeg + 1));
-        drawMiniRunner(ctx, pt.x, pt.y, offColors, t * 17, pt.dir, true, runnerExtra(0, team));
+      if (Array.isArray(fp.liveRunners) && fp.liveRunners.length > 0) {
+        // Suppress stationary fallback runners while liveRunners owns all offensive runners on the field
+        occupiedByAnim[1] = true;
+        occupiedByAnim[2] = true;
+        occupiedByAnim[3] = true;
+        for (let ri = 0; ri < fp.liveRunners.length; ri++) {
+          const lr = fp.liveRunners[ri];
+          if (!lr || lr.out || lr.scored) continue;
+          const cb = FX.clamp(lr.curBase !== undefined ? lr.curBase : (lr.startBase || 0), 0, 4);
+          if (cb <= 0.01 && lr.startBase === 0) continue;
+          const segBase = Math.min(3, Math.floor(cb));
+          const segT = cb >= 4 ? 1 : (cb - segBase);
+          const isMoving = lr.moving !== undefined ? Boolean(lr.moving) : (segT > 0.01 && segT < 0.99);
+          const pt = evalRunnerPathPoint(segBase, 0, segT, 1);
+          if (!calm && isMoving && segT > 0.85 && segT < 0.99 && Math.random() < 0.30) {
+            FX.emit({
+              x: pt.x - pt.dir * 5 + (Math.random() - 0.5) * 5, y: pt.y + 3,
+              vx: -pt.dir * (14 + Math.random() * 18), vy: -9 - Math.random() * 12,
+              grow: 12, size: 4.0, alpha: 0.32, life: 0.28, color: "#d7b48a", kind: "smoke"
+            });
+          }
+          drawMiniRunner(ctx, pt.x, pt.y, offColors, t * 17 + ri * 1.9, pt.dir, isMoving, runnerExtra(lr.startBase || ri, team));
+        }
+      } else {
+        const prog = Math.max(0, fp.runnerProgress || 0);
+        if (prog > 0.005) {
+          const maxSeg = Math.min(3, Math.floor(prog));
+          const segT = prog >= 4 ? 1 : (prog - maxSeg);
+          const pt = evalRunnerPathPoint(0, maxSeg, segT, Math.max(1, maxSeg + 1));
+          drawMiniRunner(ctx, pt.x, pt.y, offColors, t * 17, pt.dir, true, runnerExtra(0, team));
 
-        if (bases) {
-          for (let bIdx = 0; bIdx < 3; bIdx++) {
-            if (!bases[bIdx]) continue;
-            occupiedByAnim[bIdx + 1] = true;
-            const adv = Math.min(4 - (bIdx + 1), prog);
-            const curBase = bIdx + 1 + adv;
-            const fIdx = Math.min(3, Math.floor(curBase));
-            const sT = curBase >= 4 ? 1 : (curBase - fIdx);
-            const upt = evalRunnerPathPoint(bIdx + 1, Math.max(0, fIdx - (bIdx + 1)), sT, 2);
-            drawMiniRunner(ctx, upt.x, upt.y, offColors, t * 16 + bIdx * 1.7, upt.dir, true, runnerExtra(bIdx + 1, team));
+          if (bases) {
+            for (let bIdx = 0; bIdx < 3; bIdx++) {
+              if (!bases[bIdx]) continue;
+              occupiedByAnim[bIdx + 1] = true;
+              const adv = Math.min(4 - (bIdx + 1), prog);
+              const curBase = bIdx + 1 + adv;
+              const fIdx = Math.min(3, Math.floor(curBase));
+              const sT = curBase >= 4 ? 1 : (curBase - fIdx);
+              const upt = evalRunnerPathPoint(bIdx + 1, Math.max(0, fIdx - (bIdx + 1)), sT, 2);
+              drawMiniRunner(ctx, upt.x, upt.y, offColors, t * 16 + bIdx * 1.7, upt.dir, true, runnerExtra(bIdx + 1, team));
+            }
           }
         }
       }
@@ -4789,15 +4879,15 @@
     ctx.restore();
   }
 
-  function drawCatcherAndUmpire(ctx, s, targetScreenX, targetScreenY, hasPitch) {
+  function drawCatcherAndUmpire(ctx, s, targetScreenX, targetScreenY, hasPitch, batterOnRight) {
     const isStrikeout = s.msgT > 0 && /STRIKEOUT|STRIKE THREE/i.test(s.msg || "");
     const umpSp = getSprite("umpire");
     const catSp = getSprite("catcher");
 
     if (umpSp || catSp) {
-      // Smoothly shift catcher laterally toward incoming pitch target + subtle glove-pop framing bounce!
-      const desiredCx = PLATE.x + 12 + (hasPitch ? FX.clamp((targetScreenX - PLATE.x) * 0.20, -16, 16) : 0);
-      const desiredCyOff = hasPitch ? FX.clamp((targetScreenY - SZ.cy) * 0.07, -4, 4) : 0;
+      // Center direct-rear catcher squarely at PLATE.x (shifting ±16px to frame incoming pitches!)
+      const desiredCx = PLATE.x + (hasPitch ? FX.clamp((targetScreenX - PLATE.x) * 0.22, -16, 16) : 0);
+      const desiredCyOff = hasPitch ? FX.clamp((targetScreenY - SZ.cy) * 0.06, -4, 4) : 0;
       const k = FX.ease(14);
       look.catcherGx = FX.lerp(look.catcherGx, desiredCx, k);
       look.catcherGy = FX.lerp(look.catcherGy, desiredCyOff, k);
@@ -4806,30 +4896,31 @@
         ? Math.sin(FX.clamp((1.2 - (s.msgT || 0)) / 0.45, 0, 1) * Math.PI) * -4.0
         : 0;
 
-      // 1. Crouched Catcher framing pitches right behind home plate (further from camera than umpire)
+      // 1. Direct-rear Catcher low behind home plate (translucent during pitch so Strike Zone is 100% unobstructed!)
       if (catSp) {
         const cx = look.catcherGx;
-        const cy = PLATE.y + 58 + look.catcherGy + catchPop;
+        const cy = PLATE.y + 80 + look.catcherGy + catchPop;
         ctx.save();
-        drawPlayerShadow(ctx, cx, PLATE.y + 61, 30, 7.5, 0.38);
-        if (hasPitch) ctx.globalAlpha = 0.90;
+        ctx.globalAlpha = hasPitch ? 0.45 : 0.85;
+        drawPlayerShadow(ctx, cx, PLATE.y + 82, 28, 7.0, 0.34);
         ctx.translate(cx, cy);
-        drawSpriteAnchored(ctx, catSp, 96, 0.5, 0.985);
+        drawSpriteAnchored(ctx, catSp, 92, 0.5, 0.985);
         ctx.restore();
       }
 
-      // 2. Home-plate Umpire crouched in the outside slot behind catcher (closer to camera, zero overlap with mitt!)
+      // 2. Direct-rear Umpire in authentic MLB inside slot behind catcher (pops on Strikeout call!)
       if (umpSp) {
-        const ux = PLATE.x + 58, uy = PLATE.y + 84;
+        const ux = PLATE.x + (batterOnRight ? -20 : 20);
+        const uy = PLATE.y + 102;
         ctx.save();
-        drawPlayerShadow(ctx, ux, uy + 2, 24, 6.2, 0.28);
-        ctx.globalAlpha = 0.86;
+        ctx.globalAlpha = isStrikeout ? 0.94 : (hasPitch ? 0.36 : 0.86);
+        drawPlayerShadow(ctx, ux, uy + 2, 24, 6.0, 0.26);
         ctx.translate(ux, uy + (isStrikeout && !FX.view.calm ? -4 : 0));
         if (isStrikeout && !FX.view.calm) {
-          ctx.rotate(0.06);
-          FX.glow(ctx, 18, -72, 24, "#ff5252", 0.35);
+          ctx.rotate(batterOnRight ? -0.06 : 0.06);
+          FX.glow(ctx, batterOnRight ? -16 : 16, -68, 24, "#ff5252", 0.38);
         }
-        drawSpriteAnchored(ctx, umpSp, 102, 0.5, 0.985);
+        drawSpriteAnchored(ctx, umpSp, 98, 0.5, 0.985);
         ctx.restore();
       }
       return;
@@ -5455,116 +5546,205 @@
     return { tx: fx, ty: fy };
   }
 
-  /** Phase 2: World-space interactive fielding visuals — landing ring, ball-height arc, target base beacon, mini throw arc, live throw flight! */
+  /** v0.8.0: World-space interactive fielding visuals — live moving 3D ball physics, airborne-only bullseye, base target rings & threat pips, floating throw-meter arc, and live throw flight! */
   function drawFieldPlayWorld(ctx, s, ui, t) {
     const fp = s.fieldPlay;
     if (!fp) return;
     const calm = FX.view.calm;
     const pulse = calm ? 1 : 0.72 + 0.28 * Math.sin(t * 9);
 
-    // 1. Pulsing Gold Target Base Beacon on target bag (1B/2B/3B/HOME)
-    const tb = normalizeBaseIdx(fp.throwTargetBase || 1);
-    const tbPos = basePoint(tb);
-    const tbLabel = tb === 4 ? "HOME" : (tb + "B");
+    const recBase = normalizeBaseIdx(fp.recommendedBase || fp.throwTargetBase || 1);
+    const queuedBase = fp.queuedBase ? normalizeBaseIdx(fp.queuedBase) : (fp.throwTargetBase ? normalizeBaseIdx(fp.throwTargetBase) : 0);
+    const threats = Array.isArray(fp.threatBases) ? fp.threatBases : [];
+    const recTag = String(fp.recTag || (fp.doublePlayPossible ? "DP" : (fp.sacFlyPossible ? "TAG" : "OUT"))).toUpperCase();
+    const bob = calm ? 0 : Math.sin(t * 7) * 2.8;
+
+    // 1. World Base Target Rings on all 4 bags (1B/2B/3B/HOME) with gold recommended rim + micro-tag, cyan queued lock & amber threat pips!
     ctx.save();
-    FX.glow(ctx, tbPos[0], tbPos[1], 34, "#ffd54f", 0.45 * pulse);
-    ctx.strokeStyle = "#ffd54f";
-    ctx.lineWidth = 2.6;
-    FX.poly(ctx, [tbPos[0], tbPos[1] - 13, tbPos[0] + 22, tbPos[1], tbPos[0], tbPos[1] + 13, tbPos[0] - 22, tbPos[1]]);
-    ctx.stroke();
-    // Floating beacon badge (below bag for 2B so it stays clear of the 405 wall plaque, above for other bases)
-    const bob = calm ? 0 : Math.sin(t * 7) * 3.0;
-    const badgeY = (tb === 2 ? tbPos[1] + 16 : tbPos[1] - 42) + bob;
-    FX.box(ctx, tbPos[0] - 24, badgeY, 48, 17, 8);
-    FX.ink(ctx, "rgba(10, 18, 36, 0.92)", 1.5, "#ffd54f");
-    FX.text(ctx, tbLabel, tbPos[0], badgeY + 9, { size: 10, weight: 900, font: FONT, color: "#ffd54f" });
+    for (let b = 1; b <= 4; b++) {
+      const bp = basePoint(b);
+      const isRec = b === recBase;
+      const isQueued = b === queuedBase;
+      const isThreat = typeof threats[b - 1] === "boolean" ? Boolean(threats[b - 1]) : (threats.indexOf(b) >= 0);
+      const bLbl = b === 4 ? "HOME" : (b + "B");
+
+      if (!isRec && !isQueued && !isThreat) {
+        // Subtle tappable ring indicator so player knows every bag is interactive
+        ctx.strokeStyle = "rgba(148, 197, 255, 0.34)";
+        ctx.lineWidth = 1.6;
+        FX.poly(ctx, [bp[0], bp[1] - 11, bp[0] + 19, bp[1], bp[0], bp[1] + 11, bp[0] - 19, bp[1]]);
+        ctx.stroke();
+        continue;
+      }
+
+      if (isRec) {
+        FX.glow(ctx, bp[0], bp[1], 36, "#fde047", 0.44 * pulse);
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = 2.8;
+        FX.poly(ctx, [bp[0], bp[1] - 14, bp[0] + 24, bp[1], bp[0], bp[1] + 14, bp[0] - 24, bp[1]]);
+        ctx.stroke();
+      }
+      if (isQueued) {
+        FX.glow(ctx, bp[0], bp[1], 30, "#00e5ff", 0.46 * pulse);
+        ctx.strokeStyle = "#00e5ff";
+        ctx.lineWidth = 2.4;
+        FX.poly(ctx, [bp[0], bp[1] - 11, bp[0] + 19, bp[1], bp[0], bp[1] + 11, bp[0] - 19, bp[1]]);
+        ctx.stroke();
+      } else if (isThreat && !isRec) {
+        FX.glow(ctx, bp[0], bp[1], 24, "#fb923c", 0.34 * pulse);
+        ctx.strokeStyle = "#fb923c";
+        ctx.lineWidth = 2.2;
+        FX.poly(ctx, [bp[0], bp[1] - 12, bp[0] + 20, bp[1], bp[0], bp[1] + 12, bp[0] - 20, bp[1]]);
+        ctx.stroke();
+      }
+
+      // Amber threat pip on top-right of active threat bags
+      if (isThreat) {
+        FX.disc(ctx, bp[0] + 18, bp[1] - 10, 5.2);
+        FX.ink(ctx, "#fb923c", 1.5, INK);
+      }
+
+      // Floating base + micro-tag badge (below bag for 2B to clear CF wall plaque, above for 1B/3B/HOME)
+      if (isRec || isQueued) {
+        const badgeY = (b === 2 ? bp[1] + 16 : bp[1] - 42) + bob;
+        const tagStr = isRec && recTag ? `${bLbl} · ${recTag}` : (isQueued ? `LOCK ${bLbl}` : bLbl);
+        const bw = Math.max(52, tagStr.length * 6.8 + 14);
+        const borderCol = isQueued ? "#00e5ff" : "#fde047";
+        FX.box(ctx, bp[0] - bw * 0.5, badgeY, bw, 18, 9);
+        FX.ink(ctx, "rgba(8, 14, 30, 0.94)", 1.6, borderCol);
+        FX.text(ctx, tagStr, bp[0], badgeY + 9.5, { size: 9.8, weight: 900, font: FONT, color: borderCol });
+      }
+    }
     ctx.restore();
 
-    // 2. Ball-Height & Landing-Spot Indicator + 3D Batted Baseball ("chase" stage)
+    // 2. Live 3D Moving Baseball + Ground Shadow + Airborne-Only Landing Bullseye ("chase" stage)
     if (fp.stage === "chase") {
       const lx = fp.landX !== undefined ? fp.landX : 480;
       const ly = fp.landY !== undefined ? fp.landY : 280;
-      const bx = fp.ballX !== undefined ? fp.ballX : lx;
-      const by = fp.ballY !== undefined ? fp.ballY : ly;
-      const bz = Math.max(0, fp.ballZ || 0);
+      const bx = fp.ballX !== undefined ? fp.ballX : (fp.bx !== undefined ? fp.bx : lx);
+      const by = fp.ballY !== undefined ? fp.ballY : (fp.by !== undefined ? fp.by : ly);
+      const bz = Math.max(0, fp.ballZ !== undefined ? fp.ballZ : (fp.bz || 0));
       const peakZ = Math.max(12, fp.peakZ || 120);
       const hFrac = FX.clamp(bz / peakZ, 0, 1.25);
       const nearImpact = hFrac < 0.24;
 
-      // Ground landing target ring + shrinking outer altitude ring proportional to ballZ / peakZ!
-      ctx.save();
-      const ringCol = nearImpact ? "#ffd54f" : "#00e5ff";
-      FX.glow(ctx, lx, ly, 26, ringCol, nearImpact ? 0.45 : 0.28);
+      const pt = String(fp.playType || "").toLowerCase();
+      const isGrounderType = pt === "infield_grounder" || pt === "outfield_grounder" || fp.contactKind === "grounder" || fp.isGrounder;
+      const showAirBullseye = !fp.hasBounced && !isGrounderType && (pt === "flyball" || pt === "linedrive" || peakZ > 36) && bz > 1;
 
-      // Inner landing impact ring on grass/dirt
-      ctx.strokeStyle = ringCol;
-      ctx.lineWidth = 2.4;
-      FX.disc(ctx, lx, ly, 16, 7.5);
-      ctx.stroke();
+      if (showAirBullseye) {
+        ctx.save();
+        const ringCol = nearImpact ? "#ffd54f" : "#00e5ff";
+        FX.glow(ctx, lx, ly, 26, ringCol, nearImpact ? 0.45 : 0.28);
 
-      // Inner landing crosshair
-      ctx.strokeStyle = "rgba(255,255,255,0.75)";
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.moveTo(lx - 9, ly); ctx.lineTo(lx + 9, ly);
-      ctx.moveTo(lx, ly - 4.5); ctx.lineTo(lx, ly + 4.5);
-      ctx.stroke();
-
-      // Shrinking outer altitude ring tightening onto ground ring at impact!
-      if (bz > 2) {
-        const outerRx = 16 + hFrac * 42;
-        const outerRy = 7.5 + hFrac * 20;
-        ctx.strokeStyle = nearImpact ? "#fff176" : "rgba(255, 255, 255, 0.85)";
-        ctx.lineWidth = nearImpact ? 2.6 : 1.8;
-        ctx.setLineDash(nearImpact ? [] : [6, 4]);
-        FX.disc(ctx, lx, ly, outerRx, outerRy);
+        // Inner landing impact ring on grass/dirt
+        ctx.strokeStyle = ringCol;
+        ctx.lineWidth = 2.4;
+        FX.disc(ctx, lx, ly, 16, 7.5);
         ctx.stroke();
-        ctx.setLineDash([]);
-      }
 
-      // Subtle vertical altitude drop line from airborne baseball to its ground shadow
-      if (bz > 6) {
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.24)";
-        ctx.lineWidth = 1.2;
-        ctx.setLineDash([3, 3]);
+        // Inner landing crosshair
+        ctx.strokeStyle = "rgba(255,255,255,0.75)";
+        ctx.lineWidth = 1.3;
         ctx.beginPath();
-        ctx.moveTo(bx, by - bz);
-        ctx.lineTo(bx, by);
+        ctx.moveTo(lx - 9, ly); ctx.lineTo(lx + 9, ly);
+        ctx.moveTo(lx, ly - 4.5); ctx.lineTo(lx, ly + 4.5);
         ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      ctx.restore();
 
-      // 3D Batted Baseball arcing overhead with crisp ground shadow
-      const ballR = FX.clamp(5.2 + hFrac * 3.8, 4.6, 10.2);
-      const trail = fp.trail && fp.trail.length >= 2 ? fp.trail : [[bx - (fp.ballVx || 0) * 0.05, by - bz + 8], [bx, by - bz]];
-      drawBaseball(ctx, bx, by - bz, ballR, t * 22, trail, nearImpact ? "#ffd54f" : "#ffffff", by);
+        // Shrinking outer altitude ring tightening onto ground ring at impact!
+        if (bz > 2) {
+          const outerRx = 16 + hFrac * 42;
+          const outerRy = 7.5 + hFrac * 20;
+          ctx.strokeStyle = nearImpact ? "#fff176" : "rgba(255, 255, 255, 0.85)";
+          ctx.lineWidth = nearImpact ? 2.6 : 1.8;
+          ctx.setLineDash(nearImpact ? [] : [6, 4]);
+          FX.disc(ctx, lx, ly, outerRx, outerRy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Subtle vertical altitude drop line from airborne baseball to its ground shadow
+        if (bz > 6) {
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.24)";
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(bx, by - bz);
+          ctx.lineTo(bx, by);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        ctx.restore();
+      } else if (isGrounderType && !calm) {
+        // Crisp dirt/grass skip shadow & velocity indicator on live hopping/rolling grounders!
+        FX.shadow(ctx, bx, by + 1, 7.5, 3.0, 0.34);
+      }
+
+      // Normalize fp.trail (supports both [x, y] and {x, y, z} entries)
+      let trail = null;
+      if (Array.isArray(fp.trail) && fp.trail.length >= 2) {
+        trail = fp.trail.map(ptItem => Array.isArray(ptItem)
+          ? ptItem
+          : [ptItem.x, (ptItem.y || 0) - (ptItem.z || 0)]);
+      } else {
+        const vx = fp.ballVx !== undefined ? fp.ballVx : (fp.vx || 0);
+        const vy = fp.ballVy !== undefined ? fp.ballVy : (fp.vy || 0);
+        trail = [[bx - vx * 0.045, by - bz - vy * 0.045], [bx, by - bz]];
+      }
+
+      // Live 3D Batted Baseball moving continuously across the ballpark with live ground shadow
+      const ballR = FX.clamp(5.0 + hFrac * 3.8, 4.6, 10.2);
+      drawBaseball(ctx, bx, by - bz, ballR, t * 24, trail, nearImpact ? "#ffd54f" : "#ffffff", by);
     }
 
-    // 3. Compact Floating Mini Throw Meter right next to the fielder during "throw" stage
+    // 3. Sleek Floating Throw-Meter Arc right above the ball holder during "throw" stage!
     if (fp.stage === "throw") {
       const fx = fp.fx !== undefined ? fp.fx : 480;
       const fy = fp.fy !== undefined ? fp.fy : 320;
       const ch = FX.clamp(fp.throwCharge || 0, 0, 1);
-      const mx = fx + 20, my = fy - 48, mw = 68, mh = 11;
+      const ax = fx, ay = fy - 54, ar = 26;
+      const aStart = Math.PI * 1.12;
+      const aSweep = Math.PI * 0.76;
+
       ctx.save();
-      FX.box(ctx, mx - 3, my - 3, mw + 6, mh + 6, 6);
-      FX.ink(ctx, "rgba(8, 14, 28, 0.90)", 1.2, "rgba(255,255,255,0.32)");
-      // Laser sweet spot (0.60..0.86)
-      ctx.fillStyle = "rgba(255, 213, 79, 0.45)";
-      ctx.fillRect(mx + mw * 0.60, my, mw * 0.26, mh);
-      // Red errant tip (>0.96)
-      ctx.fillStyle = "rgba(255, 82, 82, 0.72)";
-      ctx.fillRect(mx + mw * 0.94, my, mw * 0.06, mh);
-      // Live fill
-      const fCol = ch > 0.96 ? "#ff5252" : (ch >= 0.60 && ch <= 0.86 ? "#ffd54f" : "#00e5ff");
-      FX.box(ctx, mx, my, mw * ch, mh, 3);
-      ctx.fillStyle = fCol; ctx.fill();
+      // Dark ink backing arc
+      ctx.strokeStyle = "rgba(8, 13, 26, 0.88)";
+      ctx.lineWidth = 10;
+      ctx.lineCap = "round";
+      ctx.beginPath(); ctx.arc(ax, ay, ar, aStart, aStart + aSweep); ctx.stroke();
+
+      // Track background
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+      ctx.lineWidth = 6.5;
+      ctx.beginPath(); ctx.arc(ax, ay, ar, aStart, aStart + aSweep); ctx.stroke();
+
+      // Gold LASER sweet zone (0.60..0.86)
+      ctx.strokeStyle = "rgba(253, 224, 71, 0.90)";
+      ctx.lineWidth = 7.5;
+      ctx.beginPath(); ctx.arc(ax, ay, ar, aStart + aSweep * 0.60, aStart + aSweep * 0.86); ctx.stroke();
+
+      // Red ERRANT tip (>0.95)
+      ctx.strokeStyle = "rgba(255, 82, 82, 0.92)";
+      ctx.lineWidth = 7.5;
+      ctx.beginPath(); ctx.arc(ax, ay, ar, aStart + aSweep * 0.94, aStart + aSweep); ctx.stroke();
+
+      // Live charge sweep + glowing marker pip
+      if (ch > 0.005) {
+        const fCol = ch > 0.96 ? "#ff5252" : (ch >= 0.60 && ch <= 0.86 ? "#fde047" : "#00e5ff");
+        ctx.strokeStyle = fCol;
+        ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.arc(ax, ay, ar, aStart, aStart + aSweep * ch); ctx.stroke();
+        const ma = aStart + aSweep * ch;
+        FX.disc(ctx, ax + Math.cos(ma) * ar, ay + Math.sin(ma) * ar, 4.8);
+        FX.ink(ctx, "#ffffff", 1.6, INK);
+      }
       ctx.restore();
     }
 
     // 4. Live Laser / Good / Errant Throw Flight ("throwFlight" stage)
     if (fp.stage === "throwFlight") {
+      const tb = normalizeBaseIdx(fp.throwTargetBase || queuedBase || recBase || 1);
+      const tbPos = basePoint(tb);
       const fromX = fp.throwFromX !== undefined ? fp.throwFromX : (fp.fx || 480);
       const fromY = fp.throwFromY !== undefined ? fp.throwFromY : (fp.fy || 320);
       const toX = fp.throwToX !== undefined ? fp.throwToX : tbPos[0];
@@ -6563,73 +6743,146 @@
     ctx.restore();
   }
 
-  /** Interactive Fielding HUD — Clean chase badge + compact Throw Meter & Base Targets ("fieldPlay"). */
+  /** v0.8.0 Interactive Fielding HUD — Desktop Bottom-Right Diamond Throw Widget across all stages, touch-clean pills, and Throw Meter! */
   function drawFieldPlayHud(ctx, s, ui, t) {
     const fp = s.fieldPlay;
     if (!fp) return;
     const hover = ui.hoverBtn || null;
-    const pulse = FX.view.calm ? 1 : (0.72 + 0.28 * Math.sin(t * 9));
+    const calm = FX.view.calm;
+    const pulse = calm ? 1 : (0.72 + 0.28 * Math.sin(t * 9));
     const touchOn = Boolean(ui && ui.touchEnabled);
+    const hasPad = (ui && ui.padCount) > 0;
+    const isAutoInfield = fp.controlMode === "auto_infield" || fp.playType === "infield_grounder";
 
+    const recBase = normalizeBaseIdx(fp.recommendedBase || fp.throwTargetBase || 1);
+    const queuedBase = fp.queuedBase ? normalizeBaseIdx(fp.queuedBase) : (fp.throwTargetBase ? normalizeBaseIdx(fp.throwTargetBase) : 0);
+    const threats = Array.isArray(fp.threatBases) ? fp.threatBases : [];
+    const recTag = String(fp.recTag || (fp.doublePlayPossible ? "DP" : (fp.sacFlyPossible ? "TAG" : "OUT"))).toUpperCase();
+    const ch = FX.clamp(fp.throwCharge || 0, 0, 1);
+
+    // 1. Desktop-only Bottom-Right Diamond Throw Widget (visible across ALL fieldPlay stages: chase, throw, throwFlight!)
+    // Hidden on touch where the ergonomic 148x148px DOM right-thumb Diamond Pad owns base throws.
+    if (!touchOn) {
+      const v = FX.view;
+      const cx = (v.w ? (v.x + v.w) : SW) - 96;
+      const cy = 496;
+      const off = 42;
+      const nodes = [
+        { b: 2, x: cx, y: cy - off, lbl: "2B", hint: hasPad ? "Y" : "2" },
+        { b: 3, x: cx - off, y: cy, lbl: "3B", hint: hasPad ? "X" : "3" },
+        { b: 1, x: cx + off, y: cy, lbl: "1B", hint: hasPad ? "B" : "1" },
+        { b: 4, x: cx, y: cy + off, lbl: "HOME", hint: hasPad ? "A" : "4" }
+      ];
+
+      ctx.save();
+      // Sleek chamfered widget backing
+      drawRetroPanel(ctx, cx - 78, cy - 78, 156, 156, { cut: 14, accent: fp.stage === "throw" ? PAL.goldBright : PAL.cyanRim, subAccent: PAL.cyanNeon, alpha: 0.88, halftone: false });
+
+      // Inner connecting diamond lines
+      FX.poly(ctx, [cx, cy - off + 10, cx + off - 10, cy, cx, cy + off - 10, cx - off + 10, cy]);
+      ctx.strokeStyle = "rgba(148, 197, 255, 0.36)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Center stage label
+      const centerStr = fp.stage === "throw" ? "THROW" : (fp.stage === "throwFlight" ? "RELAY" : "QUEUE");
+      FX.text(ctx, centerStr, cx, cy + 0.5, { size: 8.5, weight: 900, font: FONT, color: "#94a3b8" });
+
+      for (let i = 0; i < nodes.length; i++) {
+        const nd = nodes[i];
+        const bid = "throw_" + nd.b;
+        const r = 21;
+        const isRec = nd.b === recBase;
+        const isQueued = nd.b === queuedBase;
+        const isThreat = typeof threats[nd.b - 1] === "boolean" ? Boolean(threats[nd.b - 1]) : (threats.indexOf(nd.b) >= 0);
+        const isHov = hover === bid;
+        const isCharging = fp.stage === "throw" && ch > 0.01 && (isQueued || (!queuedBase && isRec));
+
+        buttons.push({ id: bid, x: nd.x - r - 2, y: nd.y - r - 2, w: (r + 2) * 2, h: (r + 2) * 2 });
+
+        if (isRec) FX.glow(ctx, nd.x, nd.y, 28, "#fde047", 0.40 * pulse);
+        if (isQueued) FX.glow(ctx, nd.x, nd.y, 26, "#00e5ff", 0.44 * pulse);
+
+        // Hold-charge ring around active charging base
+        if (isCharging) {
+          ctx.strokeStyle = ch > 0.96 ? "#ff5252" : (ch >= 0.60 && ch <= 0.86 ? "#fde047" : "#00e5ff");
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(nd.x, nd.y, r + 4, -Math.PI * 0.5, -Math.PI * 0.5 + FX.TAU * ch);
+          ctx.stroke();
+        }
+
+        const fillGrad = isRec
+          ? FX.fade(ctx, nd.x, nd.y - r, nd.x, nd.y + r, ["#f59e0b", "#9a5a08"])
+          : (isQueued ? FX.fade(ctx, nd.x, nd.y - r, nd.x, nd.y + r, ["#0284c7", "#0f294a"])
+            : FX.fade(ctx, nd.x, nd.y - r, nd.x, nd.y + r, ["#1e3460", "#0b1224"]));
+        const rimCol = isQueued ? "#00e5ff" : (isRec ? "#fde047" : (isHov ? "#ffffff" : "rgba(148, 197, 255, 0.58)"));
+
+        FX.disc(ctx, nd.x, nd.y, r);
+        FX.ink(ctx, fillGrad, isQueued || isRec ? 2.4 : 1.6, rimCol);
+
+        FX.text(ctx, nd.lbl, nd.x, nd.y - 3, {
+          size: nd.b === 4 ? 8.5 : 10.5, weight: 900, font: FONT, color: "#ffffff", line: INK, width: 2
+        });
+        FX.text(ctx, "[" + nd.hint + "]", nd.x, nd.y + 9, {
+          size: 7.5, weight: 900, font: FONT, color: isRec ? "#fffbeb" : "#93c5fd"
+        });
+
+        // Amber threat pip on live runner threat bases
+        if (isThreat) {
+          FX.disc(ctx, nd.x + 15, nd.y - 14, 4.4);
+          FX.ink(ctx, "#fb923c", 1.3, INK);
+        }
+        // Micro-tag pill on recommended base
+        if (isRec && recTag) {
+          FX.box(ctx, nd.x - 18, nd.y - r - 11, 36, 12, 6);
+          FX.ink(ctx, "#fde047", 1.2, INK);
+          FX.text(ctx, recTag, nd.x, nd.y - r - 4.5, { size: 7.2, weight: 900, font: FONT, color: INK });
+        }
+      }
+      ctx.restore();
+    }
+
+    // 2. Stage Status Callouts (device-neutral & clean — legacy tiny bottom-center base row is GONE on touch!)
     if (fp.stage === "chase") {
       const diving = fp.diveT > 0;
-      if (touchOn && !diving) return;
+      if (touchOn && !diving && !isAutoInfield) return;
       ctx.save();
-      const w = diving ? 210 : 196;
-      FX.box(ctx, 480 - w * 0.5, 554, w, 30, 15);
-      FX.ink(ctx, "rgba(8, 14, 28, 0.88)", 1.6, diving ? "#ffd54f" : "#00e5ff");
-      FX.text(ctx, diving ? "⚡ DIVING!" : "FIELD · DIVE", 480, 569.5, {
-        size: 12.5, weight: 900, font: FONT, color: diving ? "#ffd54f" : "#e0f7fa"
+      const lbl = diving
+        ? "⚡ DIVING CATCH!"
+        : (isAutoInfield
+          ? "AUTO-INFIELD — PRE-LOAD BASE!"
+          : (hasPad ? "CHASE · RB/RT DIVE · Y/X/B/A QUEUE" : "CHASE · SPACE DIVE · 1-4 QUEUE"));
+      const w = Math.min(340, Math.max(210, lbl.length * 7.4 + 28));
+      FX.box(ctx, 480 - w * 0.5, 556, w, 28, 14);
+      FX.ink(ctx, "rgba(8, 14, 28, 0.90)", 1.6, diving || isAutoInfield ? "#fde047" : "#00e5ff");
+      FX.text(ctx, lbl, 480, 570.5, {
+        size: 11.5, weight: 900, font: FONT, color: diving || isAutoInfield ? "#fde047" : "#e0f7fa", fit: w - 20
       });
       ctx.restore();
       return;
     }
 
     if (fp.stage === "throw") {
-      const mw = touchOn ? 320 : 400, mx = 480 - mw * 0.5, my = 562;
-      const tb = normalizeBaseIdx(fp.throwTargetBase || 1);
-      const ch = FX.clamp(fp.throwCharge || 0, 0, 1);
-
+      const mw = touchOn ? 270 : 340, mx = 480 - mw * 0.5, my = 566;
       ctx.save();
       if (fp.doublePlayPossible || fp.sacFlyPossible) {
         const sitText = fp.doublePlayPossible ? "⚡ DOUBLE PLAY → 2B!" : "THROW HOME — TAG UP!";
-        const sitCol = fp.doublePlayPossible ? "#00e5ff" : "#ffd54f";
-        FX.glow(ctx, 480, my - 56, 110, sitCol, 0.30 * pulse);
-        FX.box(ctx, 366, my - 68, 228, 24, 12);
+        const sitCol = fp.doublePlayPossible ? "#00e5ff" : "#fde047";
+        FX.glow(ctx, 480, my - 46, 110, sitCol, 0.30 * pulse);
+        FX.box(ctx, 366, my - 58, 228, 24, 12);
         FX.ink(ctx, "rgba(8, 16, 36, 0.94)", 1.8, sitCol);
-        FX.text(ctx, sitText, 480, my - 55.5, { size: 12, weight: 900, font: FONT, color: sitCol });
+        FX.text(ctx, sitText, 480, my - 45.5, { size: 12, weight: 900, font: FONT, color: sitCol });
       }
 
-      // Compact Throw Meter Panel (no verbose tutorial footer!)
-      FX.box(ctx, mx - 14, my - 40, mw + 28, 60, 14);
-      FX.ink(ctx, "rgba(8, 14, 28, 0.92)", 1.6, "rgba(255, 213, 79, 0.55)");
+      // Clean compact Throw Meter Pill (zero legacy base buttons on touch!)
+      FX.box(ctx, mx - 14, my - 26, mw + 28, 44, 14);
+      FX.ink(ctx, "rgba(8, 14, 28, 0.92)", 1.6, "rgba(253, 224, 71, 0.58)");
 
-      const baseBtns = [
-        { id: "throw_1", idx: 1, label: touchOn ? "1B" : "1B [1]" },
-        { id: "throw_2", idx: 2, label: touchOn ? "2B" : "2B [2]" },
-        { id: "throw_3", idx: 3, label: touchOn ? "3B" : "3B [3]" },
-        { id: "throw_4", idx: 4, label: touchOn ? "HOME" : "HOME [4]" }
-      ];
-      const bgap = 8;
-      const bw = Math.floor((mw - bgap * 3) / 4);
-      const bStartX = 480 - (4 * bw + 3 * bgap) * 0.5;
-      for (let i = 0; i < baseBtns.length; i++) {
-        const bb = baseBtns[i];
-        const active = tb === bb.idx;
-        drawButton(ctx, {
-          id: bb.id,
-          x: bStartX + i * (bw + bgap),
-          y: my - 33,
-          w: bw, h: 24,
-          label: bb.label,
-          style: active ? "power" : "chipOff",
-          active,
-          hover: hover === bb.id,
-          radius: 8, fontSize: 10.5
-        });
-      }
+      const callout = ch > 0.01 ? "RELEASE IN GOLD FOR LASER!" : "FIELDED — PICK YOUR BASE!";
+      FX.text(ctx, callout, 480, my - 14, { size: 10, weight: 900, font: FONT, color: "#fffbeb" });
 
-      const ty = my - 1, th = 14;
+      const ty = my - 2, th = 14;
       FX.box(ctx, mx, ty, mw, th, 7);
       FX.ink(ctx, "#141c33", 1.2, "rgba(255,255,255,0.22)");
 
@@ -6667,12 +6920,13 @@
 
     if (fp.stage === "throwFlight") {
       const qual = String(fp.throwQuality || "good").toLowerCase();
-      const lbl = qual === "laser" ? "⚡ LASER THROW!" : (qual === "errant" ? "WILD OVERTHROW!" : "THROW IN FLIGHT!");
+      const lbl = qual === "laser" ? "⚡ LASER THROW!" : (qual === "errant" ? "WILD OVERTHROW!" : "THROW IN FLIGHT — TAP 2ND BASE TO RELAY!");
       const col = qual === "laser" ? "#ffd54f" : (qual === "errant" ? "#ff7066" : "#80f5ff");
       ctx.save();
-      FX.box(ctx, 356, 552, 248, 32, 16);
+      const w = Math.min(340, Math.max(228, lbl.length * 7.2 + 30));
+      FX.box(ctx, 480 - w * 0.5, 554, w, 30, 15);
       FX.ink(ctx, "rgba(8, 14, 28, 0.90)", 1.8, col);
-      FX.text(ctx, lbl, 480, 568.5, { size: 13.5, weight: 900, font: FONT, color: col });
+      FX.text(ctx, lbl, 480, 569.5, { size: 12, weight: 900, font: FONT, color: col, fit: w - 20 });
       ctx.restore();
     }
   }
@@ -6708,9 +6962,9 @@
     });
   }
 
-  /** Sleek minimal timing bar at bottom of stage (no verbose tutorial footer!). */
+  /** Sleek minimal timing bar at bottom of stage (nudged down to my=572 for generous clearance under enlarged 2.06x strike zone!). */
   function drawTimingBar(ctx, frac, zone, barrelZone, marks, topLabel) {
-    const mw = 360, mx = 480 - mw * 0.5, my = 568;
+    const mw = 360, mx = 480 - mw * 0.5, my = 572;
     ctx.save();
     FX.box(ctx, mx - 14, my - 19, mw + 28, 36, 13);
     FX.ink(ctx, "rgba(8, 14, 28, 0.88)", 1.5, "rgba(255,255,255,0.24)");
@@ -6879,7 +7133,7 @@
     FX.text(ctx, str, 480, y + 0.5, { size: fz, weight: 900, font: FONT, color, line: INK, width: compact ? 3 : 4, fit: w - 26 });
   }
 
-  /** Crowd & Sideline Heckle Comic Speech Bubbles (floating cleanly near lower left/right sidelines without dugouts!). */
+  /** v0.8.0 Crowd & Upper-Sideline Heckle Comic Speech Bubbles (anchored cleanly to bleachers & upper foul sidelines, well clear of mobile controls!). */
   function drawHeckles(ctx, ui) {
     const heckles = ui && Array.isArray(ui.heckles) ? ui.heckles : null;
     if (!heckles || !heckles.length) return;
@@ -6895,11 +7149,11 @@
       const fadeOut = age > dur - 0.35 ? FX.clamp((dur - age) / 0.35, 0, 1) : 1;
 
       const side = String(h.side || "left").toLowerCase();
-      let bx = 128, by = 414 - i * 44, tailDir = -1;
+      let bx = 148, by = 326 - i * 44, tailMode = "left", speaker = "3B DUGOUT", chipCol = "#38bdf8";
       if (side === "right" || side === "1b" || side === "cpu") {
-        bx = 832; by = 414 - i * 44; tailDir = 1;
+        bx = 812; by = 326 - i * 44; tailMode = "right"; speaker = "1B DUGOUT"; chipCol = "#fb7185";
       } else if (side === "crowd" || side === "center") {
-        bx = 480 + (i % 2 ? 155 : -155); by = 228; tailDir = 0;
+        bx = 480 + (i % 2 ? 155 : -155); by = 232; tailMode = "up"; speaker = "BLEACHERS"; chipCol = "#fde047";
       }
 
       ctx.save();
@@ -6907,28 +7161,44 @@
       ctx.translate(bx, by);
       ctx.scale(FX.view.calm ? 1 : pop, FX.view.calm ? 1 : pop);
 
-      ctx.font = "900 13px " + FONT;
-      const tw = Math.min(220, Math.max(96, ctx.measureText(h.text).width + 28));
+      ctx.font = "900 12.5px " + FONT;
+      const tw = Math.min(226, Math.max(108, ctx.measureText(h.text).width + 28));
       const th = 34;
 
-      // Shadow
-      FX.box(ctx, -tw * 0.5 + 2, -th * 0.5 + 3, tw, th, 14);
-      ctx.fillStyle = "rgba(0,0,0,0.35)"; ctx.fill();
+      // Graphic-novel drop shadow
+      FX.box(ctx, -tw * 0.5 + 2.5, -th * 0.5 + 3.5, tw, th, 13);
+      ctx.fillStyle = "rgba(4, 8, 18, 0.42)"; ctx.fill();
 
-      // Comic speech tail
-      const tx = tailDir * 16;
-      FX.poly(ctx, [tx - 8, th * 0.5 - 3, tx + 8, th * 0.5 - 3, tx + tailDir * 8, th * 0.5 + 11]);
-      FX.ink(ctx, "#fffdf5", 2.2, INK);
+      // Directional comic speech tail (UP toward bleachers, or outward toward 3B/1B sideline!)
+      if (tailMode === "up") {
+        FX.poly(ctx, [-8, -th * 0.5 + 3, 8, -th * 0.5 + 3, 0, -th * 0.5 - 12]);
+        FX.ink(ctx, "#fffdf5", 2.2, INK);
+      } else if (tailMode === "left") {
+        FX.poly(ctx, [-tw * 0.5 + 3, -6, -tw * 0.5 + 3, 8, -tw * 0.5 - 13, 3]);
+        FX.ink(ctx, "#fffdf5", 2.2, INK);
+      } else {
+        FX.poly(ctx, [tw * 0.5 - 3, -6, tw * 0.5 - 3, 8, tw * 0.5 + 13, 3]);
+        FX.ink(ctx, "#fffdf5", 2.2, INK);
+      }
 
       // Bubble body
-      FX.box(ctx, -tw * 0.5, -th * 0.5, tw, th, 14);
+      FX.box(ctx, -tw * 0.5, -th * 0.5, tw, th, 13);
       FX.ink(ctx, "#fffdf5", 2.2, INK);
 
-      // Cover seam between bubble and tail
+      // Cleanly cover tail seam
       ctx.fillStyle = "#fffdf5";
-      ctx.fillRect(tx - 6.5, th * 0.5 - 5, 13, 5);
+      if (tailMode === "up") ctx.fillRect(-6.5, -th * 0.5, 13, 5);
+      else if (tailMode === "left") ctx.fillRect(-tw * 0.5, -4.5, 5, 11);
+      else ctx.fillRect(tw * 0.5 - 5, -4.5, 5, 11);
 
-      FX.text(ctx, h.text, 0, 1, { size: 12.5, weight: 900, font: FONT, color: "#0f172a", fit: tw - 20 });
+      // Bold speaker chip ("BLEACHERS" / "3B DUGOUT" / "1B DUGOUT")
+      const cw = speaker.length * 5.8 + 14;
+      const chipY = tailMode === "up" ? (th * 0.5 - 5) : (-th * 0.5 - 9);
+      FX.box(ctx, -cw * 0.5, chipY, cw, 15, 7);
+      FX.ink(ctx, "#0b1326", 1.5, chipCol);
+      FX.text(ctx, speaker, 0, chipY + 8, { size: 8, weight: 900, font: FONT, color: chipCol });
+
+      FX.text(ctx, h.text, 0, 1, { size: 12.2, weight: 900, font: FONT, color: "#0f172a", fit: tw - 20 });
       ctx.restore();
     }
   }
@@ -6937,182 +7207,199 @@
   // 7. PHASE 3: MOUND BRAWL ARENA, DUGOUT MINIGAMES & ROSTER CUSTOMIZER
   // =========================================================================
 
-  /** Articulated close-up arcade boxer rendered on the pitcher's mound during 1v1 Brawl. */
+  /** v0.8.0 Retro-Modern Mound Charge Brawl Fighter (renders brawl_{you,cpu}_{0..4} sprites with comic impact arcs & vector fallback). */
   function drawBrawlFighter(ctx, x, y, opts) {
     const {
       colors, facing, isCPU, duck, windupT, punchT, punchType, stunT,
       appearance, num, t
     } = opts;
     const calm = FX.view.calm;
-    const skinCol = appearance ? getSkinColor(appearance.skin) : "#f1c9a5";
     const bob = calm ? 0 : Math.sin(t * 7.5 + (isCPU ? 2.1 : 0)) * 3.0;
-    const duckOff = duck ? 26 : 0;
-    const stunLean = stunT > 0 ? -0.26 * Math.min(1, stunT * 3) : 0;
-    const windupFrac = windupT > 0 ? FX.clamp(1 - windupT / 0.55, 0, 1) : 0;
     const punchFrac = punchT > 0 ? Math.sin(FX.clamp(punchT / 0.24, 0, 1) * Math.PI) : 0;
     const isHook = punchType === "hook" || punchType === "counter";
     const isCounter = punchType === "counter";
+    const side = isCPU ? "cpu" : "you";
 
-    ctx.save();
-    ctx.translate(x, y);
-    // Dramatic mound ground shadow
-    FX.shadow(ctx, 0, 8, 46, 12, 0.44);
-    ctx.scale(facing * 1.48, 1.48);
+    // Select Retro-Modern Brawl Sprite Pose: 0=Guard, 1=Jab, 2=Heavy Hook, 3=Duck, 4=Stunned Recoil
+    let poseIdx = 0;
+    if (stunT > 0) poseIdx = 4;
+    else if (punchT > 0) poseIdx = isHook ? 2 : 1;
+    else if (duck) poseIdx = 3;
+    const bSp = getSprite("brawl_" + side + "_" + poseIdx);
 
-    // Subtle ducking cyan aura
-    if (duck && !calm) {
-      FX.glow(ctx, 0, -28, 34, "#00e5ff", 0.28);
-    }
-
-    // Athletic boxing legs (crouch low on duck!)
-    const kneeY = -28 + duckOff * 0.58;
-    ctx.strokeStyle = colors[1]; ctx.lineWidth = 10.5;
-    ctx.beginPath();
-    ctx.moveTo(-11, kneeY); ctx.lineTo(-17, 2);
-    ctx.moveTo(11, kneeY);  ctx.lineTo(18, 2);
-    ctx.stroke();
-    ctx.fillStyle = colors[0];
-    ctx.fillRect(-20, -7, 8, 4);
-    ctx.fillRect(13, -7, 8, 4);
-    ctx.fillStyle = "#111827";
-    FX.disc(ctx, -17, 3, 9, 4.2); ctx.fill();
-    FX.disc(ctx, 19, 3, 9, 4.2); ctx.fill();
-
-    // Articulated upper body
-    ctx.save();
-    ctx.translate(punchFrac * 10 - (stunT > 0 ? 7 : 0), kneeY + bob * 0.55);
-    ctx.rotate((duck ? 0.18 : 0.04) + stunLean + (windupT > 0 ? -0.18 : 0) + (punchFrac * (isHook ? 0.24 : 0.12)));
-
-    // Back arm (hook / power hand)
-    const backPullX = windupT > 0 ? (-18 - windupFrac * 10) : (isHook && punchFrac > 0 ? (18 + punchFrac * 40) : 10);
-    const backPullY = windupT > 0 ? (-24 + windupFrac * 4) : (isHook && punchFrac > 0 ? (-30 - punchFrac * 4) : -22);
-    if (windupT > 0 && !calm) {
-      // Flashing red/gold CPU windup telegraph glow!
-      const wp = 0.65 + 0.35 * Math.sin(t * 22);
-      FX.glow(ctx, backPullX, backPullY, 26, "#ff5252", 0.55 * wp);
-      FX.glow(ctx, backPullX, backPullY, 16, "#ffd54f", 0.45 * wp);
-    }
-    ctx.strokeStyle = colors[0]; ctx.lineWidth = 7.5;
-    ctx.beginPath(); ctx.moveTo(-6, -32); ctx.lineTo(backPullX, backPullY); ctx.stroke();
-    if (isHook && punchFrac > 0.15 && !calm) {
+    if (bSp) {
+      const lungeX = punchFrac * (isHook ? 24 : 18) - (stunT > 0 ? 12 : 0) - (windupT > 0 ? 8 : 0);
+      const targetH = poseIdx === 3 ? 174 : (poseIdx === 2 ? 206 : 198);
       ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      ctx.strokeStyle = isCounter ? "#ffd54f" : "#ff9100";
-      ctx.lineWidth = isCounter ? 10 : 7;
-      ctx.beginPath(); ctx.moveTo(8, -28); ctx.lineTo(backPullX, backPullY); ctx.stroke();
-      ctx.restore();
-    }
-    FX.disc(ctx, backPullX, backPullY, isHook && punchFrac > 0 ? 8.2 : 6.4);
-    FX.ink(ctx, isCounter ? "#ffd54f" : (windupT > 0 ? "#ff5252" : "#f8fafc"), 1.6, INK);
+      ctx.translate(x, y + 6);
+      // Grounded 3D dirt contact shadow
+      FX.shadow(ctx, facing * lungeX * 0.45, 5, poseIdx === 2 ? 54 : 46, 12.5, 0.46);
+      ctx.scale(facing, 1);
 
-    // Jersey torso + unflipped jersey number
-    FX.box(ctx, -16, -40, 32, 42, 10);
-    FX.ink(ctx, colors[0], 2, INK);
-    ctx.strokeStyle = colors[3] || "rgba(255,255,255,0.4)";
-    ctx.lineWidth = 2.4;
-    ctx.beginPath(); ctx.moveTo(-12, -36); ctx.lineTo(12, -36); ctx.stroke();
-    ctx.save();
-    if (facing < 0) ctx.scale(-1, 1);
-    FX.text(ctx, String(num || (isCPU ? "24" : "34")), 0, -17, {
-      size: 16, weight: 900, font: FONT, color: "rgba(255,255,255,0.94)", line: "rgba(0,0,0,0.45)", width: 2
-    });
-    ctx.restore();
+      // Ducking cyan slip aura
+      if (duck && !calm) {
+        FX.glow(ctx, 0, -68, 56, "#00e5ff", 0.30);
+      }
+      // Red/gold telegraph glow during CPU windup
+      if (windupT > 0 && !calm) {
+        const wp = 0.65 + 0.35 * Math.sin(t * 22);
+        FX.glow(ctx, -18, -112, 46, "#ff5252", 0.55 * wp);
+        FX.glow(ctx, -18, -112, 26, "#fde047", 0.46 * wp);
+      }
 
-    // Head + facial hair / eyewear + cap or helmet
-    FX.disc(ctx, 1, -51, 11.2);
-    FX.ink(ctx, skinCol, 1.8, INK);
-    if (appearance) {
-      drawFacialDetails(ctx, 1, -51, 11.2, appearance, 1);
-    }
-    if (isCPU) {
-      // CPU batting helmet
-      FX.disc(ctx, 0, -55, 12.6, 9.2); FX.ink(ctx, colors[2], 1.8, INK);
-      FX.box(ctx, 2, -57, 15, 4.2, 2); FX.ink(ctx, colors[2], 1.2, INK);
-    } else {
-      // Pitcher's baseball cap
-      FX.disc(ctx, 0, -56, 12.0, 7.6); FX.ink(ctx, colors[2], 1.8, INK);
-      FX.box(ctx, 2, -57, 16, 3.8, 1.8); FX.ink(ctx, colors[2], 1.2, INK);
-    }
-
-    // Front lead arm (left jab / guard)
-    const isJab = !isHook && punchFrac > 0;
-    const leadX = isJab ? (16 + punchFrac * 42) : (duck ? 15 : 18);
-    const leadY = isJab ? (-33 - punchFrac * 3) : (duck ? -40 : -32);
-    if (isJab && punchFrac > 0.15 && !calm) {
       ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      ctx.strokeStyle = "#00e5ff";
-      ctx.lineWidth = 6.5;
-      ctx.beginPath(); ctx.moveTo(8, -32); ctx.lineTo(leadX, leadY); ctx.stroke();
-      ctx.restore();
-    }
-    ctx.strokeStyle = colors[0]; ctx.lineWidth = 7.2;
-    ctx.beginPath(); ctx.moveTo(8, -32); ctx.lineTo(leadX, leadY); ctx.stroke();
-    FX.disc(ctx, leadX, leadY, isJab ? 7.8 : 6.4);
-    FX.ink(ctx, "#f8fafc", 1.6, INK);
+      ctx.translate(lungeX, bob * 0.65);
+      if (windupT > 0) ctx.rotate(-0.08);
+      else if (stunT > 0) ctx.rotate(-0.10);
+      drawSpriteAnchored(ctx, bSp, targetH, poseIdx === 1 || poseIdx === 2 ? 0.38 : 0.50, 0.985);
 
-    // Hit-recoil flash + dizzy stars when stunned!
-    if (stunT > 0) {
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      FX.glow(ctx, 2, -32, 30, "#ff5252", 0.45);
-      ctx.restore();
-      if (!calm) {
-        for (let k = 0; k < 3; k++) {
-          const ang = t * 8 + k * (FX.TAU / 3);
-          const sx = Math.cos(ang) * 16;
-          const sy = -68 + Math.sin(ang) * 5;
-          FX.disc(ctx, sx, sy, 3.0);
-          FX.ink(ctx, "#ffd54f", 0.8, INK);
+      // Comic punch impact speed-arcs on jab / heavy hook / counter!
+      if (punchFrac > 0.14 && !calm) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        const arcCol = isCounter ? "#fde047" : (isHook ? "#fb923c" : "#00e5ff");
+        ctx.strokeStyle = arcCol;
+        ctx.lineWidth = isCounter ? 10 : (isHook ? 8 : 5.5);
+        ctx.globalAlpha = punchFrac * 0.85;
+        ctx.beginPath();
+        ctx.arc(28, -116, isHook ? 76 : 62, -0.58, 0.48);
+        ctx.stroke();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = isCounter ? 4 : 2.6;
+        ctx.beginPath();
+        ctx.arc(32, -116, isHook ? 72 : 58, -0.45, 0.34);
+        ctx.stroke();
+        if (isCounter && FX.comicStar) {
+          FX.comicStar(ctx, 96, -118, 16 * punchFrac, "#fffbeb");
+        }
+        ctx.restore();
+      }
+
+      // Stunned dizzy stars & red hit-flash
+      if (stunT > 0) {
+        FX.glow(ctx, 0, -112, 46, "#ff5252", 0.40);
+        if (!calm) {
+          for (let k = 0; k < 3; k++) {
+            const ang = t * 8.5 + k * (FX.TAU / 3);
+            const sx = Math.cos(ang) * 28;
+            const sy = -194 + Math.sin(ang) * 8;
+            if (FX.comicStar) FX.comicStar(ctx, sx, sy, 6.5, "#fde047");
+            else { FX.disc(ctx, sx, sy, 4); FX.ink(ctx, "#fde047", 1.2, INK); }
+          }
         }
       }
-    }
 
-    // Telegraph "!" diamond above CPU head when winding up!
-    if (windupT > 0) {
-      ctx.save();
-      if (facing < 0) ctx.scale(-1, 1);
-      const bobEx = calm ? 0 : Math.sin(t * 24) * 2.5;
-      FX.glow(ctx, 0, -82 + bobEx, 18, "#ffd54f", 0.55);
-      FX.poly(ctx, [0, -94 + bobEx, 12, -82 + bobEx, 0, -70 + bobEx, -12, -82 + bobEx]);
-      FX.ink(ctx, "#ff3b30", 1.8, "#ffd54f");
-      FX.text(ctx, "!", 0, -81.5 + bobEx, { size: 15, weight: 900, font: FONT, color: "#fffde7" });
+      // Telegraph "!" diamond above CPU head when winding up!
+      if (windupT > 0) {
+        ctx.save();
+        if (facing < 0) ctx.scale(-1, 1);
+        const bobEx = calm ? 0 : Math.sin(t * 24) * 3.5;
+        FX.glow(ctx, 0, -214 + bobEx, 24, "#fde047", 0.58);
+        FX.poly(ctx, [0, -230 + bobEx, 16, -214 + bobEx, 0, -198 + bobEx, -16, -214 + bobEx]);
+        FX.ink(ctx, "#dc2626", 2.2, "#fde047");
+        FX.text(ctx, "!", 0, -213 + bobEx, { size: 19, weight: 900, font: FONT, color: "#fffbeb" });
+        ctx.restore();
+      }
       ctx.restore();
+      ctx.restore();
+      return;
     }
 
+    // Vector fallback (Node / preload)
+    const skinCol = appearance ? getSkinColor(appearance.skin) : "#f1c9a5";
+    const duckOff = duck ? 26 : 0;
+    const stunLean = stunT > 0 ? -0.26 * Math.min(1, stunT * 3) : 0;
+    ctx.save();
+    ctx.translate(x, y);
+    FX.shadow(ctx, 0, 8, 46, 12, 0.44);
+    ctx.scale(facing * 1.48, 1.48);
+    const kneeY = -28 + duckOff * 0.58;
+    ctx.strokeStyle = colors[1]; ctx.lineWidth = 10.5;
+    ctx.beginPath(); ctx.moveTo(-11, kneeY); ctx.lineTo(-17, 2); ctx.moveTo(11, kneeY); ctx.lineTo(18, 2); ctx.stroke();
+    ctx.save();
+    ctx.translate(punchFrac * 10 - (stunT > 0 ? 7 : 0), kneeY + bob * 0.55);
+    ctx.rotate((duck ? 0.18 : 0.04) + stunLean);
+    FX.box(ctx, -16, -40, 32, 42, 10); FX.ink(ctx, colors[0], 2, INK);
+    FX.disc(ctx, 1, -51, 11.2); FX.ink(ctx, skinCol, 1.8, INK);
+    FX.disc(ctx, 0, -56, 12.0, 7.6); FX.ink(ctx, colors[2], 1.8, INK);
     ctx.restore();
     ctx.restore();
   }
 
-  /** World-space 1v1 Mound Brawl Arena visuals (spotlight vignette, dirt ring, articulated fighters, floating hit text). */
+  /** v0.8.0 World-space 1v1 Mound Brawl Arena — Spider-Verse radial speedlines, dugout teammates, sprite fighters & comic starburst hit badges! */
   function drawBrawlWorld(ctx, s, ui, t) {
     const b = s.brawl;
     if (!b) return;
     const v = FX.view;
+    const calm = FX.view.calm;
     const youColors = getTeamColors(s, ui);
     const pitcher = s.currentPitcher || (getRoster(s, ui) && getRoster(s, ui).pitcher) || { num: 34 };
 
-    // Atmospheric radial vignette spotlighting the pitcher's mound!
     ctx.save();
+    // Atmospheric radial spotlight vignette focusing on the pitcher's mound
     const spot = ctx.createRadialGradient(480, 390, 80, 480, 390, 470);
-    spot.addColorStop(0, "rgba(255, 220, 140, 0.08)");
-    spot.addColorStop(0.55, "rgba(8, 12, 26, 0.42)");
-    spot.addColorStop(1, "rgba(4, 6, 16, 0.80)");
+    spot.addColorStop(0, "rgba(255, 220, 140, 0.10)");
+    spot.addColorStop(0.55, "rgba(8, 12, 26, 0.45)");
+    spot.addColorStop(1, "rgba(4, 6, 16, 0.84)");
     ctx.fillStyle = spot;
     ctx.fillRect(v.x - 40, v.y - 40, v.w + 80, v.h + 80);
 
-    // Sculpted close-up mound dirt fighting ring
-    FX.disc(ctx, 480, 444, 290, 56);
-    ctx.fillStyle = "rgba(182, 118, 64, 0.42)";
+    // Spider-Verse radial comic speedlines during COUNTER WINDOW or big punch impact!
+    const hasSpeedlines = !calm && ((b.counterWindowT || 0) > 0 || (b.lastHitT !== undefined && b.lastHitT > 0.18));
+    if (hasSpeedlines) {
+      const isCounterWin = (b.counterWindowT || 0) > 0;
+      ctx.save();
+      ctx.translate(480, 340);
+      ctx.globalCompositeOperation = "lighter";
+      const rays = 26;
+      for (let i = 0; i < rays; i++) {
+        const a = (i / rays) * FX.TAU + Math.floor(t * 16) * 0.09;
+        const r0 = 185 + ((i * 37) % 60);
+        const r1 = 540;
+        ctx.strokeStyle = isCounterWin ? (i % 2 === 0 ? "rgba(253, 224, 71, 0.34)" : "rgba(0, 229, 255, 0.28)") : "rgba(251, 146, 60, 0.30)";
+        ctx.lineWidth = (i % 3 === 0) ? 3.2 : 1.6;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+        ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Subtle benches-clearing teammate silhouettes ringing the back edge of the mound
+    ctx.save();
+    ctx.globalAlpha = 0.42;
+    const crowdX = [170, 226, 282, 678, 734, 790];
+    for (let ci = 0; ci < crowdX.length; ci++) {
+      const cx = crowdX[ci];
+      const hop = calm ? 0 : Math.abs(Math.sin(t * 6 + ci * 1.4)) * 4;
+      const isLeft = ci < 3;
+      const sp = getSprite("fielder_" + (isLeft ? "you" : "cpu") + "_0");
+      if (sp) {
+        ctx.save();
+        ctx.translate(cx, 386 - hop);
+        if (!isLeft) ctx.scale(-1, 1);
+        drawSpriteAnchored(ctx, sp, 78, 0.5, 0.985);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+
+    // Sculpted close-up mound dirt fighting ring with comic gold & ink rim
+    FX.disc(ctx, 480, 444, 294, 58);
+    ctx.fillStyle = "rgba(182, 118, 64, 0.46)";
     ctx.fill();
-    ctx.strokeStyle = "rgba(255, 213, 79, 0.35)";
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 4.2;
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(253, 224, 71, 0.55)";
+    ctx.lineWidth = 2.0;
     ctx.stroke();
 
     // Fighter screen positions
     const youX = 480 + FX.clamp(b.youX !== undefined ? b.youX : -0.42, -0.95, 0.95) * 260;
     const cpuX = 480 + FX.clamp(b.cpuX !== undefined ? b.cpuX : 0.42, -0.95, 0.95) * 260;
-    const fy = 435;
+    const fy = 442;
 
     drawBrawlFighter(ctx, youX, fy, {
       colors: youColors,
@@ -7142,25 +7429,40 @@
       t
     });
 
-    // Floating comic hit text ("COUNTER KO BLAST!", "HEAVY HOOK!", etc.)
+    // Comic Starburst Hit Badge ("COUNTER KO!", "POW!", "WHAM!", etc.)
     if (b.lastHitText && (b.lastHitT === undefined || b.lastHitT > 0)) {
       const a = b.lastHitT !== undefined ? FX.clamp(b.lastHitT * 2.5, 0, 1) : 1;
-      const isCrit = /COUNTER|KO|BLAST|CRUSH/i.test(b.lastHitText);
+      const isCrit = /COUNTER|KO|BLAST|CRUSH|WHAM/i.test(b.lastHitText);
       const tx = (youX + cpuX) * 0.5;
-      const ty = 266 - (1 - a) * 18;
+      const ty = 256 - (1 - a) * 18;
+      const pop = calm ? 1 : (0.86 + 0.18 * Math.sin(a * Math.PI));
       ctx.save();
       ctx.globalAlpha = a;
-      if (isCrit) FX.glow(ctx, tx, ty, 70, "#ffd54f", 0.40);
-      FX.text(ctx, String(b.lastHitText).toUpperCase(), tx, ty, {
-        size: isCrit ? 30 : 24, weight: 900, font: FONT,
-        color: isCrit ? "#ffd54f" : "#fff176", line: "#260508", width: 5, fit: 420
+      ctx.translate(tx, ty);
+      ctx.scale(pop, pop);
+      if (FX.halftone) FX.halftone(ctx, 0, 0, 74, isCrit ? "#fde047" : "#fb923c", 0.34, 7);
+      // 14-point jagged comic starburst polygon
+      const pts = [];
+      const spikes = 14;
+      for (let si = 0; si < spikes * 2; si++) {
+        const sa = (si / (spikes * 2)) * FX.TAU - Math.PI * 0.5;
+        const isOuter = si % 2 === 0;
+        const rx = isOuter ? (isCrit ? 128 : 104) : (isCrit ? 92 : 76);
+        const ry = isOuter ? (isCrit ? 40 : 32) : (isCrit ? 24 : 20);
+        pts.push(Math.cos(sa) * rx, Math.sin(sa) * ry);
+      }
+      FX.poly(ctx, pts);
+      FX.ink(ctx, FX.fade(ctx, -110, -28, 110, 28, isCrit ? ["#00e5ff", "#fde047", "#f97316"] : ["#fde047", "#fb923c", "#ef4444"]), 3.0, INK);
+      FX.text(ctx, String(b.lastHitText).toUpperCase(), 0, 2, {
+        size: isCrit ? 24 : 20, weight: 900, font: FONT,
+        color: "#080d1a", line: "#fffbeb", width: 2.6, fit: 196
       });
       ctx.restore();
     }
     ctx.restore();
   }
 
-  /** Unshaken Top Fight HUD (dual HP bars, VS crest, timer, COUNTER WINDOW!) & Bottom Clickable Brawl Controls Bar. */
+  /** Unshaken Top Fight HUD with chamfered drawRetroPanel chrome, dual HP bars, VS crest, timer & COUNTER WINDOW! */
   function drawBrawlHud(ctx, s, ui, t) {
     const b = s.brawl;
     if (!b) return;
@@ -7180,10 +7482,9 @@
     ));
 
     ctx.save();
-    // 1. Dual Arcade Fighter Health Bar Plate with Nano Banana Fighter Portrait Badges (y=118)
+    // 1. Chamfered Retro-Modern Fighter Health Bar Plate (y=118)
     const py = 118;
-    FX.box(ctx, 28, py, 904, 68, 16);
-    FX.ink(ctx, "rgba(8, 13, 28, 0.92)", 2, "rgba(255, 213, 79, 0.48)");
+    drawRetroPanel(ctx, 28, py, 904, 68, { cut: 14, accent: PAL.goldBright, subAccent: PAL.cyanRim, corners: true, alpha: 0.94 });
 
     // Left Fighter Portrait (YOU pitcher) + HP Bar
     const youPid = getPortraitId(s.currentPitcher || { id: 0 }, "p");
@@ -7192,17 +7493,17 @@
     const lx = 98;
     FX.text(ctx, `YOU · ${pName}`, lx + 4, py + 15, { size: 12.5, weight: 900, font: FONT, align: "left", color: youColors[3] || "#93c5fd", fit: 256 });
     FX.text(ctx, `${Math.round(youPct * 100)}%`, lx + barW - 4, py + 15, { size: 12, weight: 900, font: FONT, align: "right", color: "#ffffff" });
-    FX.box(ctx, lx, barY, barW, barH, 11);
-    FX.ink(ctx, "#111827", 1.6, "rgba(255,255,255,0.28)");
+    chamferBox(ctx, lx, barY, barW, barH, 6);
+    FX.ink(ctx, "#0b1224", 2.0, "rgba(255,255,255,0.28)");
     if (youPct > 0) {
       const fw = (barW - 4) * youPct;
       ctx.save();
-      FX.box(ctx, lx + 2, barY + 2, barW - 4, barH - 4, 9);
+      chamferBox(ctx, lx + 2, barY + 2, barW - 4, barH - 4, 4);
       ctx.clip();
       ctx.fillStyle = FX.fade(ctx, lx, barY, lx + barW, barY, [youColors[3] || "#60a5fa", youColors[0]]);
       ctx.fillRect(lx + 2 + (barW - 4 - fw), barY + 2, fw, barH - 4);
-      ctx.fillStyle = "rgba(255,255,255,0.24)";
-      ctx.fillRect(lx + 2 + (barW - 4 - fw), barY + 2, fw, (barH - 4) * 0.4);
+      ctx.fillStyle = "rgba(255,255,255,0.26)";
+      ctx.fillRect(lx + 2 + (barW - 4 - fw), barY + 2, fw, (barH - 4) * 0.38);
       ctx.restore();
     }
 
@@ -7213,34 +7514,34 @@
     const rx = 536;
     FX.text(ctx, cName, rx + barW - 4, py + 15, { size: 12.5, weight: 900, font: FONT, align: "right", color: "#fca5a5", fit: 256 });
     FX.text(ctx, `${Math.round(cpuPct * 100)}%`, rx + 4, py + 15, { size: 12, weight: 900, font: FONT, align: "left", color: "#ffffff" });
-    FX.box(ctx, rx, barY, barW, barH, 11);
-    FX.ink(ctx, "#111827", 1.6, "rgba(255,255,255,0.28)");
+    chamferBox(ctx, rx, barY, barW, barH, 6);
+    FX.ink(ctx, "#0b1224", 2.0, "rgba(255,255,255,0.28)");
     if (cpuPct > 0) {
       const fw = (barW - 4) * cpuPct;
       ctx.save();
-      FX.box(ctx, rx + 2, barY + 2, barW - 4, barH - 4, 9);
+      chamferBox(ctx, rx + 2, barY + 2, barW - 4, barH - 4, 4);
       ctx.clip();
       ctx.fillStyle = FX.fade(ctx, rx, barY, rx + barW, barY, ["#ff5252", "#b71c1c"]);
       ctx.fillRect(rx + 2, barY + 2, fw, barH - 4);
-      ctx.fillStyle = "rgba(255,255,255,0.24)";
-      ctx.fillRect(rx + 2, barY + 2, fw, (barH - 4) * 0.4);
+      ctx.fillStyle = "rgba(255,255,255,0.26)";
+      ctx.fillRect(rx + 2, barY + 2, fw, (barH - 4) * 0.38);
       ctx.restore();
     }
 
-    // Center Glowing "VS" Medallion & Countdown Timer
-    FX.glow(ctx, 480, py + 34, 40, "#ffd54f", 0.36 * pulse);
-    FX.disc(ctx, 480, py + 30, 26);
-    FX.ink(ctx, FX.fade(ctx, 480, py + 4, 480, py + 56, ["#4a1212", "#141d36"]), 2.6, "#ffd54f");
-    FX.text(ctx, "VS", 480, py + 25, { size: 16, weight: 900, font: FONT, color: "#ffd54f", line: INK, width: 2.5 });
-    FX.text(ctx, `${timeLeft}s`, 480, py + 43, { size: 12, weight: 900, font: FONT, color: timeLeft <= 5 ? "#ff5252" : "#ffffff" });
+    // Center Glowing "VS" Diamond Medallion & Countdown Timer
+    FX.glow(ctx, 480, py + 34, 44, "#fde047", 0.38 * pulse);
+    FX.poly(ctx, [480, py + 1, 513, py + 34, 480, py + 67, 447, py + 34]);
+    FX.ink(ctx, FX.fade(ctx, 480, py + 2, 480, py + 66, ["#7f1d1d", "#101c38"]), 2.8, "#fde047");
+    FX.text(ctx, "VS", 480, py + 27, { size: 15.5, weight: 900, font: FONT, color: "#fde047", line: INK, width: 2.5 });
+    FX.text(ctx, `${timeLeft}s`, 480, py + 44, { size: 11.5, weight: 900, font: FONT, color: timeLeft <= 5 ? "#ff5252" : "#ffffff" });
 
     // Flashing "⚡ COUNTER WINDOW!" badge whenever b.counterWindowT > 0!
     if ((b.counterWindowT || 0) > 0) {
       const cwY = py + 76;
-      FX.glow(ctx, 480, cwY + 14, 120, "#ffd54f", 0.45 * pulse);
-      FX.box(ctx, 358, cwY, 244, 28, 14);
-      FX.ink(ctx, FX.fade(ctx, 358, cwY, 602, cwY, ["#00b8d4", "#ffab00", "#00b8d4"]), 2.2, "#ffffff");
-      FX.text(ctx, "⚡ COUNTER WINDOW! ⚡", 480, cwY + 14.5, { size: 14, weight: 900, font: FONT, color: "#07101f" });
+      FX.glow(ctx, 480, cwY + 14, 120, "#fde047", 0.45 * pulse);
+      chamferBox(ctx, 354, cwY, 252, 28, 8);
+      FX.ink(ctx, FX.fade(ctx, 354, cwY, 606, cwY, ["#00e5ff", "#fde047", "#00e5ff"]), 2.2, INK);
+      FX.text(ctx, "⚡ COUNTER WINDOW! ⚡", 480, cwY + 14.5, { size: 13.5, weight: 900, font: FONT, color: INK });
     }
 
     // 2. Desktop-only Bottom Brawl Action Buttons (hidden on mobile touch HUD where WEAVE/DUCK/HOOK/JAB live!)
@@ -7254,7 +7555,7 @@
         label: "JAB [J]",
         style: "secondary",
         hover: hover === "brawl_jab",
-        radius: 12, fontSize: 13
+        radius: 10, fontSize: 13
       });
       drawButton(ctx, {
         id: "brawl_hook",
@@ -7262,7 +7563,7 @@
         label: "HOOK [K]",
         style: "power",
         hover: hover === "brawl_hook",
-        radius: 12, fontSize: 13
+        radius: 10, fontSize: 13
       });
       drawButton(ctx, {
         id: "brawl_duck",
@@ -7271,13 +7572,13 @@
         style: "primary",
         active: isDucking,
         hover: hover === "brawl_duck",
-        radius: 12, fontSize: 13
+        radius: 10, fontSize: 13
       });
     }
     ctx.restore();
   }
 
-  /** Animated Between-Inning Dugout Buff Minigame Overlay ("bottle_flip", "bubblegum", "wheel"). */
+  /** v0.8.0 Retro-Modern Between-Inning Dugout Buff Minigame Overlay ("bottle_flip", "bubblegum", "wheel"). */
   function drawDugoutMinigame(ctx, s, ui, t) {
     const dg = s.dugoutGame;
     if (!dg) return;
@@ -7287,33 +7588,34 @@
     const pulse = calm ? 1 : (0.72 + 0.28 * Math.sin(t * 8));
     const youColors = getTeamColors(s, ui);
     const kind = String(dg.kind || dg.type || dg.game || "bottle_flip").toLowerCase();
+    const dugoutBgImg = getMinigameAsset("dugout_bg");
 
     ctx.save();
     // Subtle translucent backdrop dim
-    ctx.fillStyle = "rgba(5, 10, 22, 0.58)";
+    ctx.fillStyle = "rgba(5, 10, 22, 0.62)";
     ctx.fillRect(v.x, v.y, v.w, v.h);
 
-    // Main Showcase Modal Card (190, 96, 580, 410)
+    // Main Showcase Modal Card (190, 96, 580, 410) — Chamfered Retro-Modern Chrome!
     const cx = 190, cy = 96, cw = 580, ch = 410;
-    FX.box(ctx, cx, cy, cw, ch, 20);
-    FX.ink(ctx, "rgba(10, 18, 36, 0.94)", 2.4, "rgba(255, 213, 79, 0.65)");
+    drawRetroPanel(ctx, cx, cy, cw, ch, { cut: 16, accent: PAL.goldBright, subAccent: PAL.cyanRim, corners: true, alpha: 0.96 });
 
     // Header gradient bar
-    FX.box(ctx, cx + 6, cy + 6, cw - 12, 42, 14);
-    ctx.fillStyle = FX.fade(ctx, cx, cy + 6, cx + cw, cy + 6, [youColors[2] || "#0e3b8c", youColors[0], "#1e293b"]);
+    chamferBox(ctx, cx + 8, cy + 8, cw - 16, 40, 10);
+    ctx.fillStyle = FX.fade(ctx, cx, cy + 8, cx + cw, cy + 8, [youColors[2] || "#0e3b8c", youColors[0], "#162447"]);
     ctx.fill();
-    FX.text(ctx, "⚾ DUGOUT BREAK — EARN AN INNING BUFF!", cx + 20, cy + 27.5, {
+    ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
+    FX.text(ctx, "⚾ DUGOUT BREAK — EARN AN INNING BUFF!", cx + 22, cy + 28.5, {
       size: 14.5, weight: 900, font: FONT, align: "left", color: "#fff8e1", line: INK, width: 2.5, fit: cw - 140
     });
 
     // Clickable SKIP [ESC] button
     drawButton(ctx, {
       id: "dugout_skip",
-      x: cx + cw - 104, y: cy + 13, w: 88, h: 28,
+      x: cx + cw - 104, y: cy + 14, w: 88, h: 28,
       label: "SKIP [ESC]",
       style: "glass",
       hover: hover === "dugout_skip",
-      radius: 12, fontSize: 10
+      radius: 10, fontSize: 10
     });
 
     // Countdown Timer Bar directly under header
@@ -7323,217 +7625,214 @@
       : (dg.t !== undefined ? FX.clamp(1 - dg.t / maxT, 0, 1) : 1);
     FX.bar(ctx, cx + 18, cy + 56, cw - 36, 9, remFrac, remFrac < 0.28 ? ["#ff8a80", "#e53935"] : ["#80f5ff", "#ffd54f"]);
 
-    // Inner Play Arena Viewport
+    // Inner Play Arena Viewport (544 x 278) backed by painted Retro-Modern comic dugout_bg.jpg for ALL 3 minigames!
     const ix = cx + 18, iy = cy + 74, iw = cw - 36, ih = 278;
-    FX.box(ctx, ix, iy, iw, ih, 14);
-    FX.ink(ctx, "rgba(7, 13, 26, 0.85)", 1.3, "rgba(255,255,255,0.14)");
-
-    let promptText = "SPACE / CLICK to Play!";
-
-    if (kind === "bottle_flip" || kind === "bottle") {
-      // 1. WATER BOTTLE FLIP
-      promptText = "SPACE / CLICK in Gold to Land the Flip → +6% BARREL ZONE!";
-
-      // Dugout wall planks backdrop
-      ctx.save();
-      FX.box(ctx, ix + 1, iy + 1, iw - 2, ih - 2, 13);
-      ctx.clip();
+    ctx.save();
+    chamferBox(ctx, ix, iy, iw, ih, 10);
+    ctx.clip();
+    if (dugoutBgImg) {
+      ctx.drawImage(dugoutBgImg, ix, iy, iw, ih);
+      // Subtle twilight vignette so foreground bottle / batter / wheel pop crisply!
+      const vig = ctx.createRadialGradient(ix + iw * 0.5, iy + ih * 0.48, 60, ix + iw * 0.5, iy + ih * 0.5, iw * 0.68);
+      vig.addColorStop(0, "rgba(8, 13, 26, 0.14)");
+      vig.addColorStop(1, "rgba(5, 9, 20, 0.58)");
+      ctx.fillStyle = vig;
+      ctx.fillRect(ix, iy, iw, ih);
+    } else {
       ctx.fillStyle = FX.fade(ctx, 0, iy, 0, iy + ih, ["#13203b", "#1e293b", "#0f172a"]);
       ctx.fillRect(ix, iy, iw, ih);
-      // Team stripe on dugout wall
-      ctx.fillStyle = youColors[0];
-      ctx.globalAlpha = 0.28;
-      ctx.fillRect(ix, iy + 36, iw, 16);
-      ctx.globalAlpha = 1;
+    }
 
-      // Wooden dugout bench at y = iy + 196
+    let promptText = "TAP / SPACE to Play!";
+
+    if (kind === "bottle_flip" || kind === "bottle") {
+      // 1. WATER BOTTLE FLIP — Thick-inked Retro-Modern Comic Sports Bottle over painted dugout bench!
+      promptText = (ui && ui.touchEnabled ? "TAP GO" : "SPACE / CLICK") + " in Gold to Land the Flip → +6% BARREL ZONE!";
+
       const benchY = iy + 196;
-      FX.box(ctx, ix + 34, benchY, iw - 68, 22, 6);
-      FX.ink(ctx, FX.fade(ctx, 0, benchY, 0, benchY + 22, ["#b87a44", "#8a5628"]), 1.8, "#3e220b");
-      // Bench legs
-      ctx.fillStyle = "#5c3617";
-      ctx.fillRect(ix + 70, benchY + 22, 16, 62);
-      ctx.fillRect(ix + iw - 86, benchY + 22, 16, 62);
-      // Target landing pad on bench
-      FX.glow(ctx, 480, benchY + 4, 38, "#ffd54f", 0.28 * pulse);
-      FX.disc(ctx, 480, benchY + 4, 32, 7);
-      ctx.strokeStyle = "#ffd54f"; ctx.lineWidth = 2; ctx.stroke();
+      // Bold comic foreground wooden bench ledge anchoring the bottle landing spot
+      FX.box(ctx, ix + 56, benchY, iw - 112, 20, 6);
+      FX.ink(ctx, FX.fade(ctx, 0, benchY, 0, benchY + 20, ["#c98548", "#8f5524"]), 2.6, INK);
+      ctx.strokeStyle = "rgba(255, 240, 200, 0.35)"; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(ix + 64, benchY + 4); ctx.lineTo(ix + iw - 64, benchY + 4); ctx.stroke();
 
-      // Bottle animation position & rotation
+      // Target landing pad on bench
+      FX.glow(ctx, 480, benchY + 4, 42, "#fde047", 0.36 * pulse);
+      FX.disc(ctx, 480, benchY + 4, 34, 7.5);
+      ctx.strokeStyle = "#fde047"; ctx.lineWidth = 2.4; ctx.stroke();
+
       const rawBY = dg.bottleY || 0;
       const liftPx = rawBY > 2.5 ? rawBY : rawBY * 128;
       const rot = dg.bottleRot || 0;
       const bx = 480;
-      const by = benchY - 30 - liftPx;
-      // Ground shadow shrinks as bottle climbs
+      const by = benchY - 34 - liftPx;
       const shScale = FX.clamp(1 - liftPx / 190, 0.35, 1);
-      FX.shadow(ctx, bx, benchY + 4, 22 * shScale, 5.5 * shScale, 0.38 * shScale);
+      FX.shadow(ctx, bx, benchY + 4, 24 * shScale, 6 * shScale, 0.44 * shScale);
 
-      // Stylized translucent blue water bottle with water inside
+      // Chunky cel-shaded Retro-Modern comic sports bottle (#080d1a thick ink, icy-cyan body, live sloshing meniscus, gold bolt wrap!)
       ctx.save();
       ctx.translate(bx, by);
       ctx.rotate(rot);
-      // Bottle silhouette (bottom at +30, cap at -32)
-      FX.box(ctx, -15, -18, 30, 48, 8);
-      FX.ink(ctx, "rgba(186, 230, 253, 0.34)", 1.8, "#bae6fd");
-      // Sloshing water inside lower 45%
+
+      // Bottle outer silhouette with heavy comic ink contour
+      FX.box(ctx, -18, -20, 36, 54, 10);
+      FX.ink(ctx, FX.fade(ctx, -18, 0, 18, 0, ["rgba(224, 247, 255, 0.65)", "rgba(125, 211, 252, 0.42)", "rgba(14, 116, 144, 0.55)"]), 3.0, INK);
+
+      // Live sloshing icy-cyan water meniscus inside lower half
       ctx.save();
-      FX.box(ctx, -13, -16, 26, 44, 6);
+      FX.box(ctx, -15, -17, 30, 48, 7);
       ctx.clip();
-      ctx.fillStyle = FX.fade(ctx, 0, 4, 0, 28, ["rgba(56, 189, 248, 0.82)", "rgba(2, 132, 199, 0.92)"]);
-      ctx.fillRect(-16, 7, 32, 24);
+      const slosh = Math.sin(rot * 1.4 + t * 5) * 6;
+      FX.poly(ctx, [-22, 6 + slosh, 22, 6 - slosh, 22, 38, -22, 38]);
+      ctx.fillStyle = FX.fade(ctx, 0, 4, 0, 34, ["#38bdf8", "#0284c7", "#0369a1"]);
+      ctx.fill();
+      ctx.strokeStyle = "#e0f2fe"; ctx.lineWidth = 2.0;
+      ctx.beginPath(); ctx.moveTo(-20, 6 + slosh); ctx.lineTo(20, 6 - slosh); ctx.stroke();
       ctx.restore();
-      // Label wrapper
-      ctx.fillStyle = youColors[0];
-      ctx.fillRect(-15, -5, 30, 12);
-      FX.text(ctx, "H2O", 0, 1.5, { size: 7.5, weight: 900, font: FONT, color: "#ffffff" });
-      // Tapered bottle neck & bright blue cap
-      FX.poly(ctx, [-12, -18, -7, -26, 7, -26, 12, -18]);
-      FX.ink(ctx, "rgba(224, 242, 254, 0.45)", 1.5, "#bae6fd");
-      FX.box(ctx, -8, -33, 16, 8, 2.5);
-      FX.ink(ctx, "#0284c7", 1.5, "#082f49");
-      // Specular plastic highlight
-      ctx.strokeStyle = "rgba(255,255,255,0.65)"; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(-9, -12); ctx.lineTo(-9, 22); ctx.stroke();
+
+      // Championship-gold lightning-bolt sport label wrap
+      ctx.fillStyle = "#0f1c38";
+      ctx.fillRect(-17.5, -8, 35, 17);
+      ctx.strokeStyle = INK; ctx.lineWidth = 2.2;
+      ctx.strokeRect(-17.5, -8, 35, 17);
+      ctx.fillStyle = "#fde047";
+      ctx.fillRect(-17.5, -8, 35, 3);
+      ctx.fillRect(-17.5, 6, 35, 3);
+      // Lightning bolt emblem
+      FX.poly(ctx, [2, -6, -5, 1, 0, 1, -3, 7, 6, -1, 1, -1]);
+      FX.ink(ctx, "#fde047", 1.2, INK);
+
+      // Ribbed grip neck & chunky navy/cyan pop-top sports cap
+      FX.poly(ctx, [-14, -20, -8, -30, 8, -30, 14, -20]);
+      FX.ink(ctx, "rgba(224, 242, 254, 0.72)", 2.6, INK);
+      FX.box(ctx, -10, -39, 20, 10, 3);
+      FX.ink(ctx, "#00e5ff", 2.6, INK);
+      FX.box(ctx, -5, -45, 10, 7, 2.5);
+      FX.ink(ctx, "#fde047", 2.2, INK);
+
+      // Crisp comic white specular highlight streak
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.88)"; ctx.lineWidth = 3.0;
+      ctx.beginPath(); ctx.moveTo(-11, -14); ctx.lineTo(-11, 24); ctx.stroke();
       ctx.restore();
 
       // Sweeping timing meter with glowing emerald/gold LAND ZONE (0.40..0.62)
       const mw = 400, mx = 480 - mw * 0.5, my = iy + 240, mh = 18;
       FX.box(ctx, mx, my, mw, mh, 9);
-      FX.ink(ctx, "#0b1222", 1.4, "rgba(255,255,255,0.28)");
+      FX.ink(ctx, "rgba(8, 13, 26, 0.92)", 2.0, "rgba(255,255,255,0.30)");
       const lzX = mx + mw * 0.40, lzW = mw * 0.22;
-      FX.glow(ctx, lzX + lzW * 0.5, my + mh * 0.5, lzW * 0.7, "#ffd54f", 0.34 * pulse);
+      FX.glow(ctx, lzX + lzW * 0.5, my + mh * 0.5, lzW * 0.7, "#fde047", 0.36 * pulse);
       FX.box(ctx, lzX, my - 2, lzW, mh + 4, 6);
-      ctx.fillStyle = FX.fade(ctx, lzX, my, lzX + lzW, my, ["#69f0ae", "#ffd54f", "#69f0ae"]);
+      ctx.fillStyle = FX.fade(ctx, lzX, my, lzX + lzW, my, ["#69f0ae", "#fde047", "#69f0ae"]);
       ctx.fill();
-      FX.text(ctx, "LAND ZONE", lzX + lzW * 0.5, my + mh * 0.5 + 0.5, { size: 9, weight: 900, font: FONT, color: "#07101f" });
+      FX.text(ctx, "LAND ZONE", lzX + lzW * 0.5, my + mh * 0.5 + 0.5, { size: 9, weight: 900, font: FONT, color: INK });
 
       const mPos = FX.clamp(dg.meterPos !== undefined ? dg.meterPos : (dg.cursor !== undefined ? dg.cursor : (dg.meter || 0.5)), 0, 1);
       const nx = mx + mw * mPos;
-      FX.box(ctx, nx - 4, my - 5, 8, mh + 10, 4);
-      FX.ink(ctx, "#ffffff", 1.8, INK);
-      ctx.restore();
+      FX.box(ctx, nx - 4.5, my - 5, 9, mh + 10, 4);
+      FX.ink(ctx, "#ffffff", 2.0, INK);
 
     } else if (kind === "bubblegum" || kind === "gum") {
-      // 2. BUBBLEGUM BLOW
-      promptText = "HOLD SPACE / F / CLICK — Release in Gold → +8% POWER!";
-      const roster = getRoster(s, ui);
-      const batter = s.currentBatter || (roster && roster.lineup && roster.lineup[0]) || null;
-      const app = getAppearance(batter) || { skin: 1, facialHair: "none", eyewear: "none" };
-      const skinCol = getSkinColor(app.skin);
+      // 2. BUBBLEGUM BLOW — Retro-Modern Comic Batter Busts (gum_batter_blow & gum_batter_splat)!
+      promptText = (ui && ui.touchEnabled ? "HOLD BLOW" : "HOLD SPACE / F / CLICK") + " — Release in Gold → +8% POWER!";
       const bSize = FX.clamp(dg.bubbleSize || 0, 0, 1.15);
       const popped = Boolean(dg.popped);
+      const gumImg = getMinigameAsset(popped ? "gum_batter_splat" : "gum_batter_blow");
 
-      // Left-center Close-Up Batter Portrait
-      const fx = 344, fy = iy + 150, fr = 44;
-      ctx.save();
-      // Shoulders / Jersey collar
-      FX.box(ctx, fx - 54, fy + 34, 108, 52, 22);
-      FX.ink(ctx, youColors[0], 2.2, INK);
-      // Neck & Head
-      FX.box(ctx, fx - 14, fy + 24, 28, 22, 6);
-      FX.ink(ctx, skinCol, 1.8, INK);
-      FX.disc(ctx, fx, fy, fr);
-      FX.ink(ctx, skinCol, 2.2, INK);
-      // Eyes (if not covered by shades)
-      if (app.eyewear !== "shades") {
-        FX.disc(ctx, fx - 15, fy - 7, 4.5); ctx.fillStyle = "#111827"; ctx.fill();
-        FX.disc(ctx, fx + 15, fy - 7, 4.5); ctx.fill();
-        FX.disc(ctx, fx - 13.5, fy - 8.5, 1.5); ctx.fillStyle = "#ffffff"; ctx.fill();
-        FX.disc(ctx, fx + 16.5, fy - 8.5, 1.5); ctx.fill();
-      }
-      // Custom Facial Hair & Eyewear!
-      drawFacialDetails(ctx, fx, fy, fr, app, 0);
-      // Team Baseball Cap
-      FX.disc(ctx, fx, fy - 24, fr * 1.04, 26);
-      FX.ink(ctx, youColors[2], 2.2, INK);
-      FX.box(ctx, fx - 44, fy - 28, 88, 11, 5);
-      FX.ink(ctx, youColors[0], 1.8, INK);
+      if (gumImg) {
+        const gH = 266;
+        const gW = gH * (gumImg.naturalWidth / Math.max(1, gumImg.naturalHeight));
+        const gx = ix + 48;
+        const gy = iy + ih - gH + 8;
+        const inflateLean = (!popped && !calm) ? (bSize * -4) : 0;
+        ctx.drawImage(gumImg, gx + inflateLean, gy, gW, gH);
 
-      if (popped) {
-        // Hilarious pink bubblegum splatter all over batter's face!
-        const splats = [
-          [-18, 8, 16, 12], [14, 14, 18, 13], [0, 22, 22, 14],
-          [-26, -6, 10, 8], [24, -4, 12, 9], [2, -2, 14, 10]
-        ];
-        for (let i = 0; i < splats.length; i++) {
-          const [dx, dy, rx, ry] = splats[i];
-          FX.disc(ctx, fx + dx, fy + dy, rx, ry);
-          FX.ink(ctx, i % 2 === 0 ? "#ff80ab" : "#ff4081", 1.2, "#ad1457");
+        if (popped) {
+          // Comic "SPLAT!" starburst badge right beside the splattered face!
+          const sx = gx + gW * 0.88, sy = gy + gH * 0.34;
+          ctx.save();
+          ctx.translate(sx, sy);
+          const pts = [];
+          for (let k = 0; k < 20; k++) {
+            const a = (k / 20) * FX.TAU;
+            const r = k % 2 === 0 ? 44 : 28;
+            pts.push(Math.cos(a) * r, Math.sin(a) * r * 0.68);
+          }
+          FX.poly(ctx, pts);
+          FX.ink(ctx, "#ff4081", 2.6, INK);
+          FX.text(ctx, "SPLAT!", 0, 1, { size: 15, weight: 900, font: FONT, color: "#fff0f6", line: INK, width: 2.6 });
+          ctx.restore();
+        } else {
+          // Anchor live glossy comic pink bubble directly to batter's puckered lips (x=0.69*w, y=0.32*h)!
+          const lipX = gx + inflateLean + gW * 0.69;
+          const lipY = gy + gH * 0.32;
+          const wobX = (!calm && bSize >= 0.82) ? Math.sin(t * 48) * (bSize - 0.78) * 16 : 0;
+          const wobY = (!calm && bSize >= 0.82) ? Math.cos(t * 53) * (bSize - 0.78) * 14 : 0;
+          const br = 8 + bSize * 72;
+          const bx = lipX + br * 0.84 + wobX;
+          const by = lipY + 2 + wobY;
+
+          if (bSize >= 0.70) FX.glow(ctx, bx, by, br * 1.28, bSize > 0.95 ? "#ff5252" : "#fde047", 0.38 * pulse);
+          const bubGrad = ctx.createRadialGradient(bx - br * 0.32, by - br * 0.32, br * 0.08, bx, by, br);
+          bubGrad.addColorStop(0, "rgba(255, 240, 248, 0.96)");
+          bubGrad.addColorStop(0.42, "rgba(255, 128, 171, 0.88)");
+          bubGrad.addColorStop(0.86, "rgba(236, 64, 122, 0.92)");
+          bubGrad.addColorStop(1, "rgba(173, 20, 87, 0.96)");
+          FX.disc(ctx, bx, by, br);
+          ctx.fillStyle = bubGrad; ctx.fill();
+          ctx.strokeStyle = bSize > 0.95 ? "#ff5252" : INK;
+          ctx.lineWidth = bSize > 0.85 ? 3.2 : 2.6;
+          ctx.stroke();
+          // Comic specular highlight & glint star
+          ctx.strokeStyle = "rgba(255,255,255,0.90)";
+          ctx.lineWidth = Math.max(2.2, br * 0.09);
+          ctx.beginPath(); ctx.arc(bx, by, br * 0.68, -2.5, -1.5); ctx.stroke();
+          if (br > 24 && FX.comicStar) FX.comicStar(ctx, bx - br * 0.44, by - br * 0.44, Math.min(11, br * 0.16), "#ffffff");
         }
-        FX.text(ctx, "SPLAT!", fx, fy + 16, { size: 16, weight: 900, font: FONT, color: "#fff0f6", line: "#880e4f", width: 3 });
       } else {
-        // Puckered cheeks & inflating glossy pink bubblegum bubble!
-        const puff = bSize * 6;
-        if (puff > 0.5) {
-          FX.disc(ctx, fx - 24, fy + 14, 8 + puff * 0.4, 7 + puff * 0.3);
-          ctx.fillStyle = "rgba(255, 138, 128, 0.28)"; ctx.fill();
-          FX.disc(ctx, fx + 24, fy + 14, 8 + puff * 0.4, 7 + puff * 0.3);
-          ctx.fill();
+        // Node / preload clean fallback
+        const fx = 344, fy = iy + 150;
+        FX.disc(ctx, fx, fy, 42); FX.ink(ctx, "#e2b591", 2.4, INK);
+        if (!popped) {
+          FX.disc(ctx, fx + 34 + bSize * 30, fy + 16, 10 + bSize * 56);
+          FX.ink(ctx, "#ff80ab", 2.4, INK);
         }
-        const wobX = (!calm && bSize >= 0.82) ? Math.sin(t * 48) * (bSize - 0.78) * 16 : 0;
-        const wobY = (!calm && bSize >= 0.82) ? Math.cos(t * 53) * (bSize - 0.78) * 14 : 0;
-        const br = 8 + bSize * 68;
-        const bx = fx + 12 + bSize * 38 + wobX;
-        const by = fy + 22 + wobY;
-        const bubGrad = ctx.createRadialGradient(bx - br * 0.32, by - br * 0.32, br * 0.08, bx, by, br);
-        bubGrad.addColorStop(0, "rgba(255, 235, 244, 0.92)");
-        bubGrad.addColorStop(0.45, "rgba(255, 128, 171, 0.82)");
-        bubGrad.addColorStop(0.88, "rgba(236, 64, 122, 0.86)");
-        bubGrad.addColorStop(1, "rgba(173, 20, 87, 0.92)");
-        if (bSize >= 0.70) FX.glow(ctx, bx, by, br * 1.25, bSize > 0.95 ? "#ff5252" : "#ffd54f", 0.35 * pulse);
-        FX.disc(ctx, bx, by, br);
-        ctx.fillStyle = bubGrad; ctx.fill();
-        ctx.strokeStyle = bSize > 0.95 ? "#ff5252" : "#fce4ec";
-        ctx.lineWidth = bSize > 0.85 ? 2.4 : 1.6;
-        ctx.stroke();
-        // Glossy curved bubble highlight
-        ctx.strokeStyle = "rgba(255,255,255,0.85)";
-        ctx.lineWidth = Math.max(2, br * 0.09);
-        ctx.beginPath();
-        ctx.arc(bx, by, br * 0.68, -2.5, -1.5);
-        ctx.stroke();
       }
 
-      // Right-Side Radial Sweet-Zone Gauge (0.70..0.96 gold MAX POWER!, >0.97 red POP!)
-      const gx = 610, gy = iy + 150, gr = 68;
+      // Right-Side Radial Sweet-Zone Gauge framed in a crisp navy dial backing
+      const gx = 612, gy = iy + 148, gr = 68;
+      FX.disc(ctx, gx, gy, gr + 16);
+      FX.ink(ctx, "rgba(8, 13, 26, 0.86)", 2.4, "rgba(148, 197, 255, 0.42)");
       const startA = Math.PI * 0.78;
       const sweepA = Math.PI * 1.44;
-      // Track background
-      ctx.strokeStyle = "rgba(255,255,255,0.12)"; ctx.lineWidth = 14;
+      ctx.strokeStyle = "rgba(255,255,255,0.14)"; ctx.lineWidth = 14;
       ctx.beginPath(); ctx.arc(gx, gy, gr, startA, startA + sweepA); ctx.stroke();
-      // Building cyan zone (0..0.70)
       ctx.strokeStyle = "#00b8d4"; ctx.lineWidth = 12;
       ctx.beginPath(); ctx.arc(gx, gy, gr, startA, startA + sweepA * 0.70); ctx.stroke();
-      // Gold MAX POWER sweet zone (0.70..0.96)
-      ctx.strokeStyle = "#ffd54f"; ctx.lineWidth = 15;
+      ctx.strokeStyle = "#fde047"; ctx.lineWidth = 15;
       ctx.beginPath(); ctx.arc(gx, gy, gr, startA + sweepA * 0.70, startA + sweepA * 0.96); ctx.stroke();
-      // Red POP danger zone (0.96..1.00)
       ctx.strokeStyle = "#ff5252"; ctx.lineWidth = 15;
       ctx.beginPath(); ctx.arc(gx, gy, gr, startA + sweepA * 0.96, startA + sweepA); ctx.stroke();
 
-      // Live needle
       const needleA = startA + sweepA * FX.clamp(bSize, 0, 1);
-      ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 3.5;
+      ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 3.8;
       ctx.beginPath();
       ctx.moveTo(gx, gy);
       ctx.lineTo(gx + Math.cos(needleA) * (gr - 6), gy + Math.sin(needleA) * (gr - 6));
       ctx.stroke();
-      FX.disc(ctx, gx, gy, 7); FX.ink(ctx, "#ffd54f", 1.8, INK);
+      FX.disc(ctx, gx, gy, 7.5); FX.ink(ctx, "#fde047", 2.0, INK);
 
       const inSweet = !popped && bSize >= 0.70 && bSize <= 0.96;
-      FX.text(ctx, popped ? "POP!" : `${Math.round(bSize * 100)}%`, gx, gy + 36, {
-        size: 20, weight: 900, font: FONT, color: popped ? "#ff5252" : (inSweet ? "#ffd54f" : "#80f5ff")
+      FX.text(ctx, popped ? "POP!" : `${Math.round(bSize * 100)}%`, gx, gy + 34, {
+        size: 20, weight: 900, font: FONT, color: popped ? "#ff5252" : (inSweet ? "#fde047" : "#80f5ff"), line: INK, width: 2.5
       });
-      FX.text(ctx, popped ? "TOO BIG!" : (inSweet ? "MAX POWER!" : "70–96% GOLD"), gx, gy + 56, {
-        size: 10, weight: 900, font: FONT, color: popped ? "#ff8a80" : (inSweet ? "#69f0ae" : "#94a3b8")
+      FX.text(ctx, popped ? "TOO BIG!" : (inSweet ? "MAX POWER!" : "70–96% GOLD"), gx, gy + 54, {
+        size: 9.8, weight: 900, font: FONT, color: popped ? "#ff8a80" : (inSweet ? "#69f0ae" : "#cbd5e1")
       });
-      ctx.restore();
 
     } else {
-      // 3. DUGOUT PRIZE WHEEL ("wheel")
-      promptText = "SPACE / CLICK to Spin for Next-Inning Buff!";
-      const wx = 480, wy = iy + 144, wr = 108;
+      // 3. DUGOUT PRIZE WHEEL — Riveted Navy & Brushed-Gold Arcade Marquee Bezel + Incandescent Bulbs + Halftone Depth!
+      promptText = (ui && ui.touchEnabled ? "TAP GO" : "SPACE / CLICK") + " to Spin for Next-Inning Buff!";
+      const wx = 480, wy = iy + 144, wr = 104;
       const defaultSlices = [
         { label: "BARREL +6%", color: "#00acc1" },
         { label: "POWER +8%",  color: "#f57c00" },
@@ -7546,13 +7845,29 @@
       const sliceA = FX.TAU / n;
       const ang = dg.wheelAngle || 0;
 
-      ctx.save();
-      FX.glow(ctx, wx, wy, wr * 1.25, "#ffd54f", 0.24 * pulse);
-      // Outer metallic stadium bezel
-      FX.disc(ctx, wx, wy, wr + 9);
-      FX.ink(ctx, "#1e293b", 3, "#ffd54f");
+      FX.glow(ctx, wx, wy, wr * 1.38, "#fde047", 0.28 * pulse);
+      // Outer deep-navy & brushed-gold riveted arcade marquee bezel
+      FX.disc(ctx, wx, wy, wr + 18);
+      FX.ink(ctx, FX.fade(ctx, wx - wr, wy - wr, wx + wr, wy + wr, ["#1b2d56", "#0b1326", "#1b2d56"]), 3.4, INK);
+      FX.disc(ctx, wx, wy, wr + 16);
+      ctx.strokeStyle = "#fde047"; ctx.lineWidth = 2.4; ctx.stroke();
+      FX.disc(ctx, wx, wy, wr + 4);
+      ctx.strokeStyle = "#00e5ff"; ctx.lineWidth = 1.6; ctx.stroke();
 
-      // Rotating 5-slice wheel
+      // 20 glowing incandescent marquee perimeter bulbs
+      const bulbs = 20;
+      const bulbPhase = calm ? 0 : Math.floor(t * 7);
+      for (let bi = 0; bi < bulbs; bi++) {
+        const ba = (bi / bulbs) * FX.TAU;
+        const bx = wx + Math.cos(ba) * (wr + 10.5);
+        const by = wy + Math.sin(ba) * (wr + 10.5);
+        const lit = (bi + bulbPhase) % 2 === 0;
+        if (lit) FX.glow(ctx, bx, by, 9, "#fde047", 0.55);
+        FX.disc(ctx, bx, by, 3.6);
+        FX.ink(ctx, lit ? "#fffbeb" : "#9a5a08", 1.2, INK);
+      }
+
+      // Rotating data-driven slices with 2.6px comic ink dividers & subtle Ben-Day halftone depth
       ctx.save();
       ctx.translate(wx, wy);
       ctx.rotate(ang);
@@ -7565,43 +7880,64 @@
         ctx.moveTo(0, 0);
         ctx.arc(0, 0, wr, a0, a1);
         ctx.closePath();
-        FX.ink(ctx, col, 2.2, "#0b1222");
+        FX.ink(ctx, col, 2.6, INK);
+
+        // Clipped subtle Ben-Day halftone dot sheen inside each wedge
+        if (FX.halftone) {
+          ctx.save();
+          ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, wr - 2, a0, a1); ctx.closePath();
+          ctx.clip();
+          const midA = (a0 + a1) * 0.5;
+          FX.halftone(ctx, Math.cos(midA) * wr * 0.78, Math.sin(midA) * wr * 0.78, wr * 0.48, "#080d1a", 0.16, 7);
+          ctx.restore();
+        }
 
         // Crisp radial slice label
         ctx.save();
         ctx.rotate((a0 + a1) * 0.5);
         FX.text(ctx, String(sl.label || sl.name || "BUFF").toUpperCase(), wr * 0.57, 1, {
-          size: 11, weight: 900, font: FONT, color: "#ffffff", line: INK, width: 2.5, fit: wr * 0.72
+          size: 11, weight: 900, font: FONT, color: "#ffffff", line: INK, width: 2.8, fit: wr * 0.70
         });
         ctx.restore();
       }
-      // 15 brass peg pins around perimeter
+      // Brass peg pins around perimeter
       for (let p = 0; p < n * 3; p++) {
         const pa = (p / (n * 3)) * FX.TAU;
-        FX.disc(ctx, Math.cos(pa) * (wr - 4), Math.sin(pa) * (wr - 4), 3.4);
-        FX.ink(ctx, "#fff59d", 1.1, "#78350f");
+        FX.disc(ctx, Math.cos(pa) * (wr - 4), Math.sin(pa) * (wr - 4), 3.6);
+        FX.ink(ctx, "#fffbeb", 1.4, INK);
       }
       ctx.restore();
 
-      // Inner glowing brass hub cap
-      FX.disc(ctx, wx, wy, 20);
-      FX.ink(ctx, FX.fade(ctx, wx, wy - 20, wx, wy + 20, ["#fff9c4", "#ffd54f", "#b45309"]), 2.2, INK);
-      FX.text(ctx, "⚾", wx, wy + 1, { size: 15, weight: 900, font: FONT, color: "#0b1222" });
+      // Brushed-gold baseball hub crest
+      FX.disc(ctx, wx, wy, 23);
+      FX.ink(ctx, FX.fade(ctx, wx, wy - 23, wx, wy + 23, ["#fffbeb", "#fde047", "#b45309"]), 2.8, INK);
+      FX.disc(ctx, wx, wy, 15);
+      FX.ink(ctx, "#f8fafc", 1.6, INK);
+      ctx.strokeStyle = "#dc2626"; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(wx - 11, wy, 10, -0.75, 0.75); ctx.stroke();
+      ctx.beginPath(); ctx.arc(wx + 11, wy, 10, Math.PI - 0.75, Math.PI + 0.75); ctx.stroke();
 
-      // Top clapper pointer
-      FX.poly(ctx, [wx - 12, wy - wr - 16, wx + 12, wy - wr - 16, wx, wy - wr + 10]);
-      FX.ink(ctx, "#ff3b30", 2.2, "#ffd54f");
-      ctx.restore();
+      // Chunky 12-o'clock red & championship-gold comic clapper
+      FX.poly(ctx, [wx - 15, wy - wr - 22, wx + 15, wy - wr - 22, wx + 11, wy - wr - 10, wx, wy - wr + 12, wx - 11, wy - wr - 10]);
+      FX.ink(ctx, FX.fade(ctx, wx, wy - wr - 22, wx, wy - wr + 12, ["#ef4444", "#b91c1c"]), 2.6, INK);
+      FX.disc(ctx, wx, wy - wr - 14, 4.5);
+      FX.ink(ctx, "#fde047", 1.4, INK);
     }
+    ctx.restore();
+
+    // Crisp viewport border frame
+    chamferBox(ctx, ix, iy, iw, ih, 10);
+    ctx.strokeStyle = INK; ctx.lineWidth = 2.6; ctx.stroke();
+    ctx.strokeStyle = "rgba(253, 224, 71, 0.36)"; ctx.lineWidth = 1.2; ctx.stroke();
 
     // Bottom prompt pill
-    FX.box(ctx, ix, cy + ch - 48, iw, 34, 12);
-    FX.ink(ctx, "rgba(15, 23, 42, 0.92)", 1.3, "rgba(255, 213, 79, 0.42)");
+    chamferBox(ctx, ix, cy + ch - 48, iw, 34, 9);
+    FX.ink(ctx, "rgba(11, 18, 36, 0.94)", 1.6, "rgba(253, 224, 71, 0.48)");
     FX.text(ctx, promptText, cx + cw * 0.5, cy + ch - 30.5, {
-      size: 12.5, weight: 900, font: FONT, color: "#ffe082", fit: iw - 24
+      size: 12.2, weight: 900, font: FONT, color: "#ffe082", fit: iw - 24
     });
 
-    // Celebratory or Comic Result Banner when dg.stage === "done"!
+    // Celebratory or Comic Result Banner (chamfered drawRetroPanel!) when dg.stage === "done"!
     if (dg.stage === "done") {
       const won = Boolean(dg.won || dg.buff || (dg.resultBuff && dg.resultBuff.type));
       const resText = dg.resultText
@@ -7609,11 +7945,10 @@
           ? ("⚡ UNLOCKED: " + String((dg.buff && (dg.buff.label || dg.buff.name)) || (dg.resultBuff && dg.resultBuff.label) || "INNING BUFF!").toUpperCase())
           : (dg.popped ? "POPPED ALL OVER YOUR FACE!" : "SO CLOSE! BETTER LUCK NEXT INNING!"));
       const rimCol = won ? "#69f0ae" : "#ff80ab";
-      FX.glow(ctx, cx + cw * 0.5, iy + ih * 0.5, 160, won ? "#ffd54f" : "#ff4081", 0.36);
-      FX.box(ctx, cx + 44, iy + ih * 0.5 - 38, cw - 88, 76, 16);
-      FX.ink(ctx, won ? "rgba(6, 36, 26, 0.96)" : "rgba(54, 10, 28, 0.96)", 2.6, rimCol);
-      FX.text(ctx, resText, cx + cw * 0.5, iy + ih * 0.5 - 6, {
-        size: 20, weight: 900, font: FONT, color: won ? "#ffd54f" : "#ffb3d1", line: INK, width: 3.5, fit: cw - 116
+      FX.glow(ctx, cx + cw * 0.5, iy + ih * 0.5, 160, won ? "#fde047" : "#ff4081", 0.38);
+      drawRetroPanel(ctx, cx + 40, iy + ih * 0.5 - 40, cw - 80, 80, { cut: 14, accent: rimCol, subAccent: won ? PAL.goldBright : "#ff4081", corners: true, alpha: 0.97 });
+      FX.text(ctx, resText, cx + cw * 0.5, iy + ih * 0.5 - 7, {
+        size: 19.5, weight: 900, font: FONT, color: won ? "#fde047" : "#ffb3d1", line: INK, width: 3.5, fit: cw - 116
       });
       FX.text(ctx, won ? "ACTIVE FOR THE NEXT INNING!" : "HEADING BACK TO THE FIELD…", cx + cw * 0.5, iy + ih * 0.5 + 21, {
         size: 11.5, weight: 900, font: FONT, color: "#e2e8f0"
@@ -9009,18 +9344,60 @@
   // 9. MAIN FRAME RENDER PIPELINE
   // =========================================================================
 
+  /** Renders razor-sharp live vector home plate, batter's box chalk & pitching rubber above cached park so 2.06x zoom never blurs! */
+  function drawCrispPlateAndChalk(ctx) {
+    ctx.save();
+    // Crisp batter's boxes & catcher's box chalk lines
+    ctx.strokeStyle = "rgba(255, 254, 248, 0.92)";
+    ctx.lineWidth = 2.0;
+    ctx.strokeRect(PLATE.x - 66, PLATE.y - 18, 38, 46);
+    ctx.strokeRect(PLATE.x + 28, PLATE.y - 18, 38, 46);
+    ctx.strokeStyle = "rgba(255, 254, 248, 0.46)";
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(PLATE.x - 24, PLATE.y + 24, 48, 32);
+
+    // Crisp 3D extruded Home Plate pentagon
+    FX.poly(ctx, [
+      PLATE.x - 13, PLATE.y + 4,
+      PLATE.x, PLATE.y + 11,
+      PLATE.x + 13, PLATE.y + 4,
+      PLATE.x + 13, PLATE.y + 7.2,
+      PLATE.x, PLATE.y + 14.2,
+      PLATE.x - 13, PLATE.y + 7.2
+    ]);
+    FX.ink(ctx, "#94a3b8", 1.3, INK);
+    FX.poly(ctx, [
+      PLATE.x - 13, PLATE.y - 4,
+      PLATE.x + 13, PLATE.y - 4,
+      PLATE.x + 13, PLATE.y + 4,
+      PLATE.x, PLATE.y + 11,
+      PLATE.x - 13, PLATE.y + 4
+    ]);
+    FX.ink(ctx, "#ffffff", 1.8, INK);
+
+    // Crisp pitching rubber on mound
+    FX.box(ctx, MOUND.x - 13, MOUND.y - 2.5, 26, 5.0, 1.5);
+    FX.ink(ctx, "#f8fafc", 1.2, INK);
+    ctx.restore();
+  }
+
   function drawBackdrop(ctx, s, ui) {
     const v = FX.view;
     const park = getBallpark(s, ui);
     const parkId = park.id || "slug_city";
     const grassBleed = parkId === "dome" ? "#16a34a" : (parkId === "harbor" ? "#207244" : (parkId === "sandlot" ? "#3e7d2e" : "#2f7f35"));
     const skyBleed = park.skyTop || "#090d24";
-    // Generous bleed margins ensure 0.84x outfield snap-zoom & 1.20x intro zoom never expose blank edges
+    // Generous bleed margins ensure 0.84x outfield snap-zoom & 2.06x plate zoom never expose blank edges
     ctx.fillStyle = grassBleed;
     ctx.fillRect(v.x - 360, v.y - 260, v.w + 720, v.h + 520);
     ctx.fillStyle = skyBleed;
     ctx.fillRect(v.x - 360, v.y - 320, v.w + 720, 240 - (v.y - 320));
-    ctx.drawImage(FX.layer("park_mlb_v7_" + parkId, 1600, 900, (g) => paintPark(g, park)), -320, -150, 1600, 900);
+    const cacheScale = Math.min(2.2, (v.k || 1) * 1.55);
+    const parkLayer = FX.layer("park_mlb_v8_" + parkId, 1600, 900, (g) => paintPark(g, park), cacheScale);
+    if (parkLayer) {
+      ctx.drawImage(parkLayer, -320, -150, 1600, 900);
+    }
+    drawCrispPlateAndChalk(ctx);
   }
 
   function render(ctx, view, s, ui) {
@@ -9034,30 +9411,34 @@
     const isIntro = !isTitle && !isCustomizer && !isSetup && !isLeague && s.status !== "gameOver" && s.phase === "intro";
     const isPaused = Boolean(ui.paused) && !isTitle && !isCustomizer && !isSetup && !isLeague && s.status !== "gameOver";
 
-    // Dynamic MLB The Show Broadcast Camera Pipeline:
-    // 1. Menus / GameOver / Brawl / Dugout / Handoff -> Wide 1.0x stage framing
-    // 2. Opening Broadcast Intro -> Smooth sweep from wide stadium aerial (1.00, 480, 265) INTO batter's box (1.42, 480, 412)
-    // 3. Interactive fieldPlay -> Wide 0.88x outfield framing
-    // 4. Ball in Play (BARRELED! rocket or s.defPlay / s.hitBall) -> Dynamic zoom-out on contact -> smooth pan & zoom-in to live play!
-    // 5. Active Pitching & Batting -> MLB The Show Zoomed-In Broadcast Focus (1.42x at 480, 412; 1.34x at 480, 405 during pitchSelect)
+    // v0.8.0 MLB The Show Tight Broadcast Camera Pipeline (aspect-aware for 16:9 desktop & 20:9 Android phones!):
+    const aspectBoost = FX.clamp(((FX.view.w || SW) / SW - 1.0) * 0.30, 0, 0.14);
+    const plateZoom = 1.94 + aspectBoost; // 2.06x on 20:9 Android, 1.97x on 16:9 desktop
     const activeGameplay = !isTitle && !isCustomizer && !isSetup && !isLeague && s.status !== "gameOver";
     const isOverlayPhase = s.phase === "brawl" || s.phase === "dugoutGame" || s.phase === "handoff";
     if (!activeGameplay || isOverlayPhase) {
       FX.setCamera(1.0, 480, 300, 10);
     } else if (isIntro) {
       if (FX.view.calm) {
-        FX.setCamera(1.42, 480, 412, 18);
+        FX.setCamera(plateZoom, 480, 408, 18);
       } else {
         const iDur = Math.max(0.2, s.introDur || 2.4);
         const iFrac = FX.clamp((s.introT || 0) / iDur, 0, 1);
         const easeOut = 1 - Math.pow(1 - iFrac, 2.2);
-        FX.setCamera(FX.lerp(1.00, 1.42, easeOut), 480, FX.lerp(265, 412, easeOut), 22);
+        FX.setCamera(FX.lerp(1.00, plateZoom, easeOut), 480, FX.lerp(265, 408, easeOut), 22);
       }
     } else if (s.phase === "fieldPlay" && s.fieldPlay) {
       const fp = s.fieldPlay;
-      const focusX = FX.lerp(480, fp.landX !== undefined ? fp.landX : 480, 0.30);
-      const focusY = FX.lerp(300, fp.landY !== undefined ? fp.landY : 285, 0.25);
-      FX.setCamera(0.88, focusX, focusY, 10);
+      if (fp.stage === "throw" || fp.stage === "throwFlight") {
+        const tb = normalizeBaseIdx(fp.queuedBase || fp.throwTargetBase || fp.recommendedBase || 1);
+        const tbPos = basePoint(tb);
+        const midX = FX.lerp(fp.fx !== undefined ? fp.fx : 480, tbPos[0], 0.5);
+        FX.setCamera(0.96, FX.lerp(480, midX, 0.26), 345, 6.5);
+      } else {
+        const bx = fp.ballX !== undefined ? fp.ballX : (fp.bx !== undefined ? fp.bx : (fp.landX !== undefined ? fp.landX : 480));
+        const by = fp.ballY !== undefined ? fp.ballY : (fp.by !== undefined ? fp.by : (fp.landY !== undefined ? fp.landY : 285));
+        FX.setCamera(0.90, FX.lerp(480, bx, 0.28), Math.max(275, FX.lerp(310, by, 0.24)), 9.5);
+      }
     } else if (s.hitBall && s.hitBall.barreled && !s.hitBall.landed && !FX.view.calm) {
       const b3d = evalHitBall3D(s.hitBall);
       const u = b3d ? b3d.u : 0;
@@ -9067,28 +9448,28 @@
       const trackX = FX.clamp(FX.lerp(480, bx, 0.72), 180, 780);
       const trackY = FX.clamp(FX.lerp(345, by - bz * 0.42, 0.75), 145, 440);
       if (u < 0.16) {
-        // Beat 1: Pull out smoothly from 1.42x plate zoom to 1.04x to show the rocket exploding off the bat!
+        // Beat 1: Snappy pull-out from plateZoom to wide stadium view as the rocket explodes off the bat!
         const u1 = u / 0.16;
         const e1 = 1 - (1 - u1) * (1 - u1);
-        FX.setCamera(FX.lerp(1.42, 1.04, e1), FX.lerp(480, trackX, 0.32 * e1), FX.lerp(412, 330, e1), 16);
+        FX.setCamera(FX.lerp(plateZoom, 0.94, e1), FX.lerp(480, trackX, 0.32 * e1), FX.lerp(408, 325, e1), 16);
       } else if (u <= 0.90) {
-        // Beat 2: Smoothly pan & zoom (1.04 -> 1.24) tracking the BARRELED! rocket across the MLB ballpark!
+        // Beat 2: Smoothly pan & zoom (0.98 -> 1.18) tracking the BARRELED! rocket across the ballpark!
         const u2 = (u - 0.16) / 0.74;
         const e2 = u2 < 0.5 ? 2 * u2 * u2 : 1 - Math.pow(-2 * u2 + 2, 2) / 2;
-        FX.setCamera(FX.lerp(1.04, 1.24, e2), trackX, trackY, 11);
+        FX.setCamera(FX.lerp(0.98, 1.18, e2), trackX, trackY, 11);
       } else {
         // Beat 3: Ease smoothly back toward wide field (1.02) as runners round the bases!
         const u3 = FX.clamp((u - 0.90) / 0.10, 0, 1);
-        FX.setCamera(FX.lerp(1.24, 1.02, u3), FX.lerp(trackX, 480, u3), FX.lerp(trackY, 310, u3), 9);
+        FX.setCamera(FX.lerp(1.18, 1.02, u3), FX.lerp(trackX, 480, u3), FX.lerp(trackY, 310, u3), 9);
       }
     } else if ((s.defPlay || (s.hitBall && !s.hitBall.isFoul)) && s.phase === "result") {
       const dp = s.defPlay;
       const playT = dp && dp.t !== undefined ? dp.t : (s.hitBall && s.hitBall.t !== undefined ? s.hitBall.t : 0);
-      if (playT < 0.48) {
-        // Phase A: Smoothly ZOOM OUT right after contact to reveal full MLB diamond & outfield trajectory!
-        FX.setCamera(0.96, 480, 315, 7.0);
+      if (playT < 0.44) {
+        // Phase A: Smoothly pull out right after contact (0.92x, rate 8.5) to reveal full diamond & outfield trajectory!
+        FX.setCamera(0.92, 480, 315, 8.5);
       } else {
-        // Phase B: Smoothly PAN & ZOOM IN on fielder scoop/dive/throw or outfield retrieval!
+        // Phase B: Smoothly pan & zoom (1.04..1.18x) tracking live fielder scoop/dive/throw!
         let actX = 480, actY = 300;
         let isInfieldAction = false;
         if (dp) {
@@ -9113,14 +9494,17 @@
         }
         const focusX = FX.clamp(FX.lerp(480, actX, 0.66), 210, 750);
         const focusY = FX.clamp(FX.lerp(300, actY, 0.66), 215, 430);
-        const zTarget = isInfieldAction ? 1.16 : 1.08;
+        const zTarget = isInfieldAction ? 1.16 : 1.06;
         FX.setCamera(zTarget, focusX, focusY, 6.5);
       }
     } else if (s.phase === "pitchSelect") {
-      FX.setCamera(1.34, 480, 405, 7.5);
+      if (ui.touchEnabled) FX.setCamera(1.92 + aspectBoost, 480, 406, 7.5);
+      else FX.setCamera(1.84, 480, 404, 7.5);
+    } else if (s.phase === "pitchFight" || s.phase === "pitchFlightCpu") {
+      FX.setCamera(plateZoom + 0.02, 480, 408, 8.0);
     } else {
-      // Active Pitching & Batting MLB Broadcast Focus (batter's box, strike zone, catcher & pitcher fill the frame!)
-      FX.setCamera(1.42, 480, 412, 7.5);
+      // Active Batting & Pitching MLB The Show Tight Broadcast Focus
+      FX.setCamera(plateZoom, 480, 408, 7.5);
     }
 
     const v = FX.begin(ctx, SW, SH);
@@ -9232,12 +9616,18 @@
     if (batting || isIntro) {
       drawPitcher(ctx, s.phase === "pitch" ? frac : 0, wf, pitcherColors, s.phase === "pitch", { side: pitcherSide });
 
+      // CRITICAL DRAW-ORDER FIX (Note 2 & 4): Draw Catcher & Umpire BEFORE Strike Zone, PCI, and incoming ball!
+      const hasIncomingPitch = Boolean(s.phase === "pitch" && p && frac >= wf);
+      const pTgtX = hasIncomingPitch ? (SZ.cx + (p.targetX !== undefined ? p.targetX : ((p.type && p.type.breakX) ? p.type.breakX * 0.55 : 0)) * (SZ.w * 0.5)) : PLATE.x;
+      const pTgtY = hasIncomingPitch ? (SZ.cy + (p.targetY !== undefined ? p.targetY : 0) * (SZ.h * 0.5)) : (PLATE.y + 38);
+      drawCatcherAndUmpire(ctx, s, pTgtX, pTgtY, hasIncomingPitch, false);
+
       const showZone = !isIntro && (s.phase === "pitch" || s.phase === "idle" || (s.phase === "result" && !s.defPlay && !s.hitBall && (s.msgT || 0) > 0.35));
       if (showZone) {
         drawStrikeZoneAndPCI(ctx, s, ui, t);
       }
 
-      if (s.phase === "pitch" && p && frac >= wf) {
+      if (hasIncomingPitch) {
         pitchTargetScreen = drawIncomingPitch(ctx, s, p, frac, wf);
       }
 
@@ -9275,12 +9665,6 @@
         appearance: batTeamIdx === 0 ? getAppearance(curBatter) : null,
         batStyle: batColors
       });
-      drawCatcherAndUmpire(
-        ctx, s,
-        pitchTargetScreen ? pitchTargetScreen.tx : PLATE.x + 14,
-        pitchTargetScreen ? pitchTargetScreen.ty : PLATE.y + 38,
-        Boolean(pitchTargetScreen)
-      );
 
     } else {
       const pf = s.pitchFight;
@@ -9305,11 +9689,21 @@
         }
       }
 
+      // CRITICAL DRAW-ORDER FIX (Note 2 & 4): Draw Catcher & Umpire BEFORE pitch overlays, Strike Zone & CPU pitch flight!
+      const hasCpuPitch = Boolean(s.phase === "pitchFlightCpu" && cp);
+      const cpTgtX = hasCpuPitch
+        ? (SZ.cx + (cp.finalX !== undefined ? cp.finalX : (cp.targetX || 0)) * (SZ.w * 0.5))
+        : (s.phase === "pitchSelect" || s.phase === "pitchFight" ? (SZ.cx + (ui.aimX || 0) * (SZ.w * 0.5)) : PLATE.x);
+      const cpTgtY = hasCpuPitch
+        ? (SZ.cy + (cp.finalY !== undefined ? cp.finalY : (cp.targetY || 0)) * (SZ.h * 0.5))
+        : (PLATE.y + 38);
+      drawCatcherAndUmpire(ctx, s, cpTgtX, cpTgtY, hasCpuPitch || s.phase === "pitchSelect" || s.phase === "pitchFight", true);
+
       if (s.phase === "pitchSelect") {
         drawPitchSelectOverlay(ctx, s, ui, t);
       } else if (s.phase === "pitchFight") {
         drawPitchFightOverlay(ctx, s, ui, t);
-      } else if (s.phase === "pitchFlightCpu" && cp) {
+      } else if (hasCpuPitch) {
         drawStrikeZoneBox(ctx, 0.72);
         pitchTargetScreen = drawCpuPitchFlight(ctx, s, cp, t);
       }
@@ -9320,37 +9714,50 @@
         drawBattedBall(ctx, s, t);
       }
 
+      // Note (3) — Strict CPU Batter Swing / Take Synchronization Gate!
       let cpuSwing = -1, cpuLoad = 0;
       if (s.phase === "pitchFight" && pf) {
-        cpuLoad = FX.clamp((pf.t || 0) / Math.max(0.1, pf.dur || 1.1), 0, 1) * 0.65;
+        // Subtle stance shift only (<= 0.30, stays strictly in neutral stance pose 0!)
+        cpuLoad = FX.clamp((pf.t || 0) / Math.max(0.1, pf.dur || 1.1), 0, 1) * 0.28;
       } else if (s.phase === "pitchFlightCpu" && cp) {
         const cpProg = FX.clamp((cp.t || 0) / Math.max(0.15, cp.dur || 0.62), 0, 1);
-        if (cp.cpuSwung || (cp.cpuSwingT !== undefined && cp.cpuSwingT >= 0)) {
+        if (s.cpuDidSwing && s.cpuSwingT !== undefined && s.cpuSwingT >= 0) {
+          cpuSwing = FX.clamp(s.cpuSwingT / 0.24, 0, 1);
+        } else if (cp.cpuSwung || (cp.cpuSwingT !== undefined && cp.cpuSwingT >= 0)) {
           const st = cp.cpuSwingT !== undefined && cp.cpuSwingT >= 0 ? cp.cpuSwingT : (cp.dur || 0.62) * 0.72;
-          cpuSwing = FX.clamp(((cp.t || 0) - st) / 0.22, 0, 1);
+          cpuSwing = FX.clamp(((cp.t || 0) - st) / 0.24, 0, 1);
+        } else if (cp.willSwing || cp.checkSwing) {
+          cpuLoad = FX.clamp(0.40 + cpProg * 0.55, 0, 1);
         } else {
-          cpuLoad = FX.clamp(0.45 + cpProg * 0.55, 0, 1);
+          // Clear take: strictly neutral stance pose 0!
+          cpuLoad = 0.18;
         }
-      } else if (s.phase === "fieldPlay" || s.phase === "fieldSwing" || s.phase === "result") {
-        cpuSwing = 1;
+      } else if (s.phase === "fieldPlay" || s.phase === "fieldSwing") {
+        cpuSwing = (s.cpuSwingT !== undefined && s.cpuSwingT >= 0) ? FX.clamp(s.cpuSwingT / 0.24, 0, 1) : 1;
+      } else if (s.phase === "result") {
+        // ONLY animate swing on real swings; taken balls, walks, called strikes & HBPs stay strictly in neutral pose 0!
+        if (s.cpuDidSwing && s.cpuSwingT !== undefined && s.cpuSwingT >= 0) {
+          cpuSwing = FX.clamp(s.cpuSwingT / 0.24, 0, 1);
+        } else if (s.cpuCheckSwing && (s.resultT !== undefined ? s.resultT : (s.msgT || 0)) > 0.75) {
+          cpuLoad = 0.45;
+        } else {
+          cpuSwing = -1;
+          cpuLoad = 0;
+        }
       } else if (s.phase === "fieldWait") {
-        cpuLoad = 0.5;
+        cpuLoad = 0.20;
       }
 
-      const batterLeftBox = s.phase === "fieldPlay" && fp && (fp.runnerProgress || 0) > 0.08;
+      const batterLeftBox = s.phase === "fieldPlay" && fp && (
+        (fp.runnerProgress || 0) > 0.08 ||
+        (Array.isArray(fp.liveRunners) && fp.liveRunners.some(r => r && r.startBase === 0 && (r.curBase || 0) > 0.08))
+      );
       if (!batterLeftBox) {
         drawBatter(ctx, PLATE.x + 54, PLATE.y + 10, {
           colors: batterColors, side: batterSide, flip: true, swing: cpuSwing, load: cpuLoad,
           swingMode: "contact", batFlip: false, t, settleFrac, num: "24"
         });
       }
-
-      drawCatcherAndUmpire(
-        ctx, s,
-        pitchTargetScreen ? pitchTargetScreen.tx : PLATE.x - 10,
-        pitchTargetScreen ? pitchTargetScreen.ty : PLATE.y + 38,
-        Boolean(pitchTargetScreen)
-      );
 
       if (s.phase === "fieldSwing") {
         const q = FX.clamp((s.fieldT || 0) / (s.fieldDur || 1.5), 0, 1);

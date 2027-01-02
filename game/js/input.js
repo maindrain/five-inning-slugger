@@ -66,7 +66,10 @@
       menuRepeatX: 0,
       menuRepeatY: 0,
       lastMenuX: 0,
-      lastMenuY: 0
+      lastMenuY: 0,
+      padBaseHeld: 0,
+      padBaseHoldT: 0,
+      padBaseCharging: false
     };
   }
 
@@ -91,7 +94,14 @@
       pitchDelta: 0,
       fieldX: ps.fieldX,
       fieldY: ps.fieldY,
+      fieldMoveX: 0,
+      fieldMoveY: 0,
       fieldActive: false,
+      dive: false,
+      throwBase: null,
+      throwQuick: null,
+      throwHold: null,
+      throwRelease: null,
       brawlMove: null,
       moveX: 0,
       duck: false,
@@ -113,7 +123,14 @@
     swingMode: "contact",
     selectedPitch: "fastball",
     stage: "",
-    showSteal: false
+    showSteal: false,
+    controlMode: "manual",
+    recommendedBase: 0,
+    recTag: "",
+    queuedBase: 0,
+    threatBases: [],
+    throwMeter: 0,
+    throwCharging: false
   };
 
   let touchEnabled = detectTouchDevice();
@@ -137,6 +154,15 @@
     active: false
   };
 
+  // Touch Diamond Base-Throw Pad state (supports thumb-slide retargeting & tap vs hold)
+  const touchDiamond = {
+    touchId: null,
+    mouseActive: false,
+    base: 0,
+    downAt: 0,
+    charging: false
+  };
+
   const touchEdges = {
     swing: false,
     toggleSwingMode: false,
@@ -144,6 +170,10 @@
     steal: false,
     bean: false,
     pitchId: null,
+    dive: false,
+    throwBase: null,
+    throwQuick: null,
+    throwRelease: null,
     jab: false,
     hook: false,
     dugoutAction: false,
@@ -167,8 +197,9 @@
   let btnStealEl = null;
   let btnPitchLockMainEl = null;
   let btnPitchLockSubEl = null;
-  let btnFieldMainEl = null;
-  let btnFieldSubEl = null;
+  let btnDiveEl = null;
+  let diamondPadEl = null;
+  let diamondBaseEls = {};
   let btnDugoutMainEl = null;
   let btnDugoutSubEl = null;
   let pitchPillEls = [];
@@ -287,6 +318,11 @@
     touchStick.x = 0;
     touchStick.y = 0;
     touchStick.active = false;
+    touchDiamond.touchId = null;
+    touchDiamond.mouseActive = false;
+    touchDiamond.base = 0;
+    touchDiamond.downAt = 0;
+    touchDiamond.charging = false;
     touchHeld.primary.clear();
     touchHeld.duck.clear();
     if (stickZoneEl) stickZoneEl.classList.remove("sc-active");
@@ -350,10 +386,31 @@
           '</div>' +
         '</div>' +
         '<div class="sc-cluster sc-cluster-fielding" data-for="fielding">' +
-          '<button type="button" class="sc-btn sc-btn-primary sc-btn-emerald" data-act="fieldPrimary">' +
-            '<span class="sc-btn-main">DIVE</span>' +
-            '<span class="sc-btn-sub">TAP / HOLD</span>' +
-          '</button>' +
+          '<div class="sc-field-row">' +
+            '<button type="button" class="sc-btn sc-btn-med sc-btn-emerald sc-btn-dive" data-act="fieldDive">' +
+              '<span class="sc-btn-main">DIVE</span>' +
+              '<span class="sc-btn-sub">JUMP</span>' +
+            '</button>' +
+            '<div class="sc-diamond-pad" id="sc-diamond-pad">' +
+              '<div class="sc-diamond-lines"></div>' +
+              '<button type="button" class="sc-base-btn sc-base-2" data-base="2">' +
+                '<span class="sc-base-lbl">2B</span>' +
+                '<span class="sc-base-tag"></span>' +
+              '</button>' +
+              '<button type="button" class="sc-base-btn sc-base-3" data-base="3">' +
+                '<span class="sc-base-lbl">3B</span>' +
+                '<span class="sc-base-tag"></span>' +
+              '</button>' +
+              '<button type="button" class="sc-base-btn sc-base-1" data-base="1">' +
+                '<span class="sc-base-lbl">1B</span>' +
+                '<span class="sc-base-tag"></span>' +
+              '</button>' +
+              '<button type="button" class="sc-base-btn sc-base-4" data-base="4">' +
+                '<span class="sc-base-lbl">HOME</span>' +
+                '<span class="sc-base-tag"></span>' +
+              '</button>' +
+            '</div>' +
+          '</div>' +
         '</div>' +
         '<div class="sc-cluster sc-cluster-brawl" data-for="brawl">' +
           '<div class="sc-brawl-row">' +
@@ -399,14 +456,21 @@
     btnStealEl = hud.querySelector('[data-act="steal"]');
     btnPitchLockMainEl = hud.querySelector('[data-act="pitchLock"] .sc-btn-main');
     btnPitchLockSubEl = hud.querySelector('[data-act="pitchLock"] .sc-btn-sub');
-    btnFieldMainEl = hud.querySelector('[data-act="fieldPrimary"] .sc-btn-main');
-    btnFieldSubEl = hud.querySelector('[data-act="fieldPrimary"] .sc-btn-sub');
+    btnDiveEl = hud.querySelector('[data-act="fieldDive"]');
+    diamondPadEl = hud.querySelector("#sc-diamond-pad");
+    diamondBaseEls = {
+      1: hud.querySelector('.sc-base-btn[data-base="1"]'),
+      2: hud.querySelector('.sc-base-btn[data-base="2"]'),
+      3: hud.querySelector('.sc-base-btn[data-base="3"]'),
+      4: hud.querySelector('.sc-base-btn[data-base="4"]')
+    };
     btnDugoutMainEl = hud.querySelector('[data-act="dugoutGo"] .sc-btn-main');
     btnDugoutSubEl = hud.querySelector('[data-act="dugoutGo"] .sc-btn-sub');
     pitchPillEls = Array.prototype.slice.call(hud.querySelectorAll(".sc-pill"));
 
     bindStickEvents();
     bindActionEvents();
+    bindDiamondEvents();
     syncTouchHudDom();
   }
 
@@ -528,9 +592,8 @@
       touchHeld.primary.add(id);
     } else if (act === "bean") {
       touchEdges.bean = true;
-    } else if (act === "fieldPrimary") {
-      touchEdges.swing = true;
-      touchHeld.primary.add(id);
+    } else if (act === "fieldDive") {
+      touchEdges.dive = true;
     } else if (act === "jab") {
       touchEdges.jab = true;
     } else if (act === "hook") {
@@ -647,6 +710,140 @@
     }
   }
 
+  function findDiamondBaseAt(clientX, clientY) {
+    let bestBase = 0;
+    let bestDist = 42;
+    for (let b = 1; b <= 4; b++) {
+      const el = diamondBaseEls[b];
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (!r || r.width <= 0) continue;
+      const cx = r.left + r.width * 0.5;
+      const cy = r.top + r.height * 0.5;
+      const d = Math.hypot(clientX - cx, clientY - cy);
+      if (d <= bestDist) {
+        bestDist = d;
+        bestBase = b;
+      }
+    }
+    return bestBase;
+  }
+
+  function syncDiamondPressedDom() {
+    for (let b = 1; b <= 4; b++) {
+      const el = diamondBaseEls[b];
+      if (el) el.classList.toggle("sc-pressed", touchDiamond.base === b);
+    }
+  }
+
+  function bindDiamondEvents() {
+    if (!diamondPadEl) return;
+
+    function beginBasePress(baseNum) {
+      if (!baseNum) return;
+      touchDiamond.base = baseNum;
+      touchDiamond.downAt = Date.now();
+      touchDiamond.charging = false;
+      touchEdges.throwBase = baseNum;
+      syncDiamondPressedDom();
+    }
+
+    function moveBasePress(clientX, clientY) {
+      const nextBase = findDiamondBaseAt(clientX, clientY);
+      if (nextBase && nextBase !== touchDiamond.base) {
+        touchDiamond.base = nextBase;
+        touchEdges.throwBase = nextBase;
+        syncDiamondPressedDom();
+      }
+    }
+
+    function endBasePress() {
+      const baseNum = touchDiamond.base;
+      const heldMs = touchDiamond.downAt ? (Date.now() - touchDiamond.downAt) : 0;
+      const wasCharging = touchDiamond.charging;
+      touchDiamond.touchId = null;
+      touchDiamond.mouseActive = false;
+      touchDiamond.base = 0;
+      touchDiamond.downAt = 0;
+      touchDiamond.charging = false;
+      syncDiamondPressedDom();
+      if (!baseNum) return;
+      touchEdges.throwBase = baseNum;
+      if (wasCharging || heldMs >= 160) {
+        touchEdges.throwRelease = baseNum;
+      } else {
+        touchEdges.throwQuick = baseNum;
+      }
+    }
+
+    diamondPadEl.addEventListener("touchstart", function (e) {
+      lastTouchEventTs = Date.now();
+      e.preventDefault();
+      e.stopPropagation();
+      if (touchDiamond.touchId !== null) return;
+      const list = e.changedTouches;
+      if (!list || !list.length) return;
+      const t0 = list[0];
+      const baseNum = findDiamondBaseAt(t0.clientX, t0.clientY);
+      if (!baseNum) return;
+      touchDiamond.touchId = t0.identifier;
+      beginBasePress(baseNum);
+    }, { passive: false });
+
+    diamondPadEl.addEventListener("touchmove", function (e) {
+      if (touchDiamond.touchId === null) return;
+      lastTouchEventTs = Date.now();
+      e.preventDefault();
+      e.stopPropagation();
+      const list = e.changedTouches;
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].identifier === touchDiamond.touchId) {
+          moveBasePress(list[i].clientX, list[i].clientY);
+          break;
+        }
+      }
+    }, { passive: false });
+
+    function onDiamondTouchEnd(e) {
+      if (touchDiamond.touchId === null) return;
+      lastTouchEventTs = Date.now();
+      e.preventDefault();
+      e.stopPropagation();
+      const list = e.changedTouches;
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].identifier === touchDiamond.touchId) {
+          endBasePress();
+          break;
+        }
+      }
+    }
+
+    diamondPadEl.addEventListener("touchend", onDiamondTouchEnd, { passive: false });
+    diamondPadEl.addEventListener("touchcancel", onDiamondTouchEnd, { passive: false });
+
+    diamondPadEl.addEventListener("mousedown", function (e) {
+      if (Date.now() - lastTouchEventTs < 500) return;
+      if (e.button !== 0) return;
+      const baseNum = findDiamondBaseAt(e.clientX, e.clientY);
+      if (!baseNum) return;
+      e.preventDefault();
+      e.stopPropagation();
+      touchDiamond.mouseActive = true;
+      beginBasePress(baseNum);
+    });
+
+    if (hasWindow) {
+      window.addEventListener("mousemove", function (e) {
+        if (!touchDiamond.mouseActive) return;
+        moveBasePress(e.clientX, e.clientY);
+      });
+      window.addEventListener("mouseup", function () {
+        if (!touchDiamond.mouseActive) return;
+        endBasePress();
+      });
+    }
+  }
+
   function syncTouchHudDom() {
     if (!hudEl) return;
     const isVisibleCtx = currentContext !== "hidden" && currentContext !== "menu" && currentContext !== "intro" && currentContext !== "paused";
@@ -663,11 +860,12 @@
       currentContext === "fielding" || currentContext === "brawl";
     if (stickZoneEl) {
       stickZoneEl.style.display = showStick ? "" : "none";
+      stickZoneEl.classList.toggle("sc-stick-dim", currentContext === "fielding" && currentOpts.controlMode === "auto_infield");
     }
     if (stickLabelEl) {
       if (currentContext === "batting") stickLabelEl.textContent = "AIM";
       else if (currentContext === "pitching") stickLabelEl.textContent = "TARGET";
-      else if (currentContext === "fielding") stickLabelEl.textContent = "MOVE";
+      else if (currentContext === "fielding") stickLabelEl.textContent = currentOpts.controlMode === "auto_infield" ? "AUTO" : "MOVE";
       else if (currentContext === "brawl") stickLabelEl.textContent = "WEAVE";
     }
 
@@ -701,11 +899,33 @@
       }
     }
 
-    // Fielding contextual label
-    if (currentContext === "fielding" && btnFieldMainEl && btnFieldSubEl) {
-      const isThrow = currentOpts.stage === "throw";
-      btnFieldMainEl.textContent = isThrow ? "THROW" : "DIVE";
-      btnFieldSubEl.textContent = isThrow ? "HOLD LASER" : "TAP TO DIVE";
+    // Fielding Diamond Base Pad & Chase-Only DIVE button
+    if (currentContext === "fielding") {
+      const showDive = currentOpts.stage === "chase" && currentOpts.controlMode !== "auto_infield";
+      if (btnDiveEl) {
+        btnDiveEl.classList.toggle("sc-btn-invisible", !showDive);
+      }
+      const threats = Array.isArray(currentOpts.threatBases) ? currentOpts.threatBases : [];
+      const recBase = Number(currentOpts.recommendedBase) || 0;
+      const queuedBase = Number(currentOpts.queuedBase) || 0;
+      const meter = clamp(Number(currentOpts.throwMeter) || 0, 0, 1);
+      for (let b = 1; b <= 4; b++) {
+        const el = diamondBaseEls[b];
+        if (!el) continue;
+        const isRec = recBase === b;
+        const isQueued = queuedBase === b;
+        const isThreat = typeof threats[b - 1] === "boolean" ? Boolean(threats[b - 1]) : (threats.indexOf(b) >= 0);
+        const isCharging = Boolean((touchDiamond.charging && touchDiamond.base === b) || (currentOpts.throwCharging && (queuedBase === b || touchDiamond.base === b)));
+        el.classList.toggle("is-rec", isRec);
+        el.classList.toggle("is-queued", isQueued);
+        el.classList.toggle("is-threat", isThreat);
+        el.classList.toggle("is-charging", isCharging);
+        el.style.setProperty("--charge", isCharging ? meter.toFixed(3) : "0");
+        const tagEl = el.querySelector(".sc-base-tag");
+        if (tagEl) {
+          tagEl.textContent = isRec && currentOpts.recTag ? String(currentOpts.recTag).toUpperCase() : "";
+        }
+      }
     }
 
     // Dugout contextual label
@@ -777,13 +997,15 @@
         stickActive = true;
       }
 
-      // Face buttons & shoulders (Standard Gamepad layout)
+      // Face buttons, shoulders & triggers (Standard Gamepad layout)
       const btnA = getButtonState(gp, ps.prevButtons, 0);
       const btnB = getButtonState(gp, ps.prevButtons, 1);
       const btnX = getButtonState(gp, ps.prevButtons, 2);
       const btnY = getButtonState(gp, ps.prevButtons, 3);
       const btnLB = getButtonState(gp, ps.prevButtons, 4);
       const btnRB = getButtonState(gp, ps.prevButtons, 5);
+      const btnLT = getButtonState(gp, ps.prevButtons, 6);
+      const btnRT = getButtonState(gp, ps.prevButtons, 7);
       const btnStart = getButtonState(gp, ps.prevButtons, 9);
 
       // Record current button states for next frame's edge detection
@@ -792,7 +1014,7 @@
         ps.prevButtons[i] = isBtnPressed(gp, i);
       }
 
-      if (btnA.down || btnB.down || btnX.down || btnY.down || btnLB.down || btnRB.down || btnStart.down || stickActive) {
+      if (btnA.down || btnB.down || btnX.down || btnY.down || btnLB.down || btnRB.down || btnLT.down || btnRT.down || btnStart.down || stickActive) {
         anyActive = true;
       }
 
@@ -812,69 +1034,129 @@
         ps.menuRepeatY = 0;
       }
 
-      // Primary A button: swing / pitch lock / dive / hold throw / dugout / handoff
-      if (btnA.edge) {
-        out.swing = true;
-        if (ctx === "dugout") out.dugoutAction = true;
-        if (ctx === "handoff") out.confirmHandoff = true;
-      }
-      if (btnA.down) {
-        out.swingHeld = true;
-        out.hold = true;
-      }
-
-      // Secondary B button: bunt (batting) / dugoutSkip / menuBack
-      if (btnB.edge) {
-        if (ctx === "batting") {
-          out.bunt = true;
-        } else if (ctx === "dugout") {
-          out.dugoutSkip = true;
-          out.skip = true;
-        } else if (ctx === "menu" || ctx === "hidden" || ctx === "paused") {
-          menuBack = true;
+      if (ctx === "fielding") {
+        // MLB The Show Diamond Base-Throw Gamepad Mapping:
+        // Y(3)=2B, X(2)=3B, B(1)=1B, A(0)=HOME; RB(5)/RT(7)/LB(4)=DIVE (never emits out.swing!)
+        const baseBtns = [
+          [btnY, 2],
+          [btnX, 3],
+          [btnB, 1],
+          [btnA, 4]
+        ];
+        if (stage === "chase" && (btnRB.edge || btnRT.edge || btnLB.edge)) {
+          out.dive = true;
         }
-      }
-
-      // X button: toggle Contact/Power in batting, jab in brawl, bean in pitching
-      if (btnX.edge) {
-        if (ctx === "brawl") {
-          out.brawlPunch = "jab";
-          out.punchL = true;
-        } else if (ctx === "pitching") {
-          out.bean = true;
-        } else if (ctx === "batting") {
-          out.toggleSwingMode = true;
-          ps.swingMode = ps.swingMode === "power" ? "contact" : "power";
-          out.swingMode = ps.swingMode;
+        // Check newly pressed base button
+        for (let bi = 0; bi < baseBtns.length; bi++) {
+          const st = baseBtns[bi][0];
+          const bNum = baseBtns[bi][1];
+          if (st.edge) {
+            ps.padBaseHeld = bNum;
+            ps.padBaseHoldT = 0;
+            ps.padBaseCharging = false;
+            out.throwBase = bNum;
+          }
         }
-      }
-
-      // Y button: steal in batting, hook in brawl, bean in pitching
-      if (btnY.edge) {
-        if (ctx === "brawl") {
-          out.brawlPunch = "hook";
-          out.punchR = true;
-        } else if (ctx === "pitching") {
-          out.bean = true;
-        } else if (ctx === "batting") {
-          out.steal = true;
+        if (ps.padBaseHeld) {
+          let stillDown = false;
+          for (let bi = 0; bi < baseBtns.length; bi++) {
+            if (baseBtns[bi][1] === ps.padBaseHeld) {
+              stillDown = baseBtns[bi][0].down;
+              break;
+            }
+          }
+          if (stillDown) {
+            ps.padBaseHoldT += dt;
+            if (stage === "throw" && ps.padBaseHoldT >= 0.16) {
+              ps.padBaseCharging = true;
+              out.throwHold = ps.padBaseHeld;
+              out.throwBase = ps.padBaseHeld;
+              out.hold = true;
+            }
+          } else {
+            out.throwBase = ps.padBaseHeld;
+            if (ps.padBaseCharging) {
+              out.throwRelease = ps.padBaseHeld;
+            } else {
+              out.throwQuick = ps.padBaseHeld;
+            }
+            ps.padBaseHeld = 0;
+            ps.padBaseHoldT = 0;
+            ps.padBaseCharging = false;
+          }
         }
-      }
+      } else {
+        ps.padBaseHeld = 0;
+        ps.padBaseHoldT = 0;
+        ps.padBaseCharging = false;
 
-      // LB / RB: cycle pitchId in pitching (or cycle options in menu)
-      if (ctx === "pitching") {
-        if (btnLB.edge) {
-          ps.selectedPitchIdx = (ps.selectedPitchIdx + PITCH_IDS.length - 1) % PITCH_IDS.length;
-          out.pitchId = PITCH_IDS[ps.selectedPitchIdx];
-          out.pitchDelta = -1;
-        } else if (btnRB.edge) {
-          ps.selectedPitchIdx = (ps.selectedPitchIdx + 1) % PITCH_IDS.length;
-          out.pitchId = PITCH_IDS[ps.selectedPitchIdx];
-          out.pitchDelta = 1;
+        // Primary A button: swing / pitch lock / dugout / handoff
+        if (btnA.edge) {
+          out.swing = true;
+          if (ctx === "dugout") out.dugoutAction = true;
+          if (ctx === "handoff") out.confirmHandoff = true;
+        }
+        if (btnA.down) {
+          out.swingHeld = true;
+          out.hold = true;
+        }
+
+        // Secondary B button: bunt (batting) / dugoutSkip / menuBack
+        if (btnB.edge) {
+          if (ctx === "batting") {
+            out.bunt = true;
+          } else if (ctx === "dugout") {
+            out.dugoutSkip = true;
+            out.skip = true;
+          } else if (ctx === "menu" || ctx === "hidden" || ctx === "paused") {
+            menuBack = true;
+          }
+        }
+
+        // X button: toggle Contact/Power in batting, jab in brawl, bean in pitching
+        if (btnX.edge) {
+          if (ctx === "brawl") {
+            out.brawlPunch = "jab";
+            out.punchL = true;
+          } else if (ctx === "pitching") {
+            out.bean = true;
+          } else if (ctx === "batting") {
+            out.toggleSwingMode = true;
+            ps.swingMode = ps.swingMode === "power" ? "contact" : "power";
+            out.swingMode = ps.swingMode;
+          }
+        }
+
+        // Y button: steal in batting, hook in brawl, bean in pitching
+        if (btnY.edge) {
+          if (ctx === "brawl") {
+            out.brawlPunch = "hook";
+            out.punchR = true;
+          } else if (ctx === "pitching") {
+            out.bean = true;
+          } else if (ctx === "batting") {
+            out.steal = true;
+          }
+        }
+
+        // LB / RB: cycle pitchId in pitching (or cycle options in menu)
+        if (ctx === "pitching") {
+          if (btnLB.edge) {
+            ps.selectedPitchIdx = (ps.selectedPitchIdx + PITCH_IDS.length - 1) % PITCH_IDS.length;
+            out.pitchId = PITCH_IDS[ps.selectedPitchIdx];
+            out.pitchDelta = -1;
+          } else if (btnRB.edge) {
+            ps.selectedPitchIdx = (ps.selectedPitchIdx + 1) % PITCH_IDS.length;
+            out.pitchId = PITCH_IDS[ps.selectedPitchIdx];
+            out.pitchDelta = 1;
+          }
         }
       }
     } else if (ps.prevButtons.length) {
       ps.prevButtons.length = 0;
+      ps.padBaseHeld = 0;
+      ps.padBaseHoldT = 0;
+      ps.padBaseCharging = false;
     }
 
     // Merge Touchscreen Virtual Controls into P1
@@ -923,6 +1205,34 @@
         if (pi >= 0) ps.selectedPitchIdx = pi;
         anyActive = true;
       }
+      if (touchEdges.dive) {
+        out.dive = true;
+        anyActive = true;
+      }
+      if (touchEdges.throwBase) {
+        out.throwBase = touchEdges.throwBase;
+        anyActive = true;
+      }
+      if (touchEdges.throwQuick) {
+        out.throwQuick = touchEdges.throwQuick;
+        out.throwBase = touchEdges.throwQuick;
+        anyActive = true;
+      }
+      if (touchEdges.throwRelease) {
+        out.throwRelease = touchEdges.throwRelease;
+        out.throwBase = touchEdges.throwRelease;
+        anyActive = true;
+      }
+      if (ctx === "fielding" && touchDiamond.base && touchDiamond.downAt) {
+        const heldMs = Date.now() - touchDiamond.downAt;
+        if (stage === "throw" && heldMs >= 160) {
+          touchDiamond.charging = true;
+          out.throwHold = touchDiamond.base;
+          out.throwBase = touchDiamond.base;
+          out.hold = true;
+          anyActive = true;
+        }
+      }
       if (touchEdges.jab) {
         out.brawlPunch = "jab";
         out.punchL = true;
@@ -959,6 +1269,10 @@
       touchEdges.steal = false;
       touchEdges.bean = false;
       touchEdges.pitchId = null;
+      touchEdges.dive = false;
+      touchEdges.throwBase = null;
+      touchEdges.throwQuick = null;
+      touchEdges.throwRelease = null;
       touchEdges.jab = false;
       touchEdges.hook = false;
       touchEdges.dugoutAction = false;
@@ -977,6 +1291,8 @@
         const fieldSpeed = 420;
         ps.fieldX = clamp(ps.fieldX + rawX * fieldSpeed * dt, FIELD_MIN_X, FIELD_MAX_X);
         ps.fieldY = clamp(ps.fieldY + rawY * fieldSpeed * dt, FIELD_MIN_Y, FIELD_MAX_Y);
+        out.fieldMoveX = clamp(rawX, -1, 1);
+        out.fieldMoveY = clamp(rawY, -1, 1);
         out.fieldActive = true;
       } else if (stateInfo && typeof stateInfo.fielderX === "number" && typeof stateInfo.fielderY === "number") {
         // Keep internal fielder anchor synced when player isn't actively steering
@@ -1117,6 +1433,13 @@
       }
       if (opts.stage !== undefined) currentOpts.stage = opts.stage;
       if (opts.showSteal !== undefined) currentOpts.showSteal = Boolean(opts.showSteal);
+      if (opts.controlMode !== undefined) currentOpts.controlMode = opts.controlMode;
+      if (opts.recommendedBase !== undefined) currentOpts.recommendedBase = opts.recommendedBase || 0;
+      if (opts.recTag !== undefined) currentOpts.recTag = opts.recTag || "";
+      if (opts.queuedBase !== undefined) currentOpts.queuedBase = opts.queuedBase || 0;
+      if (opts.threatBases !== undefined) currentOpts.threatBases = Array.isArray(opts.threatBases) ? opts.threatBases : [];
+      if (opts.throwMeter !== undefined) currentOpts.throwMeter = Number(opts.throwMeter) || 0;
+      if (opts.throwCharging !== undefined) currentOpts.throwCharging = Boolean(opts.throwCharging);
     }
     if (changed && (nextCtx === "hidden" || nextCtx === "menu" || nextCtx === "intro" || nextCtx === "paused")) {
       clearTouchState();

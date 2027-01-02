@@ -346,6 +346,9 @@
       pitchTargetMoved: false,
       pitchFight: null,
       cpuPitch: null,
+      cpuDidSwing: false,
+      cpuCheckSwing: false,
+      cpuSwingT: -1,
       fieldPlay: null,
       stealArmed: false,
       stealActive: null,
@@ -2287,6 +2290,9 @@
       s.stealArmed = false;
       s.stealActive = null;
       s.defPlay = null;
+      s.cpuDidSwing = false;
+      s.cpuCheckSwing = false;
+      s.cpuSwingT = -1;
       s.phase = "idle";
       return;
     }
@@ -2388,6 +2394,9 @@
     s.fieldPlay = null;
     s.defPlay = null;
     s.cpuPitch = null;
+    s.cpuDidSwing = false;
+    s.cpuCheckSwing = false;
+    s.cpuSwingT = -1;
     s.pitchFight = null;
     s.brawl = null;
     s.beanIntent = false;
@@ -2451,6 +2460,9 @@
     s.defPlay = null;
     s.fieldPlay = null;
     s.cpuPitch = null;
+    s.cpuDidSwing = false;
+    s.cpuCheckSwing = false;
+    s.cpuSwingT = -1;
     s.pitchFight = null;
   }
 
@@ -2678,95 +2690,627 @@
     checkWalkOff(s);
   }
 
-  function startFieldPlay(s, contactKind, opts) {
+  const FIELD_DEF_BASE = [
+    { idx: 0, role: "1B", x: 636, y: 342 },
+    { idx: 1, role: "2B", x: 568, y: 298 },
+    { idx: 2, role: "SS", x: 392, y: 298 },
+    { idx: 3, role: "3B", x: 324, y: 342 },
+    { idx: 4, role: "LF", x: 228, y: 226 },
+    { idx: 5, role: "CF", x: 480, y: 194 },
+    { idx: 6, role: "RF", x: 732, y: 226 },
+    { idx: 7, role: "P",  x: 480, y: 368 }
+  ];
+
+  function computeCpuSwingDecision(s, finalX, finalY, isStrike) {
+    const hbpZoneX = (D.brawl && D.brawl.hbpZoneX) || 1.24;
+    const isHbp = (finalX >= hbpZoneX && Math.abs(finalY) <= 1.15);
+    const skillDelta = (Number.isFinite(s.cpuSkill) ? s.cpuSkill : 0.55) - 0.55;
+    const maxCoord = Math.max(Math.abs(finalX), Math.abs(finalY));
+    let willSwing = false;
+    if (!isHbp) {
+      if (!isStrike) {
+        let chaseProb = (s.strikes === 2 ? D.pitching.cpuTwoStrikeChaseRate : D.pitching.cpuChaseRate) - skillDelta * 0.28;
+        if (maxCoord < 1.28) chaseProb = clamp(chaseProb + 0.14, 0.04, 0.85);
+        else if (maxCoord > 1.45) chaseProb = clamp(chaseProb - 0.18, 0.04, 0.85);
+        else chaseProb = clamp(chaseProb, 0.04, 0.85);
+        willSwing = Math.random() < chaseProb;
+      } else {
+        const swingProb = s.strikes === 2 ? 0.94 : 0.78;
+        willSwing = Math.random() < swingProb;
+      }
+    }
+    const checkSwing = !willSwing && !isHbp && !isStrike && maxCoord < 1.24 && Math.random() < 0.30;
+    return { isHbp, willSwing, checkSwing, maxCoord };
+  }
+
+  function isInfieldDirt(x, y) {
+    return y >= 288 && y <= 468 && Math.abs(x - 480) <= 220;
+  }
+
+  function baseLabel(b) {
+    return b === 4 ? "HOME" : (b + "B");
+  }
+
+  function normalizeFieldPlayType(requestedType, uncatchable) {
+    if (uncatchable) return "linedrive";
+    const t = String(requestedType || "").toLowerCase();
+    if (t === "outfield_grounder") return "outfield_grounder";
+    if (t === "flyball") return "flyball";
+    if (t === "linedrive") return "linedrive";
+    if (t === "infield_grounder" || t === "grounder") return "infield_grounder";
+    return "infield_grounder";
+  }
+
+  function buildLiveRunners(s, batTeam, playType, isFly, uncatchable) {
+    const runners = [];
+    const B = (s.bases && s.bases[batTeam]) || [false, false, false];
+    const baseSpd = (D.fielding && D.fielding.runnerBaseSpeed) || 0.40;
+    const isOutfield = playType === "outfield_grounder" || playType === "flyball" || playType === "linedrive";
+    const holdForFly = Boolean(isFly && !uncatchable);
+
+    for (let b = 3; b >= 1; b--) {
+      if (!B[b - 1]) continue;
+      let forced = false;
+      if (b === 1) forced = true;
+      else if (b === 2) forced = Boolean(B[0]);
+      else if (b === 3) forced = Boolean(B[0] && B[1]);
+
+      let targetBase;
+      if (uncatchable) {
+        targetBase = Math.min(4, b + 2);
+      } else if (holdForFly) {
+        targetBase = b === 3 ? 4 : Math.min(4, b + 1);
+      } else if (playType === "outfield_grounder") {
+        targetBase = b === 3 ? 4 : (b === 2 ? 3 : 2);
+      } else {
+        targetBase = Math.min(4, b + 1);
+      }
+
+      runners.push({
+        id: ++runnerSeq,
+        isBatter: false,
+        startBase: b,
+        curBase: b,
+        targetBase,
+        speed: clamp(baseSpd + randRange(-0.02, 0.04), 0.38, 0.44),
+        forced: !holdForFly && forced,
+        wasForcedStart: forced,
+        holdingForFly: holdForFly,
+        tagging: false,
+        out: false,
+        outByForce: false,
+        scored: false,
+        scoredBeforeThirdOut: false,
+        safeAt: b,
+        player: getRunnerMeta(s, batTeam, b)
+      });
+    }
+
+    runners.push({
+      id: ++runnerSeq,
+      isBatter: true,
+      startBase: 0,
+      curBase: 0,
+      targetBase: uncatchable ? 2 : (isOutfield && playType !== "outfield_grounder" ? 1 : 1),
+      speed: clamp(baseSpd + randRange(-0.02, 0.04), 0.38, 0.44),
+      forced: true,
+      wasForcedStart: true,
+      holdingForFly: false,
+      tagging: false,
+      out: false,
+      outByForce: false,
+      scored: false,
+      scoredBeforeThirdOut: false,
+      safeAt: 0,
+      player: getRunnerMeta(s, batTeam, 0, { isBatter: true })
+    });
+
+    return runners;
+  }
+
+  function isRunnerForcedAt(fp, r, toBase) {
+    if (!r || r.out || r.scored || fp.caughtOnFly) return false;
+    if (r.isBatter) return toBase === 1 && r.curBase < 1.08;
+    if (r.startBase !== toBase - 1) return false;
+    // Runner at startBase b is forced to b+1 iff EVERY trailing startBase 0..(b-1) has an active live runner who hasn't been retired!
+    const runners = fp.liveRunners || [];
+    for (let sb = 0; sb < r.startBase; sb++) {
+      const behind = runners.find((x) => x.startBase === sb);
+      if (!behind || behind.out) return false;
+    }
+    return r.curBase < toBase + 0.08;
+  }
+
+  function computeBaseRecommendations(s, fp) {
+    const batTeam = typeof fp.batTeam === "number" ? fp.batTeam : batterTeam(s);
+    const outsNow = s.outs[batTeam] + (fp.outsThisPlay || 0);
+    const runners = fp.liveRunners || [];
+    const threatBases = [false, false, false, false];
+
+    const live = runners.filter((r) => !r.out && !r.scored);
+    for (let i = 0; i < live.length; i++) {
+      const r = live[i];
+      if (r.holdingForFly) continue;
+      if (r.curBase < r.targetBase - 0.01) {
+        const nextB = clamp(Math.floor(r.curBase) + 1, 1, 4);
+        threatBases[nextB - 1] = true;
+      }
+    }
+
+    let recBase = 1;
+    let recTag = "OUT";
+
+    const batR = runners.find((r) => r.isBatter && !r.out && !r.scored);
+    const r1 = runners.find((r) => !r.isBatter && r.startBase === 1 && !r.out && !r.scored);
+    const r2 = runners.find((r) => !r.isBatter && r.startBase === 2 && !r.out && !r.scored);
+    const r3 = runners.find((r) => !r.isBatter && r.startBase === 3 && !r.out && !r.scored);
+
+    if (r3 && !r3.holdingForFly && r3.targetBase >= 4 && r3.curBase < 3.98) {
+      recBase = 4;
+      recTag = isRunnerForcedAt(fp, r3, 4) ? "FORCE" : "TAG";
+    } else if (outsNow < 2 && r1 && !r1.holdingForFly && isRunnerForcedAt(fp, r1, 2) && r1.curBase < 1.98 && batR && batR.curBase < 0.96) {
+      recBase = 2;
+      recTag = "DP";
+    } else if ((fp.outsThisPlay || 0) >= 1 && batR && batR.curBase < 0.98) {
+      recBase = 1;
+      recTag = "DP";
+    } else if (r2 && !r2.holdingForFly && isRunnerForcedAt(fp, r2, 3) && r2.curBase < 2.98) {
+      recBase = 3;
+      recTag = "FORCE";
+    } else if (r1 && !r1.holdingForFly && isRunnerForcedAt(fp, r1, 2) && r1.curBase < 1.98) {
+      recBase = 2;
+      recTag = "FORCE";
+    } else if (batR && batR.curBase < 1.0) {
+      recBase = 1;
+      recTag = "OUT";
+    } else if (r2 && !r2.holdingForFly && r2.curBase < r2.targetBase - 0.01) {
+      recBase = clamp(Math.floor(r2.curBase) + 1, 1, 4);
+      recTag = "TAG";
+    } else if (r1 && !r1.holdingForFly && r1.curBase < r1.targetBase - 0.01) {
+      recBase = clamp(Math.floor(r1.curBase) + 1, 1, 4);
+      recTag = "TAG";
+    } else if (batR && batR.curBase < batR.targetBase - 0.01) {
+      recBase = clamp(Math.floor(batR.curBase) + 1, 1, 4);
+      recTag = "TAG";
+    } else if (fp.uncatchable) {
+      recBase = (s.bases[batTeam][1] || s.bases[batTeam][2]) ? 3 : 2;
+      recTag = "TAG";
+    }
+
+    fp.recommendedBase = recBase;
+    fp.recTag = recTag;
+    fp.threatBases = threatBases;
+  }
+
+  function stepBallPhysics(s, fp, dt, turfMul) {
+    const g = fp.gravZ || (D.fielding && D.fielding.gravZ) || 340;
+    const tm = Number.isFinite(turfMul) && turfMul > 0 ? turfMul : 1.0;
+
+    // Velocity-Verlet horizontal + vertical integration (exact constant-accel parabola)
+    const vxPrev = fp.vx;
+    if (fp.isFly && !fp.hasBounced && fp.ballZ > 0 && fp.windAx) {
+      fp.vx += fp.windAx * dt;
+    }
+    fp.ballX += 0.5 * (vxPrev + fp.vx) * dt;
+    fp.ballY += fp.vy * dt;
+
+    if (fp.ballZ > 0 || fp.vz !== 0) {
+      const vzPrev = fp.vz;
+      fp.vz -= g * dt;
+      fp.ballZ += 0.5 * (vzPrev + fp.vz) * dt;
+    }
+
+    if (fp.ballZ <= 0) {
+      fp.ballZ = 0;
+      const onDirt = isInfieldDirt(fp.ballX, fp.ballY);
+      if (fp.vz < -22) {
+        const rest = onDirt ? 0.48 : clamp(0.38 * tm, 0.26, 0.56);
+        fp.vz = -fp.vz * rest;
+        fp.hasBounced = true;
+        fp.bounced = true;
+        fp.bounceCount = (fp.bounceCount || 0) + 1;
+        const hKeep = onDirt ? 0.90 : clamp(0.80 * Math.sqrt(tm), 0.68, 0.92);
+        fp.vx *= hKeep;
+        fp.vy *= hKeep;
+      } else {
+        fp.vz = 0;
+        if (!fp.hasBounced && fp.t >= (fp.tLand || fp.flightDur || 0.24) * 0.96) {
+          fp.hasBounced = true;
+          fp.bounced = true;
+          fp.bounceCount = Math.max(1, fp.bounceCount || 0);
+        }
+        const drag = onDirt ? (0.48 / tm) : (2.25 / tm);
+        const decay = Math.exp(-drag * dt);
+        fp.vx *= decay;
+        fp.vy *= decay;
+        if (Math.hypot(fp.vx, fp.vy) < 4) {
+          fp.vx = 0;
+          fp.vy = 0;
+        }
+      }
+    }
+
+    // Sideline foul-fence bounds
+    if (fp.ballX < 64) {
+      fp.ballX = 64;
+      fp.vx = Math.abs(fp.vx) * 0.45;
+    } else if (fp.ballX > 896) {
+      fp.ballX = 896;
+      fp.vx = -Math.abs(fp.vx) * 0.45;
+    }
+    if (fp.ballY > 502) {
+      fp.ballY = 502;
+      fp.vy = -Math.abs(fp.vy) * 0.35;
+    }
+
+    // Faceted outfield wall carom
+    const wY = wallYAt(fp.ballX) + 6;
+    if (fp.ballY <= wY) {
+      fp.ballY = wY;
+      if (fp.vy < 0) {
+        fp.vy = Math.abs(fp.vy) * 0.44;
+        fp.vx *= 0.72;
+        fp.hasBounced = true;
+        fp.bounced = true;
+        fp.wallCaromed = true;
+        emit(s, { type: "wall_bounce", x: fp.ballX, y: fp.ballY });
+      }
+    }
+
+    // Mirror canonical 3D state to legacy aliases every tick
+    fp.bx = fp.ballX;
+    fp.by = fp.ballY;
+    fp.bz = fp.ballZ;
+    fp.ballVx = fp.vx;
+    fp.ballVy = fp.vy;
+
+    if (!Array.isArray(fp.trail)) fp.trail = [];
+    fp.trail.push([fp.ballX, fp.ballY - fp.ballZ]);
+    if (fp.trail.length > 8) fp.trail.shift();
+  }
+
+  function stepFieldersCover(fp, dt, activeMoving) {
+    if (!Array.isArray(fp.fielders) || !fp.fielders.length) return;
+    const coverSpeed = 195;
+    const ssActive = fp.fielderIdx === 2;
+    const b2Active = fp.fielderIdx === 1;
+    const b1Active = fp.fielderIdx === 0;
+    const ballOnLeft = (fp.ballX !== undefined ? fp.ballX : 480) < 480;
+
+    for (let i = 0; i < fp.fielders.length; i++) {
+      const f = fp.fielders[i];
+      if (i === fp.fielderIdx) {
+        f.active = true;
+        const prevX = f.x;
+        f.x = fp.fx;
+        f.y = fp.fy;
+        if (Math.abs(f.x - prevX) > 0.25) f.facing = f.x >= prevX ? 1 : -1;
+        f.pose = fp.diveT > 0 ? "dive"
+               : (fp.stage === "throw" || fp.stage === "throwFlight") ? "throw"
+               : activeMoving ? "run" : "ready";
+        continue;
+      }
+      f.active = false;
+      let tx = FIELD_DEF_BASE[i] ? FIELD_DEF_BASE[i].x : f.x;
+      let ty = FIELD_DEF_BASE[i] ? FIELD_DEF_BASE[i].y : f.y;
+
+      if (f.role === "1B") {
+        tx = 668; ty = 396;
+      } else if (f.role === "3B") {
+        tx = 292; ty = 396;
+      } else if (f.role === "2B") {
+        if (ssActive || ballOnLeft) { tx = 480; ty = 304; }
+      } else if (f.role === "SS") {
+        if (b2Active || !ballOnLeft) { tx = 480; ty = 304; }
+      } else if (f.role === "P") {
+        if (b1Active) { tx = 668; ty = 396; }
+        else { tx = 480; ty = 368; }
+      } else {
+        // Non-active outfielders shift subtly toward the play as backup
+        const bx = fp.ballX !== undefined ? fp.ballX : fp.landX;
+        const by = fp.ballY !== undefined ? fp.ballY : fp.landY;
+        tx = clamp(tx + clamp((bx - tx) * 0.22, -55, 55), 110, 850);
+        ty = clamp(ty + clamp((by - ty) * 0.16, -30, 35), wallYAt(tx) + 12, 310);
+      }
+
+      const dx = tx - f.x;
+      const dy = ty - f.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 1.5) {
+        const stepD = Math.min(d, coverSpeed * dt);
+        f.x += (dx / d) * stepD;
+        f.y += (dy / d) * stepD;
+        if (Math.abs(dx) > 0.5) f.facing = dx >= 0 ? 1 : -1;
+        f.pose = "run";
+      } else {
+        f.facing = ((fp.ballX || 480) >= f.x) ? 1 : -1;
+        f.pose = "ready";
+      }
+    }
+  }
+
+  function stepLiveRunners(s, fp, dt) {
+    const runners = fp.liveRunners;
+    if (!Array.isArray(runners) || !runners.length) {
+      fp.runnerProgress += dt * (fp.runnerSpeed || 0.40);
+      return;
+    }
+
+    // Backwards-compatibility sync if external harness mutated fp.runnerProgress directly
+    const batR = runners.find((r) => r.isBatter);
+    if (batR && !batR.out && fp.runnerProgress > batR.curBase + 0.05) {
+      batR.curBase = fp.runnerProgress;
+    }
+
+    // Advance runners in lead-to-trail order (runners[] is ordered 3B, 2B, 1B, Batter)
+    let aheadLiveCur = 99;
+    for (let i = 0; i < runners.length; i++) {
+      const r = runners[i];
+      if (r.out) continue;
+      if (r.scored) continue;
+
+      if (r.holdingForFly) {
+        if (fp.hasBounced) {
+          r.holdingForFly = false;
+          // Dropped fly/liner: runners sprint for extra bases!
+          if (!r.isBatter) {
+            const deepDrop = fp.landY < 255 || fp.wallCaromed;
+            r.targetBase = Math.min(4, r.startBase + (deepDrop ? 2 : 1));
+          }
+        } else {
+          // Small realistic leadoff creep off the bag while tracking flyball
+          r.curBase = Math.min(r.startBase + 0.14, r.curBase + dt * 0.16);
+          aheadLiveCur = Math.min(aheadLiveCur, r.curBase);
+          continue;
+        }
+      }
+
+      // If batter and a fly/liner drops deep in OF, stretch toward 2B
+      if (r.isBatter && fp.isFly && fp.hasBounced && (fp.landY < 240 || fp.wallCaromed || fp.uncatchable)) {
+        r.targetBase = Math.max(r.targetBase, fp.uncatchable ? 3 : 2);
+      }
+
+      if (r.curBase < r.targetBase) {
+        let nextBase = r.curBase + r.speed * dt;
+        const maxAllowed = aheadLiveCur - 0.16;
+        if (nextBase > maxAllowed && aheadLiveCur < 4.0) {
+          nextBase = Math.max(r.curBase, maxAllowed);
+        }
+        r.curBase = Math.min(r.targetBase, nextBase);
+      }
+
+      if (r.curBase >= Math.floor(r.curBase) && Math.floor(r.curBase) > r.safeAt) {
+        r.safeAt = Math.min(4, Math.floor(r.curBase));
+      }
+      if (r.curBase >= 4.0) {
+        r.curBase = 4.0;
+        r.safeAt = 4;
+        r.scored = true;
+        r.scoredBeforeThirdOut = true;
+      } else {
+        aheadLiveCur = Math.min(aheadLiveCur, r.curBase);
+      }
+    }
+
+    if (batR) {
+      fp.runnerProgress = batR.curBase;
+    } else {
+      fp.runnerProgress += dt * (fp.runnerSpeed || 0.40);
+    }
+  }
+
+  function startFieldPlay(s, requestedType, opts) {
     opts = opts || {};
     const uncatchable = Boolean(opts.uncatchable);
-    const kind = uncatchable ? "lineDrive"
-               : contactKind === "flyBall" ? "flyBall"
-               : contactKind === "lineDrive" ? "lineDrive"
-               : "grounder";
-    const isGrounder = kind === "grounder";
-    const isFly = kind === "flyBall" || kind === "lineDrive";
+    const playType = normalizeFieldPlayType(requestedType, uncatchable);
+    const contactKind = playType === "infield_grounder" ? "grounder"
+                      : playType === "outfield_grounder" ? "outfield_grounder"
+                      : playType === "flyball" ? "flyBall"
+                      : "lineDrive";
+    const isGrounder = playType === "infield_grounder" || playType === "outfield_grounder";
+    const isFly = playType === "flyball" || playType === "linedrive";
+    const controlMode = playType === "infield_grounder" ? "auto_infield"
+                      : playType === "outfield_grounder" ? "manual_outfield"
+                      : "manual";
     const batTeam = batterTeam(s);
     const park = s.ballpark || { windX: 0, turfMul: 1.0 };
     const windX = Number.isFinite(park.windX) ? park.windX : 0;
     const turfMul = Number.isFinite(park.turfMul) && park.turfMul > 0 ? park.turfMul : 1.0;
+    const gravZ = (D.fielding && D.fielding.gravZ) || 340;
+    const baseRunnerSpd = (D.fielding && D.fielding.runnerBaseSpeed) || 0.40;
+    const homeCoord = D.fielding.baseCoords[3] || [480, 500];
+    const startX = homeCoord[0];
+    const startY = homeCoord[1];
+    const z0 = 16;
 
     // Clear stale contact result so fieldPlay never displays a leftover BARRELED badge
     s.lastResult = null;
     s.defPlay = null;
 
-    let landX, landY, peakZ, flightDur, runnerSpeed;
+    let landX, landY, tLand, vx, vy, vz, peakZ, windAx = 0;
+
     if (uncatchable) {
-      // Deep screaming gapper to the warning track
+      windAx = windX * 20;
       landX = clamp(randRange(165, 795) + windX * 140, 150, 810);
       landY = wallYAt(landX) + 10;
-      peakZ = 48;
-      flightDur = 0.62;
-      runnerSpeed = 0.34;
-    } else if (isGrounder) {
-      landX = randRange(265, 695);
-      landY = randRange(296, 408);
-      peakZ = 16;
-      flightDur = 1.32 / turfMul;
-      runnerSpeed = 0.27;
-    } else if (kind === "lineDrive") {
-      landX = clamp(randRange(180, 780) + windX * 140, 155, 805);
+      tLand = 0.72;
+      vx = (landX - startX - 0.5 * windAx * tLand * tLand) / tLand;
+      vy = (landY - startY) / tLand;
+      vz = (0.5 * gravZ * tLand * tLand - z0) / tLand;
+      peakZ = Math.max(48, z0 + (vz > 0 ? (vz * vz) / (2 * gravZ) : 0));
+    } else if (playType === "infield_grounder") {
+      const sectors = [
+        { x: randRange(305, 355), y: randRange(325, 358) }, // 3B
+        { x: randRange(368, 435), y: randRange(298, 336) }, // SS
+        { x: randRange(456, 504), y: randRange(342, 376) }, // P / up middle
+        { x: randRange(525, 592), y: randRange(298, 336) }, // 2B
+        { x: randRange(605, 655), y: randRange(325, 358) }  // 1B
+      ];
+      const sec = sectors[Math.floor(Math.random() * sectors.length)];
+      const dx = sec.x - startX;
+      const dy = sec.y - startY;
+      const dist = Math.hypot(dx, dy) || 1;
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const spd = randRange(320, 430);
+      tLand = randRange(0.24, 0.34);
+      landY = clamp(startY + uy * spd * tLand, 355, 425);
+      landX = clamp(startX + (ux / (uy || -1)) * (landY - startY), 265, 695);
+      const segDist = Math.hypot(landX - startX, landY - startY);
+      tLand = clamp(segDist / spd, 0.24, 0.34);
+      vx = (landX - startX) / tLand;
+      vy = (landY - startY) / tLand;
+      vz = (0.5 * gravZ * tLand * tLand - z0) / tLand;
+      peakZ = Math.max(16, z0 + (vz > 0 ? (vz * vz) / (2 * gravZ) : 0));
+    } else if (playType === "outfield_grounder") {
+      // Aim hard grounder through an infield hole into outfield grass (y in [200, 275])
+      const holes = [
+        { x: randRange(185, 255), y: randRange(215, 265) }, // LF line
+        { x: randRange(280, 345), y: randRange(205, 265) }, // 3B-SS hole
+        { x: randRange(440, 520), y: randRange(200, 255) }, // Up middle
+        { x: randRange(615, 680), y: randRange(205, 265) }, // 1B-2B hole
+        { x: randRange(705, 775), y: randRange(215, 265) }  // RF line
+      ];
+      const h = holes[Math.floor(Math.random() * holes.length)];
+      landX = clamp(h.x, 155, 805);
+      landY = clamp(Math.max(wallYAt(landX) + 16, h.y), 200, 275);
+      const dx = landX - startX;
+      const dy = landY - startY;
+      const dist = Math.hypot(dx, dy) || 1;
+      const spd = randRange(420, 510);
+      vx = (dx / dist) * spd;
+      vy = (dy / dist) * spd;
+      tLand = randRange(0.26, 0.36);
+      vz = (0.5 * gravZ * tLand * tLand - z0) / tLand;
+      peakZ = Math.max(16, z0 + (vz > 0 ? (vz * vz) / (2 * gravZ) : 0));
+    } else if (playType === "linedrive") {
+      windAx = windX * 22;
+      landX = clamp(randRange(170, 790) + windX * 120, 155, 805);
       const minY = wallYAt(landX) + 18;
-      landY = randRange(Math.max(minY, 225), 320);
-      peakZ = 62;
-      flightDur = 1.55;
-      runnerSpeed = 0.30;
+      landY = randRange(Math.max(minY, 210), 315);
+      tLand = randRange(1.06, 1.32);
+      vx = (landX - startX - 0.5 * windAx * tLand * tLand) / tLand;
+      vy = (landY - startY) / tLand;
+      vz = (0.5 * gravZ * tLand * tLand - z0) / tLand;
+      peakZ = z0 + (vz * vz) / (2 * gravZ);
     } else {
-      landX = clamp(randRange(150, 810) + windX * 160, 140, 820);
+      // flyball
+      windAx = windX * 36;
+      landX = clamp(randRange(150, 810) + windX * 150, 140, 820);
       const minY = wallYAt(landX) + 12;
-      landY = randRange(minY, Math.max(minY + 40, 268));
-      peakZ = 195;
-      flightDur = 2.45;
-      runnerSpeed = 0.31;
+      landY = randRange(minY, Math.max(minY + 40, 275));
+      tLand = randRange(2.04, 2.24);
+      vx = (landX - startX - 0.5 * windAx * tLand * tLand) / tLand;
+      vy = (landY - startY) / tLand;
+      vz = (0.5 * gravZ * tLand * tLand - z0) / tLand;
+      peakZ = z0 + (vz * vz) / (2 * gravZ);
     }
 
-    const coords = D.fielding.fielderCoords;
-    let bestIdx = 0;
-    let bestDist = Infinity;
-    for (let i = 0; i < coords.length; i++) {
-      const d = Math.hypot(coords[i].x - landX, coords[i].y - landY);
-      if (d < bestDist) {
-        bestDist = d;
-        bestIdx = i;
+    // Build all 8 fielders (0:1B, 1:2B, 2:SS, 3:3B, 4:LF, 5:CF, 6:RF, 7:P)
+    const fielders = FIELD_DEF_BASE.map((f) => ({
+      idx: f.idx,
+      role: f.role,
+      x: f.x,
+      y: f.y,
+      pose: "ready",
+      facing: 1,
+      active: false
+    }));
+
+    // Select active fielder according to playType
+    let bestIdx = 5;
+    let bestScore = Infinity;
+    if (playType === "infield_grounder") {
+      const infieldIdxs = [0, 1, 2, 3, 7];
+      for (let k = 0; k < infieldIdxs.length; k++) {
+        const idx = infieldIdxs[k];
+        const f = fielders[idx];
+        // Sample ball trajectory in dirt to find closest intercept distance
+        let minD = Infinity;
+        for (let tau = 0.25; tau <= 0.85; tau += 0.10) {
+          const effT = (1 - Math.exp(-0.52 * tau)) / 0.52;
+          const px = startX + vx * effT;
+          const py = startY + vy * effT;
+          const d = Math.hypot(f.x - px, f.y - py);
+          if (d < minD) minD = d;
+        }
+        // Slight preference for middle/corner infielders over pitcher unless ball is dead-center at mound
+        const score = idx === 7 ? minD + 22 : minD;
+        if (score < bestScore) {
+          bestScore = score;
+          bestIdx = idx;
+        }
+      }
+    } else if (playType === "outfield_grounder") {
+      const ofIdxs = [4, 5, 6];
+      for (let k = 0; k < ofIdxs.length; k++) {
+        const idx = ofIdxs[k];
+        const f = fielders[idx];
+        const d = Math.hypot(f.x - landX, f.y - landY);
+        if (d < bestScore) {
+          bestScore = d;
+          bestIdx = idx;
+        }
+      }
+    } else {
+      const candIdxs = landY <= 275 ? [4, 5, 6] : [0, 1, 2, 3, 4, 5, 6];
+      for (let k = 0; k < candIdxs.length; k++) {
+        const idx = candIdxs[k];
+        const f = fielders[idx];
+        const d = Math.hypot(f.x - landX, f.y - landY);
+        if (d < bestScore) {
+          bestScore = d;
+          bestIdx = idx;
+        }
       }
     }
-    const fc = coords[bestIdx];
-    const homeCoord = D.fielding.baseCoords[3] || [480, 500];
 
-    const doublePlayPossible = !uncatchable && isGrounder && s.bases[batTeam][0] && s.outs[batTeam] < 2;
+    fielders[bestIdx].active = true;
+    const fc = fielders[bestIdx];
+
+    const doublePlayPossible = !uncatchable && playType === "infield_grounder" && s.bases[batTeam][0] && s.outs[batTeam] < 2;
     const sacFlyPossible = !uncatchable && isFly && landY < 285 && s.bases[batTeam][2] && s.outs[batTeam] < 2;
-    const throwTargetBase = uncatchable
-      ? (s.bases[batTeam][1] || s.bases[batTeam][2] ? 3 : 2)
-      : (doublePlayPossible ? 2 : (s.bases[batTeam][2] ? 4 : 1));
-    const targetCoord = D.fielding.baseCoords[throwTargetBase - 1] || D.fielding.baseCoords[0];
+    const liveRunners = buildLiveRunners(s, batTeam, playType, isFly, uncatchable);
 
-    s.fieldPlay = {
-      contactKind: kind,
+    const fp = {
+      playType,
+      controlMode,
+      contactKind,
       isGrounder,
       isFly,
       uncatchable,
       turfMul,
       batTeam,
-      stage: "chase",               // "chase" | "throw" | "throwFlight"
+      stage: "chase",               // "chase" | "throw" | "throwFlight" | "done"
       t: 0,
-      flightDur,
-      startX: homeCoord[0],
-      startY: homeCoord[1],
+      tLand,
+      flightDur: tLand,
+      startX,
+      startY,
       landX,
       landY,
-      bx: homeCoord[0],
-      by: homeCoord[1],
-      bz: 0,
+      ballX: startX,
+      ballY: startY,
+      ballZ: z0,
+      bx: startX,
+      by: startY,
+      bz: z0,
+      vx,
+      vy,
+      vz,
+      ballVx: vx,
+      ballVy: vy,
+      gravZ,
+      windAx,
       peakZ,
+      hasBounced: false,
       bounced: false,
+      bounceCount: 0,
+      wallCaromed: false,
+      trail: [[startX, startY - z0]],
       caughtOnFly: false,
       fielded: false,
+      fielders,
       fielderIdx: bestIdx,
       role: fc.role,
       fx: fc.x,
@@ -2776,25 +3320,50 @@
       diveVy: 0,
       doublePlayPossible,
       sacFlyPossible,
-      throwTargetBase,
+      queuedBase: 0,
+      queuedFireT: -1,
+      queuedLaser: false,
+      throwTargetBase: 1,
+      recommendedBase: 1,
+      recTag: "OUT",
+      threatBases: [true, false, false, false],
       throwCharging: false,
       throwCharge: 0,
+      throwMeter: 0,
       throwWaitT: 0,
       throwQuality: null,
       throwFromX: fc.x,
       throwFromY: fc.y,
-      throwToX: targetCoord[0],
-      throwToY: targetCoord[1],
+      throwToX: D.fielding.baseCoords[0][0],
+      throwToY: D.fielding.baseCoords[0][1],
+      throwX: fc.x,
+      throwY: fc.y,
+      throwZ: 0,
       throwT: 0,
-      throwDur: 0.50,
+      throwDur: 0.45,
+      throwCount: 0,
+      outsThisPlay: 0,
+      outBases: [],
+      lastOutWasForce: false,
+      liveRunners,
       runnerProgress: 0,
-      runnerSpeed
+      runnerSpeed: baseRunnerSpd
     };
+
+    computeBaseRecommendations(s, fp);
+    fp.throwTargetBase = fp.recommendedBase;
+    const targetCoord = D.fielding.baseCoords[fp.throwTargetBase - 1] || D.fielding.baseCoords[0];
+    fp.throwToX = targetCoord[0];
+    fp.throwToY = targetCoord[1];
+
+    s.fieldPlay = fp;
     s.phase = "fieldPlay";
     emit(s, {
       type: "field_start",
       isHR: false,
-      contactKind: kind,
+      playType,
+      controlMode,
+      contactKind,
       landX,
       landY,
       role: fc.role,
@@ -2804,9 +3373,10 @@
     say(
       s,
       uncatchable ? "DEEP INTO THE GAP! CHASE IT DOWN!"
-        : isGrounder ? "GROUNDER — FIELD IT!"
-        : isFly ? "TRACK IT DOWN!"
-        : "LINE DRIVE!",
+        : playType === "infield_grounder" ? "GROUNDER — PICK YOUR BASE!"
+        : playType === "outfield_grounder" ? "THROUGH THE HOLE! CUT IT OFF!"
+        : playType === "flyball" ? "FLY BALL — TRACK IT DOWN!"
+        : "LINE DRIVE — TRACK IT!",
       1.2
     );
   }
@@ -2829,6 +3399,9 @@
     const hbpZoneX = (D.brawl && D.brawl.hbpZoneX) || 1.24;
     const isHbp = (cp.finalX >= hbpZoneX && Math.abs(cp.finalY) <= 1.15);
     if (isHbp) {
+      s.cpuDidSwing = false;
+      s.cpuSwingT = -1;
+      s.cpuCheckSwing = false;
       s.cpuPitch = null;
       s.hbpCount++;
       s.hbpConsecutive++;
@@ -2885,16 +3458,19 @@
     }
 
     const skillDelta = (Number.isFinite(s.cpuSkill) ? s.cpuSkill : 0.55) - 0.55;
+    let willSwing;
+    if (typeof cp.willSwing === "boolean") {
+      willSwing = cp.willSwing;
+    } else {
+      willSwing = computeCpuSwingDecision(s, cp.finalX, cp.finalY, cp.isStrike).willSwing;
+    }
 
     if (!cp.isStrike) {
-      let chaseProb = (s.strikes === 2 ? D.pitching.cpuTwoStrikeChaseRate : D.pitching.cpuChaseRate) - skillDelta * 0.28;
-      const maxCoord = Math.max(Math.abs(cp.finalX), Math.abs(cp.finalY));
-      if (maxCoord < 1.28) chaseProb = clamp(chaseProb + 0.14, 0.04, 0.85);
-      else if (maxCoord > 1.45) chaseProb = clamp(chaseProb - 0.18, 0.04, 0.85);
-      else chaseProb = clamp(chaseProb, 0.04, 0.85);
-
-      if (Math.random() >= chaseProb) {
+      if (!willSwing) {
         // CPU takes the ball
+        s.cpuDidSwing = false;
+        s.cpuSwingT = -1;
+        s.cpuCheckSwing = Boolean(cp.checkSwing);
         s.balls++;
         s.cpuPitch = null;
         if (s.balls >= 4) {
@@ -2920,7 +3496,10 @@
 
       // CPU chases out of the zone!
       cp.cpuSwung = true;
-      cp.cpuSwingT = cp.dur;
+      if (cp.cpuSwingT < 0) cp.cpuSwingT = cp.dur;
+      s.cpuDidSwing = true;
+      if (s.cpuSwingT < 0) s.cpuSwingT = 0;
+      s.cpuCheckSwing = false;
       s.lastPitchDot.swung = true;
       const r = Math.random();
       if (r < 0.65) {
@@ -2932,20 +3511,25 @@
         s.balls = 0;
         s.hbpConsecutive = 0;
         s.cpuPitch = null;
-        startFieldPlay(s, "grounder");
+        startFieldPlay(s, "infield_grounder");
       }
       return;
     }
 
     // Pitch is a strike
-    const swingProb = s.strikes === 2 ? 0.94 : 0.78;
-    if (Math.random() >= swingProb) {
+    if (!willSwing) {
+      s.cpuDidSwing = false;
+      s.cpuSwingT = -1;
+      s.cpuCheckSwing = Boolean(cp.checkSwing);
       cpuStrike(s, false);
       return;
     }
 
     cp.cpuSwung = true;
-    cp.cpuSwingT = cp.dur;
+    if (cp.cpuSwingT < 0) cp.cpuSwingT = cp.dur;
+    s.cpuDidSwing = true;
+    if (s.cpuSwingT < 0) s.cpuSwingT = 0;
+    s.cpuCheckSwing = false;
     s.lastPitchDot.swung = true;
     const r = Math.random();
 
@@ -2984,9 +3568,19 @@
       } else {
         const cr = Math.random();
         let kind;
-        if (acc === "dot") kind = cr < 0.55 ? "grounder" : cr < 0.90 ? "flyBall" : "lineDrive";
-        else if (acc === "good") kind = cr < 0.40 ? "grounder" : cr < 0.75 ? "flyBall" : "lineDrive";
-        else kind = cr < 0.30 ? "grounder" : cr < 0.60 ? "flyBall" : "lineDrive";
+        if (acc === "dot") {
+          kind = cr < 0.42 ? "infield_grounder"
+               : cr < 0.56 ? "outfield_grounder"
+               : cr < 0.86 ? "flyball" : "linedrive";
+        } else if (acc === "good") {
+          kind = cr < 0.30 ? "infield_grounder"
+               : cr < 0.50 ? "outfield_grounder"
+               : cr < 0.78 ? "flyball" : "linedrive";
+        } else {
+          kind = cr < 0.20 ? "infield_grounder"
+               : cr < 0.44 ? "outfield_grounder"
+               : cr < 0.70 ? "flyball" : "linedrive";
+        }
         startFieldPlay(s, kind);
       }
     } else {
@@ -2994,89 +3588,516 @@
     }
   }
 
-  function stepFieldPlay(s, input, dt, swingEdge, holdNow) {
-    const fp = s.fieldPlay;
-    if (!fp) { s.phase = "idle"; return; }
+  function hydrateLegacyFieldPlay(s, fp) {
+    if (fp._v08Hydrated) return;
+    fp._v08Hydrated = true;
+    const batTeam = typeof fp.batTeam === "number" ? fp.batTeam : batterTeam(s);
+    fp.batTeam = batTeam;
+
+    if (fp.playType === undefined) {
+      fp._legacyDpAutoRelay = Boolean(fp.doublePlayPossible);
+      fp.playType = fp.isGrounder ? "infield_grounder"
+                  : fp.contactKind === "lineDrive" ? "linedrive" : "flyball";
+      fp.controlMode = fp.controlMode || "manual";
+    }
+    if (fp.tLand === undefined) fp.tLand = fp.flightDur || 1.2;
+    if (fp.ballX === undefined) fp.ballX = fp.bx !== undefined ? fp.bx : (fp.startX || 480);
+    if (fp.ballY === undefined) fp.ballY = fp.by !== undefined ? fp.by : (fp.startY || 500);
+    if (fp.ballZ === undefined) fp.ballZ = fp.bz !== undefined ? fp.bz : 0;
+    if (fp.hasBounced === undefined) fp.hasBounced = Boolean(fp.bounced);
+    if (fp.bounceCount === undefined) fp.bounceCount = fp.hasBounced ? 1 : 0;
+    if (!Array.isArray(fp.trail)) fp.trail = [[fp.ballX, fp.ballY - fp.ballZ]];
+    if (fp.gravZ === undefined) fp.gravZ = (D.fielding && D.fielding.gravZ) || 340;
+    if (fp.vx === undefined || fp.vy === undefined || fp.vz === undefined) {
+      const rem = Math.max(0.08, (fp.tLand || 1.0) - (fp.t || 0));
+      fp.vx = ((fp.landX !== undefined ? fp.landX : fp.ballX) - fp.ballX) / rem;
+      fp.vy = ((fp.landY !== undefined ? fp.landY : fp.ballY) - fp.ballY) / rem;
+      fp.vz = (0.5 * fp.gravZ * rem * rem - fp.ballZ) / rem;
+    }
+    if (fp.throwMeter === undefined) fp.throwMeter = fp.throwCharge || 0;
+    if (fp.outsThisPlay === undefined) fp.outsThisPlay = 0;
+    if (!Array.isArray(fp.outBases)) fp.outBases = [];
+    if (fp.queuedBase === undefined) fp.queuedBase = 0;
+    if (fp.queuedFireT === undefined) fp.queuedFireT = -1;
+    if (!Array.isArray(fp.fielders)) {
+      fp.fielders = FIELD_DEF_BASE.map((f) => ({
+        idx: f.idx, role: f.role, x: f.x, y: f.y, pose: "ready", facing: 1, active: false
+      }));
+      const matchIdx = fp.fielders.findIndex((f) => f.role === fp.role);
+      fp.fielderIdx = matchIdx >= 0 ? matchIdx : clamp(fp.fielderIdx || 0, 0, fp.fielders.length - 1);
+      fp.fielders[fp.fielderIdx].active = true;
+      fp.fielders[fp.fielderIdx].x = fp.fx;
+      fp.fielders[fp.fielderIdx].y = fp.fy;
+    }
+    if (!Array.isArray(fp.liveRunners)) {
+      fp.liveRunners = buildLiveRunners(s, batTeam, fp.playType, Boolean(fp.isFly), Boolean(fp.uncatchable));
+      const rp = fp.runnerProgress || 0;
+      const spd = fp.runnerSpeed || ((D.fielding && D.fielding.runnerBaseSpeed) || 0.40);
+      for (let i = 0; i < fp.liveRunners.length; i++) {
+        const r = fp.liveRunners[i];
+        r.speed = spd;
+        if (r.isBatter) r.curBase = rp;
+        else if (!r.holdingForFly) r.curBase = Math.min(r.targetBase, r.startBase + rp);
+      }
+    }
+    computeBaseRecommendations(s, fp);
+  }
+
+  function launchThrow(s, fp, toBase, quality) {
+    const tb = clamp(Math.floor(toBase) || fp.recommendedBase || 1, 1, 4);
+    const bc = D.fielding.baseCoords[tb - 1] || D.fielding.baseCoords[0];
+    fp.throwTargetBase = tb;
+    fp.throwQuality = quality;
+    fp.throwFromX = fp.fx;
+    fp.throwFromY = fp.fy;
+    fp.throwToX = bc[0];
+    fp.throwToY = bc[1];
+    const dist = Math.hypot(fp.throwToX - fp.throwFromX, fp.throwToY - fp.throwFromY);
+    const baseSpd = (D.fielding && D.fielding.throwSpeedPx) || 640;
+    const laserMul = (D.fielding && D.fielding.laserSpeedMul) || 1.32;
+    const speedMul = quality === "laser" ? laserMul : quality === "errant" ? 0.72 : 1.0;
+    fp.throwDur = clamp(dist / (baseSpd * speedMul), 0.26, 0.68);
+    fp.throwT = 0;
+    fp.throwX = fp.throwFromX;
+    fp.throwY = fp.throwFromY;
+    fp.throwZ = 18;
+    fp.ballX = fp.throwX;
+    fp.ballY = fp.throwY;
+    fp.ballZ = fp.throwZ;
+    fp.bx = fp.throwX;
+    fp.by = fp.throwY;
+    fp.bz = fp.throwZ;
+    fp.throwCount = (fp.throwCount || 0) + 1;
+    fp.queuedBase = 0;
+    fp.queuedFireT = -1;
+    fp.queuedLaser = false;
+    fp.throwCharging = false;
+    fp.stage = "throwFlight";
+    emit(s, { type: "throw_release", quality, targetBase: tb, charge: fp.throwCharge });
+  }
+
+  function finalizeFieldPlay(s, fp, opts) {
+    opts = opts || {};
     const batTeam = typeof fp.batTeam === "number" ? fp.batTeam : batterTeam(s);
     const fieldTeam = 1 - batTeam;
     const batLabel = s.isMultiplayer ? ((s.teamNames && s.teamNames[batTeam]) || (batTeam === 0 ? "P1" : "P2")).toUpperCase() : "CPU";
+    const outsAdded = fp.outsThisPlay || 0;
+    const totalOuts = Math.min(3, s.outs[batTeam] + outsAdded);
+    const thirdOutReached = totalOuts >= 3;
+    const thirdOutInvalidatesRuns = thirdOutReached && Boolean(fp.lastOutWasForce);
+
+    // Count runs scored by non-out runners who reached home (unless 3rd out was a force!)
+    let runs = 0;
+    const runners = fp.liveRunners || [];
+    const surviving = [];
+    for (let i = 0; i < runners.length; i++) {
+      const r = runners[i];
+      if (r.out) continue;
+      if (r.scored || r.curBase >= 3.98) {
+        if (!thirdOutInvalidatesRuns) runs++;
+      } else {
+        surviving.push(r);
+      }
+    }
+
+    // Place surviving runners cleanly onto bases (lead-to-trail order, no bag collisions)
+    const nb = [false, false, false];
+    for (let i = 0; i < surviving.length; i++) {
+      const r = surviving[i];
+      let fb;
+      if (r.isBatter) {
+        fb = clamp(Math.max(1, r.safeAt || 1, Math.floor(r.curBase + 0.35)), 1, 3);
+      } else {
+        fb = clamp(Math.max(r.startBase, r.safeAt || r.startBase, Math.floor(r.curBase + 0.45)), 1, 4);
+      }
+      if (fb >= 4) {
+        if (!thirdOutInvalidatesRuns) runs++;
+        continue;
+      }
+      while (fb <= 3 && nb[fb - 1]) fb++;
+      if (fb >= 4) {
+        if (!thirdOutInvalidatesRuns) runs++;
+      } else {
+        nb[fb - 1] = true;
+      }
+    }
+
+    s.outs[batTeam] = totalOuts;
+    s.bases[batTeam] = nb;
+    if (runs > 0) {
+      s.score[batTeam] += runs;
+      recordInningRuns(s, batTeam, runs);
+    }
+
+    fp.stage = "done";
+    s.fieldPlay = null;
+
+    if (outsAdded >= 2) {
+      if (fieldTeam === 0) s.stats.doublePlays++;
+      emit(s, { type: "double_play", team: fieldTeam, bases: fp.outBases ? fp.outBases.slice() : [] });
+      emit(s, { type: "field_result", outcome: "out", outs: s.outs[batTeam], runs, doublePlay: true, batTeam });
+      emitHeckle(s, "dp", "crowd");
+      say(s, "DOUBLE PLAY! " + s.outs[batTeam] + "/3" + (runs ? " (" + runs + " RUN)" : ""), 1.45);
+      s.phase = "result";
+      s.resultT = 1.45;
+    } else if (outsAdded === 1) {
+      emit(s, { type: "field_result", outcome: "out", outs: s.outs[batTeam], runs, batTeam });
+      if (Math.random() < 0.30) emitHeckle(s, "cpuOut", "crowd");
+      const prefix = fp.throwQuality === "laser" ? "LASER THROW — OUT! " : "THROWN OUT! ";
+      say(s, prefix + s.outs[batTeam] + "/3" + (runs ? " (" + runs + " RUN)" : ""), 1.35);
+      s.phase = "result";
+      s.resultT = 1.35;
+    } else {
+      const batR = runners.find((r) => r.isBatter);
+      const adv = batR ? clamp(Math.max(1, Math.round(batR.curBase)), 1, 3) : 1;
+      if (!s.isMultiplayer && batTeam === 1) s.stats.cpuHits++;
+      emit(s, { type: "field_result", outcome: "hit", adv, outs: s.outs[batTeam], runs, batTeam });
+      say(s, batLabel + (adv >= 3 ? " TRIPLE" : adv === 2 ? " DOUBLE" : " SINGLE") + (runs ? " — " + runs + " RUN!" : ""), 1.35);
+      s.phase = "result";
+      s.resultT = 1.35;
+    }
+
+    if (batTeam === 1 && runs > 0 && checkWalkOff(s)) return;
+    checkHalfEnd(s);
+  }
+
+  function onThrowArrive(s, fp, toBase) {
+    const batTeam = typeof fp.batTeam === "number" ? fp.batTeam : batterTeam(s);
+    const fieldTeam = 1 - batTeam;
+    const batLabel = s.isMultiplayer ? ((s.teamNames && s.teamNames[batTeam]) || (batTeam === 0 ? "P1" : "P2")).toUpperCase() : "CPU";
+
+    // Sync any direct runnerProgress override (e.g., headless tests forcing late/early runner)
+    const batR = (fp.liveRunners || []).find((r) => r.isBatter);
+    if (batR && !batR.out && fp.runnerProgress > batR.curBase + 0.05) {
+      batR.curBase = fp.runnerProgress;
+    }
+
+    // 1. Caught Fly Ball Tag-Up Throw (Sac Fly / Double Play at Home)
+    if (fp.caughtOnFly && fp.sacFlyPossible) {
+      s.bases[batTeam][2] = false;
+      const tagR = (fp.liveRunners || []).find((r) => !r.isBatter && r.startBase === 3);
+      const tagBeat = fp.throwQuality === "laser" || (toBase === 4 && tagR && tagR.curBase < 3.96 && fp.throwQuality !== "errant");
+      if (tagBeat) {
+        s.outs[batTeam] = Math.min(3, s.outs[batTeam] + 2);
+        if (fieldTeam === 0) s.stats.doublePlays++;
+        fp.stage = "done";
+        s.fieldPlay = null;
+        emit(s, { type: "double_play", team: fieldTeam, atHome: true });
+        emit(s, { type: "field_result", outcome: "out", outs: s.outs[batTeam], runs: 0, doublePlay: true, batTeam });
+        emitHeckle(s, "dp", "crowd");
+        say(s, "LASER HOME — DOUBLE PLAY! " + s.outs[batTeam] + "/3", 1.5);
+        s.phase = "result";
+        s.resultT = 1.5;
+        checkHalfEnd(s);
+      } else {
+        s.outs[batTeam]++;
+        s.score[batTeam]++;
+        recordInningRuns(s, batTeam, 1);
+        spawnRunner(s, batTeam, 3, 4);
+        fp.stage = "done";
+        s.fieldPlay = null;
+        emit(s, { type: "field_result", outcome: "sac_fly", outs: s.outs[batTeam], runs: 1, batTeam });
+        say(s, "SAC FLY! " + batLabel + " SCORES 1 — out " + s.outs[batTeam] + "/3", 1.4);
+        s.phase = "result";
+        s.resultT = 1.4;
+        if (!(batTeam === 1 && checkWalkOff(s))) checkHalfEnd(s);
+      }
+      return;
+    }
+
+    // 2. Deep uncatchable wall ball: NEVER an out — throw holds batter to 2B vs 3B
+    if (fp.uncatchable) {
+      const adv = (fp.throwQuality === "errant" || fp.runnerProgress >= 1.15) ? 3 : 2;
+      const runs = advanceRuns(s, batTeam, adv, { batterAlreadyAtFirst: true });
+      if (!s.isMultiplayer && batTeam === 1) s.stats.cpuHits++;
+      if (runs > 0) recordInningRuns(s, batTeam, runs);
+      fp.stage = "done";
+      s.fieldPlay = null;
+      emit(s, { type: "field_result", outcome: "hit", adv, outs: s.outs[batTeam], runs, batTeam, uncatchable: true });
+      say(s, "OFF THE WALL! " + batLabel + (adv === 3 ? " TRIPLE" : " DOUBLE") + (runs ? " — " + runs + " RUN!" : ""), 1.45);
+      s.phase = "result";
+      s.resultT = 1.45;
+      if (batTeam === 1) checkWalkOff(s);
+      return;
+    }
+
+    // 3. Errant Overthrow -> +2 bases throwing error
+    if (fp.throwQuality === "errant") {
+      const runs = advanceRuns(s, batTeam, 2, { batterAlreadyAtFirst: true });
+      if (!s.isMultiplayer && batTeam === 1) s.stats.cpuHits++;
+      if (runs > 0) recordInningRuns(s, batTeam, runs);
+      fp.stage = "done";
+      s.fieldPlay = null;
+      emit(s, { type: "field_result", outcome: "error", outs: s.outs[batTeam], runs, batTeam });
+      say(s, "THROWING ERROR! " + batLabel + " +2 BASES" + (runs ? " — " + runs + " RUN!" : ""), 1.45);
+      s.phase = "result";
+      s.resultT = 1.45;
+      if (batTeam === 1) checkWalkOff(s);
+      return;
+    }
+
+    // 4. Evaluate Force Out or Tag Out at toBase against liveRunners
+    const runners = fp.liveRunners || [];
+    const isLaser = fp.throwQuality === "laser";
+    let gotOut = false;
+
+    // 4a. Check Force Out first
+    for (let i = 0; i < runners.length; i++) {
+      const r = runners[i];
+      if (r.out || r.scored) continue;
+      if (isRunnerForcedAt(fp, r, toBase)) {
+        const forceCutoff = isLaser ? (toBase + 0.08) : (toBase + 0.01);
+        if (r.curBase < forceCutoff) {
+          r.out = true;
+          r.outByForce = true;
+          fp.outsThisPlay = (fp.outsThisPlay || 0) + 1;
+          fp.lastOutWasForce = true;
+          if (!Array.isArray(fp.outBases)) fp.outBases = [];
+          fp.outBases.push(toBase);
+          gotOut = true;
+          break;
+        }
+      }
+    }
+
+    // 4b. If no force out, check Tag Out on any live runner approaching toBase
+    if (!gotOut) {
+      for (let i = 0; i < runners.length; i++) {
+        const r = runners[i];
+        if (r.out || r.scored || r.holdingForFly) continue;
+        const approaching = r.curBase > (toBase - 0.94) && r.curBase < (isLaser ? toBase + 0.04 : toBase - 0.02) && r.targetBase >= toBase;
+        if (approaching) {
+          r.out = true;
+          r.outByForce = false;
+          fp.outsThisPlay = (fp.outsThisPlay || 0) + 1;
+          fp.lastOutWasForce = false;
+          if (!Array.isArray(fp.outBases)) fp.outBases = [];
+          fp.outBases.push(toBase);
+          gotOut = true;
+          break;
+        }
+      }
+    }
+
+    const totalOuts = s.outs[batTeam] + (fp.outsThisPlay || 0);
+    if (totalOuts >= 3) {
+      finalizeFieldPlay(s, fp);
+      return;
+    }
+
+    // 5. Check 2nd-Throw Relay / Double Play Chaining!
+    // Support legacy Test 15 Part B auto-relay when laser hit 2B on legacy DP grounder
+    if (fp._legacyDpAutoRelay && gotOut && toBase === 2 && !fp.queuedBase && batR && !batR.out && batR.curBase < 1.0) {
+      fp.queuedBase = 1;
+    }
+
+    const hasValidQueuedRelay = fp.queuedBase >= 1 && fp.queuedBase <= 4 && fp.queuedBase !== toBase;
+    if (hasValidQueuedRelay && fp.throwCount < 3) {
+      // Pivot at receiving bag and fire instant 0.12s relay!
+      const recPos = D.fielding.baseCoords[toBase - 1] || [fp.throwToX, fp.throwToY];
+      fp.fx = recPos[0];
+      fp.fy = recPos[1];
+      // Switch active fielder to the infielder covering toBase
+      if (Array.isArray(fp.fielders) && fp.fielders.length >= 4) {
+        fp.fielders[fp.fielderIdx].active = false;
+        const coverIdx = toBase === 1 ? 0 : toBase === 3 ? 3 : (fp.fielderIdx === 2 ? 1 : 2);
+        fp.fielderIdx = coverIdx;
+        fp.role = fp.fielders[coverIdx].role;
+        fp.fielders[coverIdx].active = true;
+        fp.fielders[coverIdx].x = fp.fx;
+        fp.fielders[coverIdx].y = fp.fy;
+      }
+      fp.throwTargetBase = fp.queuedBase;
+      const nextBc = D.fielding.baseCoords[fp.queuedBase - 1] || D.fielding.baseCoords[0];
+      fp.throwToX = nextBc[0];
+      fp.throwToY = nextBc[1];
+      fp.queuedFireT = 0.12;
+      fp.queuedLaser = isLaser;
+      fp.throwCharging = false;
+      fp.throwCharge = 0;
+      fp.throwMeter = 0;
+      fp.throwWaitT = 0;
+      fp.stage = "throw";
+      computeBaseRecommendations(s, fp);
+      emit(s, { type: "field_out", base: toBase, outsThisPlay: fp.outsThisPlay, relayQueued: fp.queuedBase });
+      say(s, (gotOut ? "OUT AT " + baseLabel(toBase) + " — " : "") + "RELAY TO " + baseLabel(fp.queuedBase) + "!", 0.9);
+      return;
+    }
+
+    // 6. Finalize play cleanly
+    finalizeFieldPlay(s, fp);
+  }
+
+  function stepFieldPlay(s, input, dt, swingEdge, holdNow) {
+    const fp = s.fieldPlay;
+    if (!fp) { s.phase = "idle"; return; }
+    hydrateLegacyFieldPlay(s, fp);
+
+    const batTeam = typeof fp.batTeam === "number" ? fp.batTeam : batterTeam(s);
+    const fieldTeam = 1 - batTeam;
     const turfMul = Number.isFinite(fp.turfMul) && fp.turfMul > 0 ? fp.turfMul : 1.0;
 
     if (fp.stage === "chase") {
-      fp.t += dt;
-      fp.runnerProgress += dt * fp.runnerSpeed;
-
-      // Update ball 3D trajectory
-      const flyWindowEnd = (fp.isFly && !fp.uncatchable) ? fp.flightDur * 1.08 : fp.flightDur;
-      if (fp.t < fp.flightDur) {
-        const u = clamp(fp.t / fp.flightDur, 0, 1);
-        fp.bx = fp.startX + (fp.landX - fp.startX) * u;
-        fp.by = fp.startY + (fp.landY - fp.startY) * u;
-        fp.bz = fp.peakZ * 4 * u * (1 - u);
-      } else if (fp.isFly && !fp.uncatchable && !fp.bounced && fp.t <= flyWindowEnd) {
-        fp.bx = fp.landX;
-        fp.by = fp.landY;
-        fp.bz = 0;
-      } else {
-        fp.bounced = true;
-        const after = Math.max(0, fp.t - flyWindowEnd);
-        const dx = fp.landX - fp.startX;
-        const dy = fp.landY - fp.startY;
-        const len = Math.hypot(dx, dy) || 1;
-        const roll = (22 * turfMul) * (1 - Math.exp(-after * 2.6));
-        fp.bx = clamp(fp.landX + (dx / len) * roll, 70, 890);
-        fp.by = clamp(fp.landY + (dy / len) * roll, wallYAt(fp.bx) + 6, 465);
-        fp.bz = Math.max(0, 12 * Math.abs(Math.sin(after * 9)) * Math.exp(-after * 3.5));
+      // Allow pre-queuing target base during chase
+      if (input.throwBase === 1 || input.throwBase === 2 || input.throwBase === 3 || input.throwBase === 4) {
+        fp.queuedBase = input.throwBase;
+        fp.throwTargetBase = input.throwBase;
+        const bc = D.fielding.baseCoords[fp.throwTargetBase - 1];
+        if (bc) { fp.throwToX = bc[0]; fp.throwToY = bc[1]; }
       }
+
+      const wasAirborne = fp.isFly && !fp.hasBounced;
+      fp.t += dt;
+      stepBallPhysics(s, fp, dt, turfMul);
+      stepLiveRunners(s, fp, dt);
+      computeBaseRecommendations(s, fp);
 
       const moveSpeed = D.fielding.fielderSpeed || D.fielding.moveSpeed || 238;
+      let activeMoving = false;
 
-      // Steer fielder or advance active dive (clamped inside curved ballpark wall)
-      if (fp.diveT > 0) {
-        fp.diveT = Math.max(0, fp.diveT - dt);
-        fp.fx = clamp(fp.fx + fp.diveVx * dt, 70, 890);
-        fp.fy = clamp(fp.fy + fp.diveVy * dt, wallYAt(fp.fx) + 8, 465);
+      if (fp.controlMode === "auto_infield") {
+        // Automatic infield grounder intercept AI (0.08s reaction delay -> future intercept vector)
+        if (fp.t >= 0.08) {
+          const autoSpeed = moveSpeed * ((D.fielding && D.fielding.autoInfieldSpeedMul) || 1.12);
+          let ix = fp.ballX;
+          let iy = fp.ballY;
+          const dragK = 0.52 / turfMul;
+          let foundIntercept = false;
+          for (let tau = 0.02; tau <= 0.90; tau += 0.02) {
+            const effT = (1 - Math.exp(-dragK * tau)) / dragK;
+            const px = clamp(fp.ballX + fp.vx * effT, 70, 890);
+            const py = clamp(fp.ballY + fp.vy * effT, wallYAt(px) + 8, 465);
+            if (Math.hypot(px - fp.fx, py - fp.fy) <= autoSpeed * tau + 24) {
+              ix = px;
+              iy = py;
+              foundIntercept = true;
+              break;
+            }
+          }
+          if (!foundIntercept) {
+            ix = clamp(fp.ballX, 70, 890);
+            iy = clamp(fp.ballY, wallYAt(ix) + 8, 465);
+          }
+          const dx = ix - fp.fx;
+          const dy = iy - fp.fy;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 0.5) {
+            const stepD = Math.min(dist, autoSpeed * dt);
+            fp.fx = clamp(fp.fx + (dx / dist) * stepD, 70, 890);
+            fp.fy = clamp(fp.fy + (dy / dist) * stepD, wallYAt(fp.fx) + 8, 465);
+            activeMoving = true;
+          }
+        }
       } else {
-        const hasMouse = typeof input.fieldX === "number" && Number.isFinite(input.fieldX) &&
-                         typeof input.fieldY === "number" && Number.isFinite(input.fieldY);
-        const tx = hasMouse ? clamp(input.fieldX, 70, 890) : (fp.bounced ? fp.bx : fp.landX);
-        const rawTy = hasMouse ? input.fieldY : (fp.bounced ? fp.by : fp.landY);
-        const ty = clamp(rawTy, wallYAt(tx) + 8, 465);
-        const speed = hasMouse ? moveSpeed : moveSpeed * 0.72;
-        const dx = tx - fp.fx;
-        const dy = ty - fp.fy;
-        const dist = Math.hypot(dx, dy);
-        if (dist > 0.5) {
-          const stepDist = Math.min(dist, speed * dt);
-          fp.fx = clamp(fp.fx + (dx / dist) * stepDist, 70, 890);
-          fp.fy = clamp(fp.fy + (dy / dist) * stepDist, wallYAt(fp.fx) + 8, 465);
+        // Manual steering (flyball, linedrive, outfield_grounder)
+        if (fp.diveT > 0) {
+          fp.diveT = Math.max(0, fp.diveT - dt);
+          fp.fx = clamp(fp.fx + fp.diveVx * dt, 70, 890);
+          fp.fy = clamp(fp.fy + fp.diveVy * dt, wallYAt(fp.fx) + 8, 465);
+          activeMoving = true;
+        } else {
+          const hasMoveVec = (typeof input.fieldMoveX === "number" && Number.isFinite(input.fieldMoveX)) ||
+                             (typeof input.fieldMoveY === "number" && Number.isFinite(input.fieldMoveY));
+          const rawMx = typeof input.fieldMoveX === "number" && Number.isFinite(input.fieldMoveX) ? clamp(input.fieldMoveX, -1, 1) : 0;
+          const rawMy = typeof input.fieldMoveY === "number" && Number.isFinite(input.fieldMoveY) ? clamp(input.fieldMoveY, -1, 1) : 0;
+          const moveMag = Math.hypot(rawMx, rawMy);
+
+          if (moveMag > 0.02) {
+            const norm = moveMag > 1 ? 1 / moveMag : 1;
+            fp.fx = clamp(fp.fx + rawMx * norm * moveSpeed * dt, 70, 890);
+            fp.fy = clamp(fp.fy + rawMy * norm * moveSpeed * dt, wallYAt(fp.fx) + 8, 465);
+            activeMoving = true;
+          } else if (typeof input.fieldX === "number" && Number.isFinite(input.fieldX) &&
+                     typeof input.fieldY === "number" && Number.isFinite(input.fieldY)) {
+            const tx = clamp(input.fieldX, 70, 890);
+            const ty = clamp(input.fieldY, wallYAt(tx) + 8, 465);
+            const dx = tx - fp.fx;
+            const dy = ty - fp.fy;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 0.5) {
+              const stepDist = Math.min(dist, moveSpeed * dt);
+              fp.fx = clamp(fp.fx + (dx / dist) * stepDist, 70, 890);
+              fp.fy = clamp(fp.fy + (dy / dist) * stepDist, wallYAt(fp.fx) + 8, 465);
+              activeMoving = true;
+            }
+          } else if (!hasMoveVec) {
+            // Gentle headless/idle assist ONLY when no manual steering input keys are provided at all
+            const tx = clamp(fp.hasBounced ? fp.ballX : fp.landX, 70, 890);
+            const ty = clamp(fp.hasBounced ? fp.ballY : fp.landY, wallYAt(tx) + 8, 465);
+            const dx = tx - fp.fx;
+            const dy = ty - fp.fy;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 0.5) {
+              const stepDist = Math.min(dist, moveSpeed * 0.72 * dt);
+              fp.fx = clamp(fp.fx + (dx / dist) * stepDist, 70, 890);
+              fp.fy = clamp(fp.fy + (dy / dist) * stepDist, wallYAt(fp.fx) + 8, 465);
+              activeMoving = true;
+            }
+          }
+
+          // Launch diving lunge on input.dive or swingEdge
+          const wantDive = Boolean(input.dive) || Boolean(swingEdge);
+          if (wantDive && fp.diveT <= 0) {
+            const bx = fp.hasBounced ? fp.ballX : fp.landX;
+            const by = fp.hasBounced ? fp.ballY : fp.landY;
+            const ldx = bx - fp.fx;
+            const ldy = by - fp.fy;
+            const ld = Math.hypot(ldx, ldy) || 1;
+            const diveSpeed = moveSpeed + (D.fielding.diveImpulse || 120);
+            fp.diveVx = (ldx / ld) * diveSpeed;
+            fp.diveVy = (ldy / ld) * diveSpeed;
+            fp.diveT = D.fielding.diveDur || 0.42;
+            activeMoving = true;
+            emit(s, { type: "dive", role: fp.role, x: fp.fx, y: fp.fy });
+          }
         }
 
-        // Launch diving lunge on swingEdge
-        if (swingEdge && fp.diveT <= 0) {
-          const bx = fp.bounced ? fp.bx : fp.landX;
-          const by = fp.bounced ? fp.by : fp.landY;
-          const ldx = bx - fp.fx;
-          const ldy = by - fp.fy;
-          const ld = Math.hypot(ldx, ldy) || 1;
-          const diveSpeed = moveSpeed + D.fielding.diveImpulse;
-          fp.diveVx = (ldx / ld) * diveSpeed;
-          fp.diveVy = (ldy / ld) * diveSpeed;
-          fp.diveT = D.fielding.diveDur;
-          emit(s, { type: "dive", role: fp.role, x: fp.fx, y: fp.fy });
+        // Wall-carom / missed flyball auto-switch to closer outfielder (> 65px closer)
+        if (fp.isFly && fp.hasBounced && fp.diveT <= 0 && Array.isArray(fp.fielders) && fp.fielders.length >= 7) {
+          const curDist = Math.hypot(fp.fx - fp.ballX, fp.fy - fp.ballY);
+          let closerIdx = -1;
+          let closerDist = curDist - 65;
+          for (let i = 4; i <= 6; i++) {
+            if (i === fp.fielderIdx) continue;
+            const d = Math.hypot(fp.fielders[i].x - fp.ballX, fp.fielders[i].y - fp.ballY);
+            if (d < closerDist) {
+              closerDist = d;
+              closerIdx = i;
+            }
+          }
+          if (closerIdx >= 0) {
+            fp.fielders[fp.fielderIdx].active = false;
+            fp.fielderIdx = closerIdx;
+            fp.fielders[closerIdx].active = true;
+            fp.role = fp.fielders[closerIdx].role;
+            fp.fx = fp.fielders[closerIdx].x;
+            fp.fy = fp.fielders[closerIdx].y;
+            emit(s, { type: "fielder_switch", role: fp.role, idx: closerIdx });
+          }
         }
       }
+
+      stepFieldersCover(fp, dt, activeMoving);
 
       const reach = fp.diveT > 0 ? D.fielding.diveRadius : D.fielding.catchRadius;
 
-      // Fly ball / line drive catch check in landing window (FORBIDDEN when uncatchable/barreled!)
-      if (fp.isFly && !fp.bounced && !fp.uncatchable && fp.t >= fp.flightDur * 0.88 && fp.t <= flyWindowEnd) {
+      // Fly ball / line drive air catch check (FORBIDDEN when uncatchable/barreled!)
+      if (wasAirborne && !fp.uncatchable && fp.t >= fp.tLand * 0.86 && (fp.ballZ <= 46 || fp.t >= fp.tLand * 0.94)) {
+        const distToBall = Math.hypot(fp.fx - fp.ballX, fp.fy - fp.ballY);
         const distToLand = Math.hypot(fp.fx - fp.landX, fp.fy - fp.landY);
-        if (distToLand <= reach) {
+        if (Math.min(distToBall, distToLand) <= reach) {
           fp.caughtOnFly = true;
+          fp.hasBounced = false;
+          fp.bounced = false;
+          fp.ballX = fp.fx;
+          fp.ballY = fp.fy;
+          fp.ballZ = 0;
           fp.bx = fp.fx;
           fp.by = fp.fy;
           fp.bz = 0;
+          fp.vx = 0;
+          fp.vy = 0;
+          fp.vz = 0;
           const wasDive = fp.diveT > 0;
           if (wasDive) {
             if (fieldTeam === 0) s.stats.divingCatches++;
@@ -3087,18 +4108,28 @@
             fp.fielded = true;
             fp.stage = "throw";
             fp.throwTargetBase = 4;
+            fp.recommendedBase = 4;
+            fp.recTag = "TAG";
             fp.throwToX = D.fielding.baseCoords[3][0];
             fp.throwToY = D.fielding.baseCoords[3][1];
             fp.throwCharging = false;
             fp.throwCharge = 0;
+            fp.throwMeter = 0;
             fp.throwWaitT = 0;
             fp.runnerProgress = 0.25;
+            // Batter is out; 3B runner tags up for home!
+            for (let i = 0; i < (fp.liveRunners || []).length; i++) {
+              const r = fp.liveRunners[i];
+              if (r.isBatter) r.out = true;
+              else if (r.startBase === 3) { r.holdingForFly = false; r.tagging = true; r.curBase = 3.0; r.targetBase = 4; }
+            }
             emit(s, { type: "field_catch", diving: wasDive, sacFlyTag: true });
             say(s, (wasDive ? "DIVING CATCH! " : "CAUGHT! ") + "RUNNER TAGGING — THROW HOME!", 1.3);
             return;
           }
 
           s.outs[batTeam]++;
+          fp.stage = "done";
           s.fieldPlay = null;
           emit(s, { type: "field_result", outcome: "out", diving: wasDive, outs: s.outs[batTeam], runs: 0, batTeam });
           if (!wasDive && Math.random() < 0.35) emitHeckle(s, "cpuOut", "crowd");
@@ -3110,52 +4141,112 @@
         }
       }
 
-      // Grounder or bounced ball pickup check (auto-pickup failsafe at flightDur + 2.2s)
-      if (fp.bounced) {
-        const distToBall = Math.hypot(fp.fx - fp.bx, fp.fy - fp.by);
-        if (distToBall <= reach || fp.t >= fp.flightDur + 2.2) {
-          fp.fielded = true;
-          fp.fx = fp.bx;
-          fp.fy = fp.by;
-          fp.bz = 0;
-          fp.stage = "throw";
-          fp.throwCharging = false;
-          fp.throwCharge = 0;
-          fp.throwWaitT = 0;
-          const bc = D.fielding.baseCoords[fp.throwTargetBase - 1] || D.fielding.baseCoords[0];
-          fp.throwToX = bc[0];
-          fp.throwToY = bc[1];
-          say(s, fp.uncatchable ? "OFF THE WALL! HOLD SPACE TO THROW IN!" : "FIELDED! HOLD SPACE TO THROW!", 1.2);
+      // Grounder or bounced ball scoop check
+      const distToBall = Math.hypot(fp.fx - fp.ballX, fp.fy - fp.ballY);
+      let scooped = false;
+      if (fp.controlMode === "auto_infield") {
+        scooped = (distToBall <= 32 && fp.ballZ <= 24 && fp.t >= 0.16) || fp.t >= 1.65;
+      } else if (fp.hasBounced) {
+        scooped = (distToBall <= reach && fp.ballZ <= 26) || fp.t >= (fp.tLand + 2.4);
+      }
+
+      if (scooped) {
+        fp.fielded = true;
+        fp.fx = fp.ballX;
+        fp.fy = fp.ballY;
+        fp.ballZ = 0;
+        fp.bx = fp.ballX;
+        fp.by = fp.ballY;
+        fp.bz = 0;
+        fp.vx = 0;
+        fp.vy = 0;
+        fp.vz = 0;
+        fp.stage = "throw";
+        fp.throwCharging = false;
+        fp.throwCharge = 0;
+        fp.throwMeter = 0;
+        fp.throwWaitT = 0;
+        computeBaseRecommendations(s, fp);
+
+        if (fp.queuedBase >= 1 && fp.queuedBase <= 4) {
+          fp.throwTargetBase = fp.queuedBase;
+          fp.queuedFireT = 0.14;
+        } else {
+          fp.throwTargetBase = fp.recommendedBase || fp.throwTargetBase || 1;
+          fp.queuedFireT = -1;
         }
+        const bc = D.fielding.baseCoords[fp.throwTargetBase - 1] || D.fielding.baseCoords[0];
+        fp.throwToX = bc[0];
+        fp.throwToY = bc[1];
+        stepFieldersCover(fp, 0, false);
+        emit(s, { type: "field_pickup", role: fp.role, playType: fp.playType, controlMode: fp.controlMode });
+        say(
+          s,
+          fp.uncatchable ? "OFF THE WALL — PICK YOUR BASE!"
+            : fp.controlMode === "auto_infield" ? "AUTO-SCOOPED — PICK YOUR BASE!"
+            : "FIELDED — PICK YOUR BASE!",
+          1.2
+        );
       }
       return;
     }
 
     if (fp.stage === "throw") {
-      if (input.throwBase === 1 || input.throwBase === 2 || input.throwBase === 3 || input.throwBase === 4) {
-        fp.throwTargetBase = input.throwBase;
-        const bc = D.fielding.baseCoords[fp.throwTargetBase - 1];
-        fp.throwToX = bc[0];
-        fp.throwToY = bc[1];
-      }
-
-      fp.runnerProgress += dt * fp.runnerSpeed;
+      stepLiveRunners(s, fp, dt);
+      computeBaseRecommendations(s, fp);
+      stepFieldersCover(fp, dt, false);
       fp.throwWaitT += dt;
 
-      if (holdNow) {
-        fp.throwCharging = true;
-        fp.throwCharge = Math.min(1.0, fp.throwCharge + dt * D.fielding.throwChargeRate);
+      if (input.throwBase === 1 || input.throwBase === 2 || input.throwBase === 3 || input.throwBase === 4) {
+        fp.throwTargetBase = input.throwBase;
+        if (fp.queuedFireT > 0) fp.queuedBase = input.throwBase;
+        const bc = D.fielding.baseCoords[fp.throwTargetBase - 1];
+        if (bc) { fp.throwToX = bc[0]; fp.throwToY = bc[1]; }
       }
 
-      const releaseByHold = fp.throwCharging && !holdNow;
-      const releaseByOvercharge = fp.throwCharge >= 1.0;
-      const releaseByQuickTap = swingEdge && !holdNow && !fp.throwCharging;
-      const throwWaitLimit = D.fielding.throwWaitTimeout || D.fielding.throwTimeout || 2.35;
-      const releaseByTimeout = fp.throwWaitT >= throwWaitLimit;
+      const isHolding = Boolean(input.throwHold || input.throwHeld || holdNow);
+      if (isHolding && fp.queuedFireT > 0) {
+        // Holding to charge laser upgrades a pre-queued throw cleanly
+        fp.queuedFireT = -1;
+        fp.queuedBase = 0;
+      }
 
-      if (releaseByHold || releaseByOvercharge || releaseByQuickTap || releaseByTimeout) {
+      // Pre-queued throw (from chase or 2nd-throw relay pivot) auto-fires after brief transfer
+      if (fp.queuedFireT > 0) {
+        fp.queuedFireT -= dt;
+        if (fp.queuedFireT <= 0 && fp.queuedBase >= 1 && fp.queuedBase <= 4) {
+          const qBase = fp.queuedBase;
+          const qQual = fp.queuedLaser ? "laser" : "good";
+          launchThrow(s, fp, qBase, qQual);
+          return;
+        }
+      }
+
+      // Instant quick-tap throw
+      if (input.throwQuick) {
+        launchThrow(s, fp, fp.throwTargetBase || fp.recommendedBase || 1, "good");
+        return;
+      }
+
+      if (isHolding) {
+        fp.throwCharging = true;
+        fp.throwCharge = Math.min(1.0, fp.throwCharge + dt * (D.fielding.throwChargeRate || 1.05));
+        fp.throwMeter = fp.throwCharge;
+      }
+
+      const releaseByInput = Boolean(input.throwRelease);
+      const releaseByHold = fp.throwCharging && !isHolding;
+      const releaseByOvercharge = fp.throwCharge >= 1.0;
+      const releaseByQuickTap = swingEdge && !isHolding && !fp.throwCharging;
+      const releaseByTimeout = !fp.throwCharging && fp.throwWaitT >= 1.40;
+
+      if (releaseByInput || releaseByHold || releaseByOvercharge || releaseByQuickTap || releaseByTimeout) {
         let quality;
-        if (releaseByQuickTap || (releaseByTimeout && !fp.throwCharging)) {
+        let targetBase = fp.throwTargetBase || fp.recommendedBase || 1;
+        if (releaseByTimeout) {
+          quality = "good";
+          targetBase = fp.recommendedBase || targetBase;
+        } else if (releaseByQuickTap || (releaseByInput && !fp.throwCharging && fp.throwCharge < 0.08)) {
           quality = "good";
         } else if (fp.throwCharge >= D.fielding.throwOvercharge) {
           quality = "errant";
@@ -3165,137 +4256,37 @@
           quality = "good";
         }
 
-        fp.throwQuality = quality;
-        fp.throwDur = quality === "laser" ? 0.36 : quality === "errant" ? 0.72 : 0.50;
-        fp.throwFromX = fp.fx;
-        fp.throwFromY = fp.fy;
-        const bc = D.fielding.baseCoords[fp.throwTargetBase - 1] || D.fielding.baseCoords[0];
-        fp.throwToX = bc[0];
-        fp.throwToY = bc[1];
-        fp.throwT = 0;
-        fp.stage = "throwFlight";
-        emit(s, { type: "throw_release", quality, targetBase: fp.throwTargetBase, charge: fp.throwCharge });
+        launchThrow(s, fp, targetBase, quality);
       }
       return;
     }
 
     if (fp.stage === "throwFlight") {
+      // Allow queuing a 2nd base during throwFlight for instant Double Play relay!
+      if ((input.throwBase === 1 || input.throwBase === 2 || input.throwBase === 3 || input.throwBase === 4) &&
+          input.throwBase !== fp.throwTargetBase) {
+        fp.queuedBase = input.throwBase;
+      }
+
       fp.throwT += dt;
-      fp.runnerProgress += dt * fp.runnerSpeed;
-      const u = clamp(fp.throwT / fp.throwDur, 0, 1);
-      fp.bx = fp.throwFromX + (fp.throwToX - fp.throwFromX) * u;
-      fp.by = fp.throwFromY + (fp.throwToY - fp.throwFromY) * u;
+      stepLiveRunners(s, fp, dt);
+      computeBaseRecommendations(s, fp);
+      stepFieldersCover(fp, dt, false);
+
+      const u = clamp(fp.throwT / Math.max(0.05, fp.throwDur), 0, 1);
+      fp.throwX = fp.throwFromX + (fp.throwToX - fp.throwFromX) * u;
+      fp.throwY = fp.throwFromY + (fp.throwToY - fp.throwFromY) * u;
       const arcZ = fp.throwQuality === "laser" ? 18 : fp.throwQuality === "errant" ? 75 : 36;
-      fp.bz = arcZ * 4 * u * (1 - u);
+      fp.throwZ = arcZ * 4 * u * (1 - u);
+      fp.ballX = fp.throwX;
+      fp.ballY = fp.throwY;
+      fp.ballZ = fp.throwZ;
+      fp.bx = fp.throwX;
+      fp.by = fp.throwY;
+      fp.bz = fp.throwZ;
 
       if (fp.throwT >= fp.throwDur) {
-        // Photo-finish resolution!
-        if (fp.caughtOnFly && fp.sacFlyPossible) {
-          s.bases[batTeam][2] = false;
-          if (fp.throwQuality === "laser") {
-            s.outs[batTeam] = Math.min(3, s.outs[batTeam] + 2);
-            if (fieldTeam === 0) s.stats.doublePlays++;
-            s.fieldPlay = null;
-            emit(s, { type: "double_play", team: fieldTeam, atHome: true });
-            emit(s, { type: "field_result", outcome: "out", outs: s.outs[batTeam], runs: 0, doublePlay: true, batTeam });
-            emitHeckle(s, "dp", "crowd");
-            say(s, "LASER HOME — DOUBLE PLAY! " + s.outs[batTeam] + "/3", 1.5);
-            s.phase = "result";
-            s.resultT = 1.5;
-            checkHalfEnd(s);
-          } else {
-            s.outs[batTeam]++;
-            s.score[batTeam]++;
-            recordInningRuns(s, batTeam, 1);
-            spawnRunner(s, batTeam, 3, 4);
-            s.fieldPlay = null;
-            emit(s, { type: "field_result", outcome: "sac_fly", outs: s.outs[batTeam], runs: 1, batTeam });
-            say(s, "SAC FLY! " + batLabel + " SCORES 1 — out " + s.outs[batTeam] + "/3", 1.4);
-            s.phase = "result";
-            s.resultT = 1.4;
-            if (!(batTeam === 1 && checkWalkOff(s))) checkHalfEnd(s);
-          }
-          return;
-        }
-
-        // Deep uncatchable wall ball: NEVER an out — throw holds batter to 2B vs 3B (never labeled BARRELED after fielding!)
-        if (fp.uncatchable) {
-          const adv = (fp.throwQuality === "errant" || fp.runnerProgress >= 1.15) ? 3 : 2;
-          const runs = advanceRuns(s, batTeam, adv, { batterAlreadyAtFirst: true });
-          if (!s.isMultiplayer && batTeam === 1) s.stats.cpuHits++;
-          if (runs > 0) recordInningRuns(s, batTeam, runs);
-          s.fieldPlay = null;
-          emit(s, {
-            type: "field_result",
-            outcome: "hit",
-            adv,
-            outs: s.outs[batTeam],
-            runs,
-            batTeam,
-            uncatchable: true
-          });
-          say(
-            s,
-            "OFF THE WALL! " + batLabel + (adv === 3 ? " TRIPLE" : " DOUBLE") + (runs ? " — " + runs + " RUN!" : ""),
-            1.45
-          );
-          s.phase = "result";
-          s.resultT = 1.45;
-          if (batTeam === 1) checkWalkOff(s);
-          return;
-        }
-
-        if (fp.throwQuality === "errant") {
-          const runs = advanceRuns(s, batTeam, 2, { batterAlreadyAtFirst: true });
-          if (!s.isMultiplayer && batTeam === 1) s.stats.cpuHits++;
-          if (runs > 0) recordInningRuns(s, batTeam, runs);
-          s.fieldPlay = null;
-          emit(s, { type: "field_result", outcome: "error", outs: s.outs[batTeam], runs, batTeam });
-          say(s, "THROWING ERROR! " + batLabel + " +2 BASES" + (runs ? " — " + runs + " RUN!" : ""), 1.45);
-          s.phase = "result";
-          s.resultT = 1.45;
-          if (batTeam === 1) checkWalkOff(s);
-          return;
-        }
-
-        const outCutoff = fp.throwQuality === "laser" ? 1.18 : 0.96;
-        if (fp.runnerProgress < outCutoff) {
-          if (fp.doublePlayPossible && fp.throwQuality === "laser") {
-            s.bases[batTeam][0] = false;
-            s.outs[batTeam] = Math.min(3, s.outs[batTeam] + 2);
-            if (fieldTeam === 0) s.stats.doublePlays++;
-            s.fieldPlay = null;
-            emit(s, { type: "double_play", team: fieldTeam });
-            emit(s, { type: "field_result", outcome: "out", outs: s.outs[batTeam], runs: 0, doublePlay: true, batTeam });
-            emitHeckle(s, "dp", "crowd");
-            say(s, "DOUBLE PLAY! " + s.outs[batTeam] + "/3", 1.45);
-            s.phase = "result";
-            s.resultT = 1.45;
-            checkHalfEnd(s);
-          } else {
-            s.outs[batTeam]++;
-            s.fieldPlay = null;
-            emit(s, { type: "field_result", outcome: "out", outs: s.outs[batTeam], runs: 0, batTeam });
-            if (Math.random() < 0.30) emitHeckle(s, "cpuOut", "crowd");
-            say(s, (fp.throwQuality === "laser" ? "LASER THROW — OUT! " : "THROWN OUT! ") + s.outs[batTeam] + "/3", 1.3);
-            s.phase = "result";
-            s.resultT = 1.3;
-            checkHalfEnd(s);
-          }
-          return;
-        }
-
-        // Batter beats the throw!
-        const adv = fp.bounced && fp.landY < 275 ? 2 : 1;
-        const runs = advanceRuns(s, batTeam, adv, { batterAlreadyAtFirst: true });
-        if (!s.isMultiplayer && batTeam === 1) s.stats.cpuHits++;
-        if (runs > 0) recordInningRuns(s, batTeam, runs);
-        s.fieldPlay = null;
-        emit(s, { type: "field_result", outcome: "hit", adv, outs: s.outs[batTeam], runs, batTeam });
-        say(s, batLabel + (adv === 2 ? " DOUBLE" : " SINGLE") + (runs ? " — " + runs + " RUN!" : ""), 1.35);
-        s.phase = "result";
-        s.resultT = 1.35;
-        if (batTeam === 1) checkWalkOff(s);
+        onThrowArrive(s, fp, fp.throwTargetBase || 1);
       }
     }
   }
@@ -3571,6 +4562,9 @@
     }
     if (s.defPlay) {
       stepDefPlay(s, dt);
+    }
+    if (s.cpuDidSwing && s.cpuSwingT >= 0) {
+      s.cpuSwingT = Math.min(1.0, s.cpuSwingT + dt);
     }
     if (s.runners && s.runners.length > 0) {
       const alive = [];
@@ -3931,6 +4925,11 @@
           return;
         }
 
+        const dec = computeCpuSwingDecision(s, finalX, finalY, isStrike);
+        const cpDur = D.pitching.flightDur;
+        s.cpuDidSwing = false;
+        s.cpuCheckSwing = false;
+        s.cpuSwingT = -1;
         s.cpuPitch = {
           type: pf.type,
           startX: finalX - pf.type.breakX * 0.65,
@@ -3945,7 +4944,10 @@
           mph: pf.mph,
           spin: pf.type.spin,
           t: 0,
-          dur: D.pitching.flightDur,
+          dur: cpDur,
+          willSwing: dec.willSwing,
+          checkSwing: dec.checkSwing,
+          swingTriggerT: cpDur * 0.78,
           cpuSwung: false,
           cpuSwingT: -1,
           beanIntent: Boolean(pf.beanIntent)
@@ -3961,6 +4963,14 @@
       const cp = s.cpuPitch;
       if (!cp) { s.phase = "idle"; return; }
       cp.t += dt;
+      const trigT = typeof cp.swingTriggerT === "number" ? cp.swingTriggerT : cp.dur * 0.78;
+      if (cp.willSwing && !cp.cpuSwung && cp.t >= trigT) {
+        cp.cpuSwung = true;
+        cp.cpuSwingT = cp.t;
+        s.cpuDidSwing = true;
+        s.cpuSwingT = 0;
+        s.cpuCheckSwing = false;
+      }
       if (cp.t >= cp.dur) {
         resolveCpuPitchFlight(s);
       }

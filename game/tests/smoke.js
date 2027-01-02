@@ -1534,17 +1534,27 @@ check("Deeper curved outfield fielding: fly balls stay inside curved wall arc wi
     }
   }
 
-  // Also check grounder & lineDrive hang times and curved wall bounds
+  // Also check v0.8 infield_grounder & linedrive trajectories and curved wall bounds
   const sg = createGame({ ballpark: "slug_city" });
   sg.half = "bottom";
   startFieldPlay(sg, "grounder");
-  assert(Math.abs(sg.fieldPlay.flightDur - 1.32) < 1e-6);
-  assert(Math.abs(sg.fieldPlay.runnerSpeed - 0.27) < 1e-6);
+  assert.strictEqual(sg.fieldPlay.playType, "infield_grounder");
+  assert.strictEqual(sg.fieldPlay.controlMode, "auto_infield");
+  assert(sg.fieldPlay.tLand >= 0.24 - 1e-6 && sg.fieldPlay.tLand <= 0.34 + 1e-6,
+    "infield_grounder tLand out of [0.24, 0.34]: " + sg.fieldPlay.tLand);
+  assert(sg.fieldPlay.landY >= 355 - 1e-6 && sg.fieldPlay.landY <= 425 + 1e-6,
+    "infield_grounder landY out of [355, 425]: " + sg.fieldPlay.landY);
+  assert(Math.abs(sg.fieldPlay.runnerSpeed - D.fielding.runnerBaseSpeed) < 1e-6);
 
   const sl = createGame({ ballpark: "slug_city" });
   sl.half = "bottom";
   startFieldPlay(sl, "lineDrive");
-  assert(Math.abs(sl.fieldPlay.flightDur - 1.55) < 1e-6);
+  assert.strictEqual(sl.fieldPlay.playType, "linedrive");
+  assert.strictEqual(sl.fieldPlay.controlMode, "manual");
+  assert(sl.fieldPlay.tLand >= 1.05 - 1e-6 && sl.fieldPlay.tLand <= 1.50 + 1e-6,
+    "linedrive tLand out of [1.05, 1.50]: " + sl.fieldPlay.tLand);
+  assert(sl.fieldPlay.peakZ >= 48 - 1e-6 && sl.fieldPlay.peakZ <= 85 + 1e-6,
+    "linedrive peakZ out of [48, 85]: " + sl.fieldPlay.peakZ);
   assert(sl.fieldPlay.landY >= wallYAt(sl.fieldPlay.landX) + 18 - 1e-6);
 });
 
@@ -2009,6 +2019,375 @@ check("v0.7 MLB Pitch-to-Pitch Cadence: windupFrac, pitch speed, new-batter and 
   }
   assert.strictEqual(s.phase, "pitch", "expected next pitch after between-pitch delay");
   assert(betweenPitchIdleT >= 1.35, "between-pitch idleT must be >= 1.35s, got " + betweenPitchIdleT.toFixed(3));
+});
+
+/* --- v0.8.0 Mechanics & Simulation Tests (Notes 3, 5, 6, 7, 8) --- */
+
+check("v0.8 Note 3: CPU batter take/swing sync keeps taken balls & called strikes in stance while real swings animate", () => {
+  // 1. Taken ball: cpuDidSwing === false && cpuSwingT < 0 through flight AND result
+  const sBall = createGame();
+  sBall.half = "bottom";
+  sBall.phase = "pitchFlightCpu";
+  assert.strictEqual(sBall.cpuDidSwing, false);
+  assert.strictEqual(sBall.cpuSwingT, -1);
+  sBall.cpuPitch = {
+    type: D.pitch.types[0],
+    startX: -1.1, startY: 0.2, targetX: -1.25, targetY: 0.2,
+    finalX: -1.25, finalY: 0.2,
+    isStrike: false, accuracy: "good", errDist: 0.1,
+    mph: 95, spin: 18, t: 0, dur: D.pitching.flightDur,
+    willSwing: false, checkSwing: false, swingTriggerT: D.pitching.flightDur * 0.78,
+    cpuSwung: false, cpuSwingT: -1, beanIntent: false
+  };
+  let guard = 0;
+  while (sBall.phase === "pitchFlightCpu" && guard++ < 90) {
+    step(sBall, {}, DT);
+    assert.strictEqual(sBall.cpuDidSwing, false, "CPU must NOT swing during flight on taken ball");
+    assert(sBall.cpuSwingT < 0, "cpuSwingT must stay < 0 on taken ball");
+  }
+  assert.strictEqual(sBall.phase, "result");
+  assert.strictEqual(sBall.balls, 1);
+  assert.strictEqual(sBall.cpuDidSwing, false, "cpuDidSwing must remain false on taken ball result");
+  assert(sBall.cpuSwingT < 0, "cpuSwingT must remain < 0 on taken ball result");
+  assert.strictEqual(sBall.cpuCheckSwing, false);
+
+  // 2. Called strike (taken strike): cpuDidSwing === false && cpuSwingT < 0
+  const sCalled = createGame();
+  sCalled.half = "bottom";
+  sCalled.phase = "pitchFlightCpu";
+  sCalled.cpuPitch = {
+    type: D.pitch.types[0],
+    startX: 0.7, startY: -0.6, targetX: 0.85, targetY: -0.75,
+    finalX: 0.85, finalY: -0.75,
+    isStrike: true, accuracy: "dot", errDist: 0.05,
+    mph: 97, spin: 18, t: 0, dur: D.pitching.flightDur,
+    willSwing: false, checkSwing: false, swingTriggerT: D.pitching.flightDur * 0.78,
+    cpuSwung: false, cpuSwingT: -1, beanIntent: false
+  };
+  guard = 0;
+  while (sCalled.phase === "pitchFlightCpu" && guard++ < 90) {
+    step(sCalled, {}, DT);
+  }
+  assert.strictEqual(sCalled.phase, "result");
+  assert.strictEqual(sCalled.strikes, 1);
+  assert.strictEqual(sCalled.cpuDidSwing, false, "cpuDidSwing must stay false on called strike");
+  assert(sCalled.cpuSwingT < 0, "cpuSwingT must stay < 0 on called strike");
+
+  // 3. Real CPU swing: triggers at ~0.78*dur, sets cpuDidSwing=true, advances cpuSwingT smoothly
+  const sSwing = createGame();
+  sSwing.half = "bottom";
+  sSwing.phase = "pitchFlightCpu";
+  sSwing.cpuPitch = {
+    type: D.pitch.types[0],
+    startX: 0, startY: 0, targetX: 0, targetY: 0,
+    finalX: 0.1, finalY: 0.0,
+    isStrike: true, accuracy: "dot", errDist: 0.1,
+    mph: 96, spin: 18, t: 0, dur: D.pitching.flightDur,
+    willSwing: true, checkSwing: false, swingTriggerT: D.pitching.flightDur * 0.78,
+    cpuSwung: false, cpuSwingT: -1, beanIntent: false
+  };
+  let triggeredMidFlight = false;
+  guard = 0;
+  while (sSwing.phase === "pitchFlightCpu" && guard++ < 90) {
+    step(sSwing, {}, DT);
+    if (sSwing.phase === "pitchFlightCpu" && sSwing.cpuDidSwing) {
+      triggeredMidFlight = true;
+      assert(sSwing.cpuSwingT >= 0, "cpuSwingT must be >= 0 once swing triggers");
+    }
+  }
+  assert(triggeredMidFlight, "expected CPU swing to trigger during pitchFlightCpu at ~0.78*dur");
+  assert.strictEqual(sSwing.cpuDidSwing, true, "cpuDidSwing must remain true after swing resolves");
+  const prevT = sSwing.cpuSwingT;
+  assert(prevT >= 0, "cpuSwingT must be >= 0 after swing resolves");
+  step(sSwing, {}, DT);
+  assert(sSwing.cpuSwingT >= prevT, "stepAnimations must advance cpuSwingT monotonically");
+
+  // 4. Full pitchFight -> pitchFlightCpu pipeline populates pre-decided willSwing & swingTriggerT
+  const sPipe = createGame();
+  sPipe.half = "bottom";
+  sPipe.phase = "idle";
+  step(sPipe, {}, DT); // enters pitchSelect
+  assert.strictEqual(sPipe.phase, "pitchSelect");
+  step(sPipe, { pitchId: "fastball", aimX: 0, aimY: 0, swing: true }, DT);
+  assert.strictEqual(sPipe.phase, "pitchFight");
+  guard = 0;
+  while (sPipe.phase === "pitchFight" && guard++ < 120) step(sPipe, { aimX: 0, aimY: 0 }, DT);
+  assert.strictEqual(sPipe.phase, "pitchFlightCpu");
+  assert.strictEqual(typeof sPipe.cpuPitch.willSwing, "boolean");
+  assert.strictEqual(typeof sPipe.cpuPitch.checkSwing, "boolean");
+  assert(Math.abs(sPipe.cpuPitch.swingTriggerT - D.pitching.flightDur * 0.78) < 1e-6);
+});
+
+check("v0.8 Note 5: Live 3D moving ball physics in fieldPlay (continuous trajectory, bounce, trail & wall carom)", () => {
+  // 1. Fly ball starts at home plate (480, 500, >0), moves continuously without snapping, bounces & fills trail
+  const s = createGame({ ballpark: "slug_city" });
+  s.half = "bottom";
+  startFieldPlay(s, "flyball");
+  const fp = s.fieldPlay;
+  assert.strictEqual(fp.ballX, 480);
+  assert.strictEqual(fp.ballY, 500);
+  assert(fp.ballZ > 0, "expected positive launch z0");
+  assert.strictEqual(fp.bx, fp.ballX);
+  assert.strictEqual(fp.by, fp.ballY);
+  assert.strictEqual(fp.bz, fp.ballZ);
+  assert(fp.gravZ === 340, "expected gravZ=340");
+
+  // Keep fielder far away (steering away) so ball flies full arc and bounces naturally
+  let maxZSeen = fp.ballZ;
+  let prevX = fp.ballX;
+  let prevY = fp.ballY;
+  let continuousFrames = 0;
+  let bounced = false;
+  for (let i = 0; i < 180 && s.phase === "fieldPlay" && fp.stage === "chase"; i++) {
+    // Steer fielder to bottom-left corner far from ball so it drops untouched
+    step(s, { fieldMoveX: -1, fieldMoveY: 1 }, DT);
+    assert.strictEqual(fp.bx, fp.ballX, "bx must mirror ballX every tick");
+    assert.strictEqual(fp.by, fp.ballY, "by must mirror ballY every tick");
+    assert.strictEqual(fp.bz, fp.ballZ, "bz must mirror ballZ every tick");
+    if (fp.ballZ > maxZSeen) maxZSeen = fp.ballZ;
+    if (i === 0) {
+      // Frame 1 MUST NOT snap to landX/landY!
+      assert(Math.hypot(fp.ballX - fp.landX, fp.ballY - fp.landY) > 40,
+        "ball snapped statically to landX/landY on frame 1!");
+    }
+    const stepDelta = Math.hypot(fp.ballX - prevX, fp.ballY - prevY);
+    if (stepDelta > 0.1 && stepDelta < 25) continuousFrames++;
+    prevX = fp.ballX;
+    prevY = fp.ballY;
+    assert(Array.isArray(fp.trail) && fp.trail.length <= 8, "trail ring buffer must stay <= 8");
+    if (fp.hasBounced) {
+      bounced = true;
+      break;
+    }
+  }
+  assert(continuousFrames >= 60, "expected continuous frame-by-frame motion, got " + continuousFrames);
+  assert(maxZSeen >= 150, "expected real 3D parabolic apex >= 150, got " + maxZSeen);
+  assert(bounced, "expected missed flyball to bounce");
+  assert(fp.bounceCount >= 1, "expected bounceCount >= 1");
+  assert(fp.trail.length >= 4, "expected populated fp.trail");
+
+  // 2. Verify faceted outfield wall carom reflects vy > 0, emits wall_bounce, and auto-switches to closer OF
+  const sw = createGame({ ballpark: "slug_city" });
+  sw.half = "bottom";
+  sw.events = [];
+  startFieldPlay(sw, "linedrive");
+  const fpw = sw.fieldPlay;
+  // Place active fielder (LF) far from ball, and CF closer (>65px closer) but outside catchRadius (36px)
+  fpw.fielders.forEach((f) => { f.active = false; });
+  fpw.fielderIdx = 4; // LF
+  fpw.role = "LF";
+  fpw.fx = 180;
+  fpw.fy = 320;
+  fpw.fielders[4].x = 180; fpw.fielders[4].y = 320; fpw.fielders[4].active = true;
+  fpw.fielders[5].x = 480; fpw.fielders[5].y = 250; // CF: 70px away (> catchRadius 36, >>65px closer than LF!)
+  fpw.fielders[6].x = 760; fpw.fielders[6].y = 260;
+  fpw.ballX = 480;
+  fpw.ballY = wallYAt(480) + 12;
+  fpw.ballZ = 10;
+  fpw.vx = 20;
+  fpw.vy = -260;
+  fpw.vz = 0;
+  fpw.hasBounced = true;
+  fpw.bounced = true;
+  step(sw, { fieldMoveX: 0, fieldMoveY: 0 }, DT);
+  step(sw, { fieldMoveX: 0, fieldMoveY: 0 }, DT);
+  assert(fpw.vy > 0, "wall carom must reflect vy > 0, got " + fpw.vy);
+  assert(sw.events.some((e) => e.type === "wall_bounce"), "expected wall_bounce event on wall carom");
+  assert.strictEqual(fpw.role, "CF", "expected wall-carom auto-switch to closer outfielder CF");
+  assert(sw.events.some((e) => e.type === "fielder_switch" && e.role === "CF"), "expected fielder_switch event");
+});
+
+check("v0.8 Notes 6 & 7: Auto-infield grounder intercepts with zero manual movement and turns 2-throw Double Play", () => {
+  const s = createGame({ ballpark: "slug_city" });
+  s.half = "bottom";
+  s.outs[1] = 0;
+  s.bases[1] = [true, false, false]; // Runner on 1B for classic 6-4-3 / 4-6-3 / 5-4-3 DP!
+  s.events = [];
+  startFieldPlay(s, "infield_grounder");
+  const fp = s.fieldPlay;
+  assert.strictEqual(fp.playType, "infield_grounder");
+  assert.strictEqual(fp.controlMode, "auto_infield");
+  assert(["1B", "2B", "SS", "3B", "P"].includes(fp.role), "expected infielder active, got " + fp.role);
+  assert(Array.isArray(fp.fielders) && fp.fielders.length >= 7, "expected fp.fielders populated");
+  assert(Array.isArray(fp.liveRunners) && fp.liveRunners.length === 2, "expected 2 liveRunners (1B + batter)");
+  assert.strictEqual(fp.recommendedBase, 2, "expected DP recommendation to 2B");
+  assert.strictEqual(fp.recTag, "DP");
+
+  // Run chase with ZERO manual movement input — infielder must auto-intercept & scoop!
+  let guard = 0;
+  while (s.phase === "fieldPlay" && fp.stage === "chase" && guard++ < 150) {
+    step(s, {}, DT);
+  }
+  assert.strictEqual(fp.stage, "throw", "infielder must auto-scoop infield_grounder into throw stage");
+  assert(fp.fielded === true);
+  assert(s.msg.includes("AUTO-SCOOPED") && !/HOLD SPACE/i.test(s.msg),
+    "expected device-neutral AUTO-SCOOPED callout, got: " + s.msg);
+
+  // User picks 2B with quick throw!
+  step(s, { throwBase: 2, throwQuick: true }, DT);
+  assert.strictEqual(fp.stage, "throwFlight");
+  assert.strictEqual(fp.throwTargetBase, 2);
+
+  // During throwFlight to 2B, user queues 1B for the relay Double Play!
+  let queuedRelay = false;
+  guard = 0;
+  while (s.phase === "fieldPlay" && guard++ < 240) {
+    const inp = (fp.stage === "throwFlight" && fp.throwTargetBase === 2 && !queuedRelay)
+      ? (queuedRelay = true, { throwBase: 1 })
+      : {};
+    step(s, inp, DT);
+  }
+
+  assert.strictEqual(s.phase, "result");
+  assert.strictEqual(s.outs[1], 2, "expected 2 outs recorded on 2-throw Double Play, got " + s.outs[1]);
+  assert.deepStrictEqual(s.bases[1], [false, false, false], "expected bases cleared after DP");
+  assert.strictEqual(s.stats.doublePlays, 1, "expected stats.doublePlays incremented");
+  assert(s.events.some((e) => e.type === "double_play" && e.team === 0), "expected double_play event");
+  const throwsFired = s.events.filter((e) => e.type === "throw_release");
+  assert.strictEqual(throwsFired.length, 2, "expected 2 sequential throws (to 2B then relay to 1B), got " + throwsFired.length);
+  assert.strictEqual(throwsFired[0].targetBase, 2);
+  assert.strictEqual(throwsFired[1].targetBase, 1);
+
+  // Also verify 3rd-out force invalidation of runs!
+  const sf3 = createGame({ ballpark: "slug_city" });
+  sf3.half = "bottom";
+  sf3.outs[1] = 2;
+  sf3.score[1] = 0;
+  sf3.bases[1] = [false, false, true]; // Runner on 3B with 2 outs
+  startFieldPlay(sf3, "infield_grounder");
+  const fp3 = sf3.fieldPlay;
+  // Simulate 3B runner crossing home just before force out at 1B for out #3
+  const r3 = fp3.liveRunners.find((r) => !r.isBatter && r.startBase === 3);
+  const batR3 = fp3.liveRunners.find((r) => r.isBatter);
+  r3.curBase = 4.0;
+  r3.scored = true;
+  batR3.curBase = 0.65;
+  fp3.stage = "throwFlight";
+  fp3.throwTargetBase = 1;
+  fp3.throwQuality = "good";
+  fp3.throwT = fp3.throwDur - 0.005;
+  step(sf3, {}, DT);
+  assert.strictEqual(sf3.outs[1], 3, "expected 3rd out at 1B");
+  assert.strictEqual(sf3.score[1], 0, "3rd-out force at 1B MUST invalidate run scored from 3B");
+  assert.strictEqual(sf3.phase, "halfEnd");
+});
+
+check("v0.8 Note 8A: Manual flyball & linedrive steering via fieldMoveX/fieldMoveY + dive catches ball in air", () => {
+  // Part A: Flyball manual steering + diving catch
+  const s = createGame({ ballpark: "slug_city" });
+  s.half = "bottom";
+  s.outs[1] = 0;
+  s.events = [];
+  startFieldPlay(s, "flyball");
+  const fp = s.fieldPlay;
+  assert.strictEqual(fp.playType, "flyball");
+  assert.strictEqual(fp.controlMode, "manual");
+
+  // Verify explicit zero velocity keeps fielder stationary (no unwanted auto-drift)
+  const startFx = fp.fx;
+  const startFy = fp.fy;
+  step(s, { fieldMoveX: 0, fieldMoveY: 0 }, DT);
+  assert.strictEqual(fp.fx, startFx, "explicit fieldMoveX:0 must keep fielder stationary");
+  assert.strictEqual(fp.fy, startFy, "explicit fieldMoveY:0 must keep fielder stationary");
+
+  // Steer toward landing spot until ~48px away, then dive right in the catch window!
+  let dove = false;
+  let guard = 0;
+  while (s.phase === "fieldPlay" && guard++ < 220) {
+    const dx = fp.landX - fp.fx;
+    const dy = fp.landY - fp.fy;
+    const d = Math.hypot(dx, dy);
+    const inWindow = fp.t >= fp.tLand * 0.87;
+    if (inWindow && d <= D.fielding.diveRadius - 8 && !dove) {
+      dove = true;
+      step(s, { fieldMoveX: 0, fieldMoveY: 0, dive: true }, DT);
+    } else if (d > 46) {
+      step(s, { fieldMoveX: dx / d, fieldMoveY: dy / d }, DT);
+    } else {
+      // Hold at ~44px away (outside catchRadius 36, inside diveRadius 72) until catch window to test dive!
+      step(s, { fieldMoveX: 0, fieldMoveY: 0 }, DT);
+    }
+  }
+  assert(dove, "expected dive to trigger during flyball catch window");
+  assert.strictEqual(s.phase, "result");
+  assert.strictEqual(s.outs[1], 1, "expected diving flyball catch to record 1 out");
+  assert.strictEqual(s.stats.divingCatches, 1);
+  assert(s.events.some((e) => e.type === "dive"), "expected dive event");
+  assert(s.events.some((e) => e.type === "field_result" && e.outcome === "out" && e.diving === true));
+
+  // Part B: Linedrive manual steering catch in air
+  const sl = createGame({ ballpark: "slug_city" });
+  sl.half = "bottom";
+  sl.outs[1] = 0;
+  startFieldPlay(sl, "linedrive");
+  const fpl = sl.fieldPlay;
+  assert.strictEqual(fpl.playType, "linedrive");
+  assert.strictEqual(fpl.controlMode, "manual");
+  // Place fielder within reasonable sprint distance and steer directly under linedrive
+  fpl.fx = clampPos(fpl.landX + 75, 110, 850);
+  fpl.fy = clampPos(fpl.landY + 35, wallYAt(fpl.fx) + 12, 420);
+  guard = 0;
+  while (sl.phase === "fieldPlay" && guard++ < 150) {
+    const dx = fpl.landX - fpl.fx;
+    const dy = fpl.landY - fpl.fy;
+    const d = Math.hypot(dx, dy);
+    const inp = d > 6 ? { fieldMoveX: dx / d, fieldMoveY: dy / d } : { fieldMoveX: 0, fieldMoveY: 0 };
+    step(sl, inp, DT);
+  }
+  assert.strictEqual(sl.phase, "result");
+  assert.strictEqual(sl.outs[1], 1, "expected manual linedrive catch to record 1 out");
+
+  function clampPos(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+});
+
+check("v0.8 Note 8B: Manual outfield_grounder activates OF, user steers to scoop in grass and throws to chosen base", () => {
+  const s = createGame({ ballpark: "slug_city" });
+  s.half = "bottom";
+  s.outs[1] = 0;
+  s.bases[1] = [true, false, false]; // Runner on 1B advancing to 2B
+  s.events = [];
+  startFieldPlay(s, "outfield_grounder");
+  const fp = s.fieldPlay;
+  assert.strictEqual(fp.playType, "outfield_grounder");
+  assert.strictEqual(fp.controlMode, "manual_outfield");
+  assert(["LF", "CF", "RF"].includes(fp.role), "outfield_grounder MUST activate LF/CF/RF, got " + fp.role);
+  assert(fp.landY >= 200 && fp.landY <= 275, "expected outfield_grounder target in OF grass [200..275], got " + fp.landY);
+
+  // User steers active outfielder via fieldMoveX/fieldMoveY to cut off rolling ball in OF grass
+  let guard = 0;
+  let sawBallInGrass = false;
+  while (s.phase === "fieldPlay" && fp.stage === "chase" && guard++ < 240) {
+    if (fp.ballY <= 285 && fp.hasBounced) sawBallInGrass = true;
+    const tx = fp.ballY <= 285 ? fp.ballX : fp.landX;
+    const ty = fp.ballY <= 285 ? fp.ballY : fp.landY;
+    const dx = tx - fp.fx;
+    const dy = ty - fp.fy;
+    const d = Math.hypot(dx, dy);
+    const inp = d > 4 ? { fieldMoveX: dx / d, fieldMoveY: dy / d } : { fieldMoveX: 0, fieldMoveY: 0 };
+    step(s, inp, DT);
+  }
+  assert.strictEqual(fp.stage, "throw", "expected outfielder to scoop rolling outfield_grounder");
+  assert(sawBallInGrass && fp.fy <= 290, "expected ball scooped in outfield grass, fy=" + fp.fy);
+  assert(!/HOLD SPACE/i.test(s.msg), "expected device-neutral pickup callout, got: " + s.msg);
+
+  // Throw to 2B to challenge runner from 1B -> resolves real liveRunners out/safe state cleanly
+  step(s, { throwBase: 2, throwQuick: true }, DT);
+  assert.strictEqual(fp.stage, "throwFlight");
+  assert.strictEqual(fp.throwTargetBase, 2);
+
+  guard = 0;
+  while (s.phase === "fieldPlay" && guard++ < 120) {
+    step(s, {}, DT);
+  }
+  assert.strictEqual(s.phase, "result");
+  const fr = s.events.find((e) => e.type === "field_result");
+  assert(fr && (fr.outcome === "out" || fr.outcome === "hit"),
+    "expected real out/hit resolution from liveRunners, got " + JSON.stringify(fr));
+  if (fr.outcome === "out") {
+    assert.strictEqual(s.outs[1], 1);
+  } else {
+    assert.strictEqual(s.bases[1][0], true, "batter must occupy 1B on safe outfield_grounder single");
+  }
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -37,7 +37,7 @@
    * pull-back to the outfield during fieldPlay). Respects prefers-reduced-motion.
    */
   function setCamera(zoom, focusX, focusY, rate) {
-    camFollow.targetZoom = clamp(zoom !== undefined ? zoom : 1, 0.72, 1.65);
+    camFollow.targetZoom = clamp(zoom !== undefined ? zoom : 1, 0.72, 2.60);
     camFollow.targetX = focusX !== undefined ? focusX : 480;
     camFollow.targetY = focusY !== undefined ? focusY : 300;
     camFollow.rate = rate !== undefined ? Math.max(0.5, rate) : 10;
@@ -135,7 +135,7 @@
     // Step smooth camera follow / snap-zoom
     if (view.calm) {
       // Under prefers-reduced-motion, snap cleanly without sweeping motion
-      camFollow.zoom = lerp(1, camFollow.targetZoom, 0.75);
+      camFollow.zoom = camFollow.targetZoom;
       camFollow.focusX = camFollow.targetX;
       camFollow.focusY = camFollow.targetY;
     } else {

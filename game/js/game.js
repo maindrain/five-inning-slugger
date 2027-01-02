@@ -73,6 +73,9 @@
   let pendingSteal = false;
   let pendingPitchId = null;
   let pendingThrowBase = null;
+  let pendingThrowQuick = null;
+  let pendingThrowRelease = null;
+  let pendingDive = false;
   let pendingBean = false;
   let pendingSkip = false;
   let pendingPunchL = false;
@@ -83,10 +86,86 @@
   let spaceHeld = false;
   let fHeld = false;
   let mouseHeld = false;
+  let lastFieldPlayRef = null;
+  let throwStageTime = 0;
+
+  // Unified single-action base-throw press tracker (keyboard 1-4/WASD/Space & mouse bag/widget clicks)
+  const kbThrow = { base: 0, code: null, downAt: 0, charging: false };
+  const ptrThrow = { base: 0, downAt: 0, charging: false };
+
   let lastWheelSlice = -1;
   let prevPadCount = 0;
   let inputToast = null;
   let suppressBarreled = false;
+
+  const WORLD_BASES = [
+    { base: 1, x: 668, y: 396 },
+    { base: 2, x: 480, y: 304 },
+    { base: 3, x: 292, y: 396 },
+    { base: 4, x: 480, y: 500 }
+  ];
+
+  function hitWorldBaseBag(worldX, worldY) {
+    if (worldX === undefined || worldY === undefined) return 0;
+    let best = 0, bestD = 44;
+    for (let i = 0; i < WORLD_BASES.length; i++) {
+      const b = WORLD_BASES[i];
+      const d = Math.hypot(worldX - b.x, worldY - b.y);
+      if (d <= bestD) { bestD = d; best = b.base; }
+    }
+    return best;
+  }
+
+  function startPtrBasePress(baseNum) {
+    if (!baseNum || baseNum < 1 || baseNum > 4) return;
+    ptrThrow.base = baseNum;
+    ptrThrow.downAt = performance.now();
+    ptrThrow.charging = false;
+    selectThrowBase(baseNum);
+  }
+
+  function endPtrBasePress() {
+    if (!ptrThrow.base) return;
+    const b = ptrThrow.base;
+    const heldMs = performance.now() - ptrThrow.downAt;
+    const wasCharging = ptrThrow.charging;
+    ptrThrow.base = 0;
+    ptrThrow.downAt = 0;
+    ptrThrow.charging = false;
+    pendingThrowBase = b;
+    if (wasCharging || heldMs >= 160) {
+      pendingThrowRelease = b;
+    } else {
+      pendingThrowQuick = b;
+    }
+  }
+
+  function startKbBasePress(baseNum, code) {
+    if (!baseNum || baseNum < 1 || baseNum > 4) return;
+    kbThrow.base = baseNum;
+    kbThrow.code = code;
+    kbThrow.downAt = performance.now();
+    kbThrow.charging = false;
+    selectThrowBase(baseNum);
+  }
+
+  function endKbBasePress(code) {
+    if (!kbThrow.base) return;
+    if (code && kbThrow.code && code !== kbThrow.code) return;
+    const b = kbThrow.base;
+    const heldMs = performance.now() - kbThrow.downAt;
+    const wasCharging = kbThrow.charging;
+    kbThrow.base = 0;
+    kbThrow.code = null;
+    kbThrow.downAt = 0;
+    kbThrow.charging = false;
+    pendingThrowBase = b;
+    if (wasCharging || heldMs >= 160) {
+      pendingThrowRelease = b;
+    } else {
+      pendingThrowQuick = b;
+    }
+  }
 
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
@@ -130,6 +209,9 @@
     pendingSteal = false;
     pendingPitchId = null;
     pendingThrowBase = null;
+    pendingThrowQuick = null;
+    pendingThrowRelease = null;
+    pendingDive = false;
     pendingBean = false;
     pendingSkip = false;
     pendingPunchL = false;
@@ -138,6 +220,8 @@
     pendingP2Swing = false;
     pendingP2PitchId = null;
     brawlBtnDuckT = 0;
+    kbThrow.base = 0; kbThrow.code = null; kbThrow.downAt = 0; kbThrow.charging = false;
+    ptrThrow.base = 0; ptrThrow.downAt = 0; ptrThrow.charging = false;
   }
 
   function startMatch(opts) {
@@ -612,7 +696,7 @@
     canvas.classList.toggle("hover-btn", Boolean(hoverBtn));
   }
 
-  function updatePointerCoords(clientX, clientY) {
+  function updatePointerCoords(clientX, clientY, fromMouseMove) {
     const pt = GF_RENDER.toStage(clientX, clientY);
     hoverBtn = GF_RENDER.hitButton(pt.x, pt.y);
     if (screen === "playing" && state.status === "playing" && !paused) {
@@ -623,7 +707,10 @@
       fieldX = clamp(pt.worldX !== undefined ? pt.worldX : pt.x, -40, 1000);
       fieldY = clamp(pt.worldY !== undefined ? pt.worldY : pt.y, 145, 560);
       hasMouseAim = true;
-      hasMouseField = true;
+      // Only enable mouse field steering if the user actively moves/drags pointer during fieldPlay
+      if (fromMouseMove && state.phase === "fieldPlay") {
+        hasMouseField = true;
+      }
     }
     updateCursor();
     return pt;
@@ -631,14 +718,18 @@
 
   // ---------- Pointer / Mouse Input ----------
   canvas.addEventListener("mousemove", (e) => {
-    updatePointerCoords(e.clientX, e.clientY);
+    updatePointerCoords(e.clientX, e.clientY, true);
   });
 
   canvas.addEventListener("mousedown", (e) => {
     SFX.unlock();
-    const pt = updatePointerCoords(e.clientX, e.clientY);
+    const pt = updatePointerCoords(e.clientX, e.clientY, false);
     const btn = GF_RENDER.hitButton(pt.x, pt.y);
     if (btn && e.button === 0) {
+      if (btn.indexOf("throw_") === 0 && state.phase === "fieldPlay") {
+        startPtrBasePress(Number(btn.slice("throw_".length)));
+        return;
+      }
       handleButton(btn);
       return;
     }
@@ -658,6 +749,22 @@
         else if (e.button === 2) pendingPunchR = true;
         return;
       }
+      if (state.phase === "fieldPlay" && e.button === 0) {
+        const bagBase = hitWorldBaseBag(pt.worldX, pt.worldY);
+        if (bagBase) {
+          startPtrBasePress(bagBase);
+          return;
+        }
+        if (state.fieldPlay && state.fieldPlay.stage === "chase") {
+          pendingDive = true;
+          pendingSwing = true;
+        } else if (state.fieldPlay && state.fieldPlay.stage === "throw") {
+          const defBase = state.fieldPlay.queuedBase || state.fieldPlay.throwTargetBase || state.fieldPlay.recommendedBase || 1;
+          startPtrBasePress(defBase);
+        }
+        mouseHeld = true;
+        return;
+      }
       if (e.button === 0) {
         mouseHeld = true;
         triggerAction(e.shiftKey ? "power" : swingMode);
@@ -668,22 +775,32 @@
   });
 
   window.addEventListener("mouseup", (e) => {
-    if (e.button === 0) mouseHeld = false;
+    if (e.button === 0) {
+      mouseHeld = false;
+      endPtrBasePress();
+    }
   });
 
   canvas.addEventListener("contextmenu", (e) => {
     e.preventDefault();
   });
 
-  // Direct canvas touch support (menus, buttons, direct aim-drag, and tap-to-swing when virtual HUD is off)
+  // Direct canvas touch support (menus, buttons, world base-bag taps, direct aim-drag, and tap-to-swing when virtual HUD is off)
   canvas.addEventListener("touchstart", (e) => {
     if (!e.touches || !e.touches.length) return;
     e.preventDefault();
     SFX.unlock();
     const t0 = e.touches[0];
-    const pt = updatePointerCoords(t0.clientX, t0.clientY);
+    const pt = updatePointerCoords(t0.clientX, t0.clientY, false);
     const btn = GF_RENDER.hitButton(pt.x, pt.y);
-    if (btn) { handleButton(btn); return; }
+    if (btn) {
+      if (btn.indexOf("throw_") === 0 && state.phase === "fieldPlay") {
+        startPtrBasePress(Number(btn.slice("throw_".length)));
+        return;
+      }
+      handleButton(btn);
+      return;
+    }
     if (paused) return;
     if (screen === "customizer" || screen === "setup" || screen === "league") return;
     if (screen === "title") { openSetup(); return; }
@@ -691,6 +808,14 @@
       if (state.phase === "handoff" || state.phase === "intro") {
         pendingConfirmHandoff = true;
         return;
+      }
+      // Direct world-space base bag tap during fieldPlay (works with OR without virtual touch HUD!)
+      if (state.phase === "fieldPlay") {
+        const bagBase = hitWorldBaseBag(pt.worldX, pt.worldY);
+        if (bagBase) {
+          startPtrBasePress(bagBase);
+          return;
+        }
       }
       // When virtual touch controls are enabled, tapping the canvas aims smoothly
       // without misfiring swings (the right-thumb arcade pad handles swing/lock/dive/throw).
@@ -705,11 +830,12 @@
     if (!e.touches || !e.touches.length) return;
     e.preventDefault();
     const t0 = e.touches[0];
-    updatePointerCoords(t0.clientX, t0.clientY);
+    updatePointerCoords(t0.clientX, t0.clientY, true);
   }, { passive: false });
 
   canvas.addEventListener("touchend", () => {
     mouseHeld = false;
+    endPtrBasePress();
   });
 
   window.addEventListener("blur", () => {
@@ -717,6 +843,8 @@
     fHeld = false;
     mouseHeld = false;
     p2HoldKey = false;
+    kbThrow.base = 0; kbThrow.code = null; kbThrow.downAt = 0; kbThrow.charging = false;
+    ptrThrow.base = 0; ptrThrow.downAt = 0; ptrThrow.charging = false;
     keysDown = Object.create(null);
   });
 
@@ -831,7 +959,7 @@
       return;
     }
 
-    // Number keys 1-5: Select pitch in pitchSelect OR target throw base (1-4) in fieldPlay
+    // Number keys 1-5: Select pitch in pitchSelect OR target throw base (1-4) in fieldPlay (supports quick-tap & hold-release!)
     if (k >= "1" && k <= "5") {
       const idx = Number(k) - 1;
       if (state.phase === "pitchSelect") {
@@ -839,8 +967,25 @@
         return;
       }
       if (state.phase === "fieldPlay" && idx < 4) {
-        selectThrowBase(idx + 1);
+        startKbBasePress(idx + 1, e.code);
         return;
+      }
+    }
+
+    // Post-pickup (0.12s guard, !e.repeat) WASD / Arrows base-throw in fieldPlay ("throw" / "throwFlight")
+    if (state.phase === "fieldPlay" && state.fieldPlay) {
+      const stg = state.fieldPlay.stage;
+      if ((stg === "throw" && throwStageTime >= 0.12) || stg === "throwFlight") {
+        let dirBase = 0;
+        if (e.code === "KeyD" || e.code === "ArrowRight") dirBase = 1;
+        else if (e.code === "KeyW" || e.code === "ArrowUp") dirBase = 2;
+        else if (e.code === "KeyA" || e.code === "ArrowLeft") dirBase = 3;
+        else if (e.code === "KeyS" || e.code === "ArrowDown") dirBase = 4;
+        if (dirBase) {
+          e.preventDefault();
+          startKbBasePress(dirBase, e.code);
+          return;
+        }
       }
     }
 
@@ -850,8 +995,8 @@
       return;
     }
 
-    // S: Arm steal when runner can steal
-    if ((k === "s" || k === "S") && canPlayerSteal() && !state.stealArmed && !state.stealActive) {
+    // S: Arm steal when runner can steal (not during fieldPlay)
+    if ((k === "s" || k === "S") && state.phase !== "fieldPlay" && canPlayerSteal() && !state.stealArmed && !state.stealActive) {
       armSteal();
       return;
     }
@@ -859,6 +1004,16 @@
     if (k === " ") {
       e.preventDefault();
       spaceHeld = true;
+      if (state.phase === "fieldPlay" && state.fieldPlay) {
+        if (state.fieldPlay.stage === "chase") {
+          pendingDive = true;
+          pendingSwing = true;
+        } else if (state.fieldPlay.stage === "throw") {
+          const defBase = state.fieldPlay.queuedBase || state.fieldPlay.throwTargetBase || state.fieldPlay.recommendedBase || 1;
+          startKbBasePress(defBase, e.code);
+        }
+        return;
+      }
       triggerAction(e.shiftKey ? "power" : swingMode);
     }
   });
@@ -868,6 +1023,9 @@
     if (e.key === " ") spaceHeld = false;
     if (e.key === "f" || e.key === "F") fHeld = false;
     if (e.code === "Enter" || e.code === "Numpad0" || e.code === "Slash") p2HoldKey = false;
+    if (kbThrow.base && kbThrow.code === e.code) {
+      endKbBasePress(e.code);
+    }
   });
 
   // ---------- Event Bridge: Sim Events -> SFX, VFX, Haptics, Heckles, Stats, League ----------
@@ -1027,6 +1185,15 @@
           FX.shake(7, 0.24);
           FX.flash("#ff5252", 0.18, 0.25);
         }
+      } else if (ev.type === "field_start") {
+        hasMouseField = false;
+        throwStageTime = 0;
+        kbThrow.base = 0; kbThrow.code = null; kbThrow.downAt = 0; kbThrow.charging = false;
+        ptrThrow.base = 0; ptrThrow.downAt = 0; ptrThrow.charging = false;
+        if (state.fieldPlay) {
+          fieldX = state.fieldPlay.fx !== undefined ? state.fieldPlay.fx : 480;
+          fieldY = state.fieldPlay.fy !== undefined ? state.fieldPlay.fy : 300;
+        }
       } else if (ev.type === "pitch_start" || ev.type === "play_ball") {
         suppressBarreled = false;
       } else if (ev.type === "heckle") {
@@ -1047,10 +1214,8 @@
     if (keysDown.ArrowDown || keysDown.KeyS) dy += 1;
     if (dx || dy) {
       if (state.phase === "fieldPlay") {
-        const spd = 280;
-        fieldX = clamp(fieldX + dx * spd * dt, -40, 1000);
-        fieldY = clamp(fieldY + dy * spd * dt, 160, 560);
-        hasMouseField = true;
+        // Direct velocity steering is emitted via input.fieldMoveX/fieldMoveY during chase;
+        // do NOT set hasMouseField here so mouse never hijacks keyboard/joystick!
       } else if (state.phase === "pitchSelect" || state.phase === "pitchFight") {
         const spd = 2.6;
         aimX = clamp(aimX + dx * spd * dt, -1.35, 1.35);
@@ -1145,22 +1310,51 @@
       stepKeyboardAim(dt);
     }
 
-    // Sync contextual touch overlay & poll Gamepad + Touch controls
+    // Track fieldPlay lifecycle & throw-stage 0.12s WASD pickup guard
+    const activeFp = (state.phase === "fieldPlay" && state.fieldPlay) ? state.fieldPlay : null;
+    if (activeFp !== lastFieldPlayRef) {
+      lastFieldPlayRef = activeFp;
+      hasMouseField = false;
+      throwStageTime = 0;
+      if (activeFp) {
+        fieldX = activeFp.fx !== undefined ? activeFp.fx : 480;
+        fieldY = activeFp.fy !== undefined ? activeFp.fy : 300;
+      }
+    }
+    if (!paused && activeFp && activeFp.stage === "throw") {
+      throwStageTime += dt;
+    } else {
+      throwStageTime = 0;
+    }
+
+    // Sync contextual touch overlay (including fieldingMeta) & poll Gamepad + Touch controls
     const ctxName = currentInputContext();
-    INPUT.setContext(ctxName, {
+    const fieldingMeta = activeFp ? {
+      stage: activeFp.stage || "chase",
+      controlMode: activeFp.controlMode || (activeFp.playType === "infield_grounder" ? "auto_infield" : "manual"),
+      recommendedBase: activeFp.recommendedBase || activeFp.throwTargetBase || 1,
+      recTag: activeFp.recTag || (activeFp.doublePlayPossible ? "DP" : (activeFp.sacFlyPossible ? "TAG" : "")),
+      queuedBase: activeFp.queuedBase || activeFp.throwTargetBase || 0,
+      threatBases: Array.isArray(activeFp.threatBases) ? activeFp.threatBases : [],
+      throwMeter: activeFp.throwCharge || 0,
+      throwCharging: Boolean(activeFp.throwCharging || (activeFp.stage === "throw" && (activeFp.throwCharge || 0) > 0.01))
+    } : {};
+
+    INPUT.setContext(ctxName, Object.assign({
       swingMode,
       selectedPitch: state.selectedPitch,
-      stage: state.fieldPlay ? state.fieldPlay.stage : null,
+      stage: activeFp ? activeFp.stage : (state.phase === "dugoutGame" && state.dugoutGame ? state.dugoutGame.kind : state.phase),
       showSteal: canPlayerSteal()
-    });
+    }, fieldingMeta));
+
     const gp = INPUT.poll(dt, {
       context: ctxName,
       phase: state.phase,
-      stage: state.fieldPlay ? state.fieldPlay.stage : null,
+      stage: activeFp ? activeFp.stage : null,
       swingMode,
       selectedPitch: state.selectedPitch,
-      fielderX: state.fieldPlay ? state.fieldPlay.fx : fieldX,
-      fielderY: state.fieldPlay ? state.fieldPlay.fy : fieldY,
+      fielderX: activeFp ? activeFp.fx : fieldX,
+      fielderY: activeFp ? activeFp.fy : fieldY,
       pitchTargetX: aimX,
       pitchTargetY: aimY
     });
@@ -1226,11 +1420,41 @@
           aimY = clamp(p1g.aimY, -1.35, 1.35);
           hasMouseAim = true;
         }
-        if (p1g.fieldActive) {
-          fieldX = clamp(p1g.fieldX, -40, 1000);
-          fieldY = clamp(p1g.fieldY, 145, 560);
-          hasMouseField = true;
+
+        // Compute normalized direct velocity fieldMoveX/Y (gamepad/touch stick OR keyboard WASD/Arrows during chase)
+        let fieldMoveX = p1g.fieldMoveX || 0;
+        let fieldMoveY = p1g.fieldMoveY || 0;
+        if (activeFp && activeFp.stage === "chase" && Math.hypot(fieldMoveX, fieldMoveY) < 0.05) {
+          let kfx = (keysDown.ArrowRight || keysDown.KeyD ? 1 : 0) - (keysDown.ArrowLeft || keysDown.KeyA ? 1 : 0);
+          let kfy = (keysDown.ArrowDown || keysDown.KeyS ? 1 : 0) - (keysDown.ArrowUp || keysDown.KeyW ? 1 : 0);
+          const kmag = Math.hypot(kfx, kfy);
+          if (kmag > 0) {
+            fieldMoveX = kfx / kmag;
+            fieldMoveY = kfy / kmag;
+          }
         }
+        const hasDirectFieldMove = Math.hypot(fieldMoveX, fieldMoveY) >= 0.05;
+        if (hasDirectFieldMove) {
+          hasMouseField = false;
+        }
+
+        // Evaluate hold-to-charge (>= 160ms) for keyboard & pointer base-throw holds during stage === "throw"
+        let activeThrowHold = p1g.throwHold || null;
+        if (activeFp && activeFp.stage === "throw") {
+          const nowMs = performance.now();
+          if (kbThrow.base && (nowMs - kbThrow.downAt) >= 160) {
+            kbThrow.charging = true;
+            activeThrowHold = kbThrow.base;
+          }
+          if (ptrThrow.base && (nowMs - ptrThrow.downAt) >= 160) {
+            ptrThrow.charging = true;
+            activeThrowHold = ptrThrow.base;
+          }
+        }
+
+        const resolvedThrowBase = pendingThrowBase || p1g.throwBase || activeThrowHold || pendingThrowQuick || p1g.throwQuick || pendingThrowRelease || p1g.throwRelease || null;
+        const resolvedThrowQuick = pendingThrowQuick || p1g.throwQuick || null;
+        const resolvedThrowRelease = pendingThrowRelease || p1g.throwRelease || null;
 
         const kbMoveX = (keysDown.KeyD || keysDown.ArrowRight ? 1 : 0) - (keysDown.KeyA || keysDown.ArrowLeft ? 1 : 0);
         const moveX = Math.abs(p1g.moveX || 0) > 0.15 ? p1g.moveX : kbMoveX;
@@ -1241,11 +1465,14 @@
 
         const input = {
           swing: Boolean(pendingSwing || p1g.swing || p1g.dugoutAction),
-          hold: Boolean(spaceHeld || fHeld || mouseHeld || p1g.swingHeld || p1g.hold),
+          hold: Boolean(spaceHeld || fHeld || mouseHeld || p1g.swingHeld || p1g.hold || activeThrowHold),
           swingType: pendingSwingType || swingMode,
           pciX,
           pciY,
           pitchFilter: state.mode === "bp" ? bpPitchFilter : "all",
+          fieldMoveX,
+          fieldMoveY,
+          dive: Boolean(pendingDive || p1g.dive),
           moveX,
           duck,
           punchL: Boolean(pendingPunchL || p1g.punchL),
@@ -1256,13 +1483,17 @@
           input.aimX = aimX;
           input.aimY = aimY;
         }
-        if (hasMouseField) {
+        // Only pass pointer fieldX/fieldY if user moved mouse after fieldPlay started AND no stick/keyboard velocity input
+        if (hasMouseField && !hasDirectFieldMove) {
           input.fieldX = fieldX;
           input.fieldY = fieldY;
         }
         if (pendingSteal || p1g.steal) input.steal = true;
         if (pendingPitchId) input.pitchId = pendingPitchId;
-        if (pendingThrowBase !== null) input.throwBase = pendingThrowBase;
+        if (resolvedThrowBase !== null) input.throwBase = resolvedThrowBase;
+        if (resolvedThrowQuick !== null) input.throwQuick = resolvedThrowQuick;
+        if (activeThrowHold !== null) input.throwHold = activeThrowHold;
+        if (resolvedThrowRelease !== null) input.throwRelease = resolvedThrowRelease;
         if (pendingBean || p1g.bean) input.bean = true;
         if (pendingSkip || p1g.dugoutSkip) input.skip = true;
 
@@ -1281,7 +1512,7 @@
           }
           input.p2 = {
             swing: Boolean(pendingP2Swing || p2g.swing || p2g.dugoutAction),
-            hold: Boolean(p2HoldKey || p2g.swingHeld || p2g.hold),
+            hold: Boolean(p2HoldKey || p2g.swingHeld || p2g.hold || p2g.throwHold),
             swingType: p2g.bunt ? "bunt" : p2SwingMode,
             pciX: p2AimX,
             pciY: p2AimY,
@@ -1289,6 +1520,13 @@
             aimY: p2AimY,
             fieldX: p2FieldX,
             fieldY: p2FieldY,
+            fieldMoveX: p2g.fieldMoveX || 0,
+            fieldMoveY: p2g.fieldMoveY || 0,
+            dive: Boolean(p2g.dive),
+            throwBase: p2g.throwBase || null,
+            throwQuick: p2g.throwQuick || null,
+            throwHold: p2g.throwHold || null,
+            throwRelease: p2g.throwRelease || null,
             steal: Boolean(p2g.steal),
             pitchId: pendingP2PitchId || p2g.pitchId || null,
             moveX: p2g.moveX || 0,
@@ -1304,6 +1542,9 @@
         pendingSteal = false;
         pendingPitchId = null;
         pendingThrowBase = null;
+        pendingThrowQuick = null;
+        pendingThrowRelease = null;
+        pendingDive = false;
         pendingBean = false;
         pendingSkip = false;
         pendingPunchL = false;
