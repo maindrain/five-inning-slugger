@@ -24,22 +24,24 @@
     colorId: "royal",
     batStyle: "ash",
     lineup: [
-      { id: 0, name: "Ricky Rockets",    pos: "CF", num: "1",  contact: 82, power: 68, eye: 80, speed: 94, skin: 2, facialHair: "none",     eyewear: "shades",   stance: "crouched" },
-      { id: 1, name: "Slick Rick",       pos: "SS", num: "7",  contact: 86, power: 72, eye: 82, speed: 84, skin: 1, facialHair: "mustache", eyewear: "none",     stance: "balanced" },
-      { id: 2, name: "Dingus Dingerson", pos: "1B", num: "99", contact: 84, power: 94, eye: 78, speed: 58, skin: 0, facialHair: "goatee",   eyewear: "shades",   stance: "open" },
-      { id: 3, name: "Babe Blitz",       pos: "DH", num: "44", contact: 76, power: 95, eye: 74, speed: 52, skin: 3, facialHair: "beard",    eyewear: "eyeblack", stance: "closed" },
-      { id: 4, name: "Duke Diamond",     pos: "RF", num: "27", contact: 80, power: 84, eye: 76, speed: 78, skin: 4, facialHair: "goatee",   eyewear: "eyeblack", stance: "balanced" },
-      { id: 5, name: "Clutch Carter",    pos: "3B", num: "15", contact: 78, power: 82, eye: 80, speed: 68, skin: 1, facialHair: "none",     eyewear: "none",     stance: "open" },
-      { id: 6, name: "Jett Jackson",     pos: "LF", num: "21", contact: 77, power: 74, eye: 75, speed: 88, skin: 5, facialHair: "mustache", eyewear: "shades",   stance: "crouched" },
-      { id: 7, name: "Gordy Glove",      pos: "C",  num: "12", contact: 74, power: 76, eye: 84, speed: 54, skin: 2, facialHair: "beard",    eyewear: "none",     stance: "balanced" },
-      { id: 8, name: "Ziggy Zoom",       pos: "2B", num: "4",  contact: 81, power: 62, eye: 80, speed: 92, skin: 0, facialHair: "none",     eyewear: "eyeblack", stance: "crouched" }
+      { id: 0, name: "Ricky Rockets", pos: "CF", num: "1",  contact: 82, power: 68, eye: 80, speed: 94, skin: 4, hairStyle: "fade",      facialHair: "none",     eyewear: "cyan_shades",   jewelry: "gold_chain",  stance: "crouched", portrait: "b0" },
+      { id: 1, name: "Mateo Vega",    pos: "SS", num: "7",  contact: 86, power: 72, eye: 82, speed: 84, skin: 2, hairStyle: "flow",      facialHair: "goatee",   eyewear: "amber_glasses", jewelry: "studs_chain", stance: "balanced", portrait: "b1" },
+      { id: 2, name: "Marcus Vance",  pos: "1B", num: "99", contact: 84, power: 94, eye: 78, speed: 58, skin: 5, hairStyle: "dreads",    facialHair: "beard",    eyewear: "aviators",      jewelry: "gold_chain",  stance: "open",     portrait: "b2" },
+      { id: 3, name: "Dante Cruz",    pos: "DH", num: "44", contact: 76, power: 95, eye: 74, speed: 52, skin: 1, hairStyle: "pompadour", facialHair: "mustache", eyewear: "eyeblack",      jewelry: "rope_chain",  stance: "closed",   portrait: "b3" },
+      { id: 4, name: "Kenji Sato",    pos: "RF", num: "27", contact: 84, power: 82, eye: 82, speed: 78, skin: 1, hairStyle: "spiky",     facialHair: "none",     eyewear: "round_shades",  jewelry: "iced_chain",  stance: "balanced", portrait: "b4" },
+      { id: 5, name: "Trey Callahan", pos: "3B", num: "15", contact: 78, power: 84, eye: 78, speed: 70, skin: 0, hairStyle: "surfer",    facialHair: "beard",    eyewear: "gold_visor",    jewelry: "rope_chain",  stance: "open",     portrait: "b5" },
+      { id: 6, name: "Devon Brooks",  pos: "LF", num: "21", contact: 79, power: 76, eye: 76, speed: 88, skin: 5, hairStyle: "braids",    facialHair: "goatee",   eyewear: "rose_shades",   jewelry: "studs_chain", stance: "crouched", portrait: "b6" },
+      { id: 7, name: "Carlos Mendez", pos: "C",  num: "12", contact: 76, power: 78, eye: 84, speed: 54, skin: 2, hairStyle: "buzz",      facialHair: "mustache", eyewear: "none",          jewelry: "gold_chain",  stance: "balanced", portrait: "b7" },
+      { id: 8, name: "Jaxon Cole",    pos: "2B", num: "4",  contact: 83, power: 64, eye: 82, speed: 92, skin: 2, hairStyle: "curls",     facialHair: "mustache", eyewear: "clear_glasses", jewelry: "gold_chain",  stance: "crouched", portrait: "b8" }
     ],
     pitchers: [
-      { id: 0, name: "Ace Maverick",  pos: "SP", num: "34", velocity: 88, control: 84, stamina: 86, skin: 1, facialHair: "goatee",   eyewear: "none" },
-      { id: 1, name: "Slider Sam",    pos: "RP", num: "52", velocity: 84, control: 88, stamina: 74, skin: 3, facialHair: "mustache", eyewear: "shades" },
-      { id: 2, name: "Boomer Brooks", pos: "CL", num: "98", velocity: 95, control: 76, stamina: 68, skin: 4, facialHair: "beard",    eyewear: "eyeblack" }
+      { id: 0, name: "Ace Maverick",  pos: "SP", num: "34", velocity: 88, control: 84, stamina: 86, skin: 1, hairStyle: "flow",   facialHair: "goatee",   eyewear: "cyan_shades", jewelry: "gold_chain",  portrait: "p0" },
+      { id: 1, name: "Kobe Reyes",    pos: "RP", num: "52", velocity: 85, control: 88, stamina: 74, skin: 4, hairStyle: "dreads", facialHair: "beard",    eyewear: "shades",      jewelry: "studs_chain", portrait: "p1" },
+      { id: 2, name: "Vicente Ortiz", pos: "CL", num: "98", velocity: 95, control: 76, stamina: 68, skin: 2, hairStyle: "flow",   facialHair: "beard",    eyewear: "eyeblack",    jewelry: "gold_chain",  portrait: "p2" }
     ]
   };
+
+  let runnerSeq = 0;
 
   function getRosterApi() {
     if (root.GF_ROSTER) return root.GF_ROSTER;
@@ -510,36 +512,101 @@
     return s.half === "top" ? 0 : 1;
   }
 
-  function spawnRunner(s, team, fromBase, toBase) {
+  function getRunnerMeta(s, team, fromBase, opts) {
+    const src = opts && opts.player && typeof opts.player === "object" ? opts.player : null;
+    if (src) {
+      return {
+        num: src.num || "1",
+        skin: Number.isInteger(src.skin) ? src.skin : 2,
+        hairStyle: src.hairStyle || "fade",
+        eyewear: src.eyewear || "none",
+        jewelry: src.jewelry || "none"
+      };
+    }
+    if (team === 0 || (s && s.isMultiplayer)) {
+      const lineup = (s && s.roster && Array.isArray(s.roster.lineup) && s.roster.lineup.length)
+        ? s.roster.lineup
+        : FALLBACK_ROSTER.lineup;
+      const curIdx = s && Array.isArray(s.lineupIdxByTeam) && s.isMultiplayer
+        ? (s.lineupIdxByTeam[team] || 0)
+        : (Number(s && s.lineupIdx) || 0);
+      const offset = (opts && opts.isBatter) ? 0 : Math.max(0, fromBase || 0);
+      const idx = ((curIdx - offset) % lineup.length + lineup.length) % lineup.length;
+      const p = lineup[idx] || lineup[0];
+      return {
+        num: p.num || "1",
+        skin: Number.isInteger(p.skin) ? p.skin : 2,
+        hairStyle: p.hairStyle || "fade",
+        eyewear: p.eyewear || "none",
+        jewelry: p.jewelry || "none"
+      };
+    }
+    const cpuIdx = Math.abs(((s && s.pitchCount) || 0) + (fromBase || 0)) % FALLBACK_ROSTER.lineup.length;
+    const cp = FALLBACK_ROSTER.lineup[cpuIdx];
+    return {
+      num: String(((cpuIdx * 11 + 7) % 90) + 5),
+      skin: cp.skin,
+      hairStyle: cp.hairStyle,
+      eyewear: cp.eyewear,
+      jewelry: "none"
+    };
+  }
+
+  function spawnRunner(s, team, fromBase, toBase, opts) {
+    if (!s || toBase <= fromBase) return null;
+    if (!Array.isArray(s.runners)) s.runners = [];
+    // Deduplicate: remove any just-started active runner for the same team & fromBase so none double up or restart
+    for (let i = s.runners.length - 1; i >= 0; i--) {
+      const ex = s.runners[i];
+      if (ex.team === team && ex.fromBase === fromBase && ex.progress < 0.35) {
+        s.runners.splice(i, 1);
+      }
+    }
     const steps = Math.max(1, toBase - fromBase);
-    s.runners.push({
+    const dur = (opts && Number.isFinite(opts.dur) && opts.dur > 0)
+      ? opts.dur
+      : (steps * 1.15 + 0.35);
+    const runner = {
+      id: ++runnerSeq,
       fromBase,
       toBase,
       progress: 0,
-      dur: 0.9 + steps * 0.2,
-      team
-    });
+      dur,
+      team,
+      player: getRunnerMeta(s, team, fromBase, opts)
+    };
+    s.runners.push(runner);
+    return runner;
   }
 
   /* Standard base advancement on hits. adv: 1=single 2=double 3=triple 4=HR.
      Returns runs scored; mutates s.bases[team], s.score[team], and spawns animated runners. */
-  function advanceRuns(s, team, adv) {
+  function advanceRuns(s, team, adv, opts) {
     const B = s.bases[team];
     const nb = [false, false, false];
+    const batterAtFirst = Boolean(opts && opts.batterAlreadyAtFirst);
     let runs = 0;
 
     if (adv >= 4) {
       runs++;
-      spawnRunner(s, team, 0, 4);
-    } else {
+      spawnRunner(s, team, batterAtFirst ? 1 : 0, 4, { isBatter: true });
+    } else if (adv >= 1) {
       nb[adv - 1] = true;
-      spawnRunner(s, team, 0, adv);
+      if (batterAtFirst) {
+        if (adv >= 2) {
+          spawnRunner(s, team, 1, adv, { isBatter: true });
+        }
+      } else {
+        spawnRunner(s, team, 0, adv, { isBatter: true });
+      }
     }
 
     if (B[2]) {
       if (adv >= 1) {
         runs++;
-        spawnRunner(s, team, 3, 4);
+        if (!batterAtFirst) {
+          spawnRunner(s, team, 3, 4);
+        }
       } else {
         nb[2] = true;
       }
@@ -548,10 +615,12 @@
     if (B[1]) {
       if (adv >= 2) {
         runs++;
-        spawnRunner(s, team, 2, 4);
+        spawnRunner(s, team, batterAtFirst ? 3 : 2, 4);
       } else if (adv === 1) {
         nb[2] = true;
-        spawnRunner(s, team, 2, 3);
+        if (!batterAtFirst) {
+          spawnRunner(s, team, 2, 3);
+        }
       } else {
         nb[1] = true;
       }
@@ -560,13 +629,15 @@
     if (B[0]) {
       if (adv >= 3) {
         runs++;
-        spawnRunner(s, team, 1, 4);
+        spawnRunner(s, team, batterAtFirst ? 2 : 1, 4);
       } else if (adv === 2) {
         nb[2] = true;
-        spawnRunner(s, team, 1, 3);
+        spawnRunner(s, team, batterAtFirst ? 2 : 1, 3);
       } else if (adv === 1) {
         nb[1] = true;
-        spawnRunner(s, team, 1, 2);
+        if (!batterAtFirst) {
+          spawnRunner(s, team, 1, 2);
+        }
       } else {
         nb[0] = true;
       }
@@ -692,6 +763,12 @@
       isOut: Boolean(opts.isOut),
       isFoul: Boolean(opts.isFoul),
       barreled: Boolean(opts.barreled),
+      fromCpu: Boolean(opts.fromCpu),
+      trajectory: opts.trajectory || (opts.isHR ? "moonshot" : opts.isOut ? "out" : "liner"),
+      trackCam: Boolean(opts.trackCam),
+      adv: typeof opts.adv === "number" ? opts.adv : (opts.isHR ? 4 : 0),
+      exitVelo: typeof opts.exitVelo === "number" ? opts.exitVelo : 0,
+      launchAngle: typeof opts.launchAngle === "number" ? opts.launchAngle : 0,
       landed: false
     };
   }
@@ -793,13 +870,14 @@
       else adv = 2;
 
       const exitVelo = Math.max(105, Math.round(randRange(106, 115) + (isPower ? 4 : 0) + evAdd));
-      const launchAngle = Math.round(adv === 4 ? randRange(25, 34) : randRange(22, 28));
+      const launchAngle = Math.round(adv === 4 ? randRange(25, 34) : randRange(12, 26));
       const rawDist = adv === 4
         ? (randRange(395, 478) + evAdd * 1.5) * distScale
         : randRange(315, 365) * distScale;
       const distance = adv === 4
         ? (distScale === 1.0 ? clamp(Math.round(rawDist), 395, 478) : clamp(Math.round(rawDist), 380, 495))
         : Math.round(rawDist);
+      const trajectory = adv >= 4 ? "moonshot" : (launchAngle < 17 ? "laser_infield" : "gap_liner");
       return {
         adv,
         exitVelo,
@@ -807,8 +885,9 @@
         distance,
         barreled: true,
         batFlip: adv === 4,
-        peakZ: adv === 4 ? randRange(0.68, 0.96) : randRange(0.30, 0.46),
-        dur: adv === 4 ? 1.85 : 1.35
+        trajectory,
+        peakZ: adv === 4 ? randRange(0.68, 0.96) : (launchAngle < 17 ? randRange(0.18, 0.30) : randRange(0.30, 0.46)),
+        dur: adv >= 4 ? 2.65 : 2.05
       };
     }
 
@@ -1235,15 +1314,24 @@
     s.balls = 0;
 
     const spray = computeSpray(evalInfo.signedOff, false, s.ballpark);
+    const hitTrajectory = out.barreled
+      ? (out.adv >= 4 ? "moonshot" : (out.launchAngle < 17 ? "laser_infield" : "gap_liner"))
+      : (out.adv >= 4 ? "moonshot" : out.adv === 0 ? "out" : "liner");
     s.hitBall = makeHitBall({
-      dur: out.dur,
+      dur: out.barreled ? (out.adv >= 4 ? 2.65 : 2.05) : out.dur,
       spray,
       peakZ: out.peakZ,
       dist: out.distance,
-      isHR: out.adv === 4,
+      isHR: out.adv >= 4,
       isOut: out.adv === 0,
       isFoul: false,
-      barreled: out.barreled
+      barreled: out.barreled,
+      fromCpu: false,
+      trajectory: hitTrajectory,
+      trackCam: Boolean(out.barreled),
+      adv: out.adv,
+      exitVelo: out.exitVelo,
+      launchAngle: out.launchAngle
     });
 
     // Home Run Derby resolution: HR scores points & builds fireball streak; any non-HR is an out!
@@ -1310,25 +1398,24 @@
       return;
     }
 
-    // Simultaneous 2P Versus: non-HR fair balls transition to live interactive fieldPlay controlled by defending player!
-    if (s.mode === "versus" && s.mpStyle === "simultaneous" && out.adv < 4) {
+    // Simultaneous 2P Versus: non-HR, non-barreled fair balls transition to live interactive fieldPlay controlled by defending player!
+    if (s.mode === "versus" && s.mpStyle === "simultaneous" && out.adv < 4 && !out.barreled) {
       applyHitAndRunPreMove(s);
       s.lastResult = {
         quality: q, adv: out.adv, runs: 0,
         exitVelo: out.exitVelo, launchAngle: out.launchAngle, distance: out.distance,
-        barreled: out.barreled, batFlip: false, isOut: false, isFoul: false, strikeout: false
+        barreled: false, batFlip: false, isOut: false, isFoul: false, strikeout: false
       };
       emit(s, {
         type: "contact", quality: q, adv: out.adv, runs: 0,
         exitVelo: out.exitVelo, launchAngle: out.launchAngle, distance: out.distance,
-        barreled: out.barreled, batFlip: false, isOut: false, isFoul: false, strikeout: false, team
+        barreled: false, batFlip: false, isOut: false, isFoul: false, strikeout: false, team
       });
       advanceLineup(s);
-      const contactKind = out.barreled ? "lineDrive"
-                        : out.launchAngle < 12 ? "grounder"
+      const contactKind = out.launchAngle < 12 ? "grounder"
                         : out.launchAngle < 24 ? "lineDrive"
                         : "flyBall";
-      startFieldPlay(s, contactKind, out.barreled ? { barreled: true } : undefined);
+      startFieldPlay(s, contactKind);
       return;
     }
 
@@ -1457,11 +1544,14 @@
     else if (out.barreled) callout = "BARRELED " + names[out.adv] + "! " + out.exitVelo + " MPH" + runTxt;
     else callout = names[out.adv] + "!" + runTxt;
 
-    const dur = out.adv === 4 ? 2.0 : 1.55;
+    let dur = out.adv === 4 ? 2.0 : 1.55;
+    if (out.barreled) {
+      dur = Math.max(dur, out.adv >= 4 ? 2.80 : 2.15);
+    }
     advanceLineup(s);
     say(s, callout, dur);
     s.phase = "result";
-    s.resultT = dur;
+    s.resultT = Math.max(dur, out.barreled ? (out.adv >= 4 ? 2.80 : 2.15) : dur);
     if (team === 1 && runs > 0) checkWalkOff(s);
   }
 
@@ -1631,6 +1721,7 @@
       for (let i = 0; i < 3; i++) if (s.bases[team][i]) stranded++;
       s.stats.lob[team] += stranded;
       s.bases[team] = [false, false, false];
+      s.runners = [];
       s.stealArmed = false;
       s.stealActive = null;
       s.fieldPlay = null;
@@ -1730,6 +1821,7 @@
       s.outs = [0, 0];
       s.strikes = 0;
       s.balls = 0;
+      s.runners = [];
       s.stealArmed = false;
       s.stealActive = null;
       s.phase = "idle";
@@ -1825,6 +1917,7 @@
     }
 
     s.bases = [[false, false, false], [false, false, false]];
+    s.runners = [];
     s.strikes = 0;
     s.balls = 0;
     s.stealArmed = false;
@@ -1864,6 +1957,7 @@
       for (let i = 0; i < 3; i++) if (s.bases[1][i]) stranded++;
       s.stats.lob[1] += stranded;
       s.bases[1] = [false, false, false];
+      s.runners = [];
       s.fieldPlay = null;
       s.cpuPitch = null;
       s.pitchFight = null;
@@ -1985,33 +2079,142 @@
     s.stats.cpuHrs++;
     const runs = advanceRuns(s, 1, 4);
     recordInningRuns(s, 1, runs);
-    const dist = Math.round(barreled ? randRange(410, 472) : randRange(380, 445));
+    const exitVelo = Math.round(barreled ? randRange(108, 117) : randRange(99, 107));
+    const launchAngle = Math.round(barreled ? randRange(26, 35) : randRange(24, 34));
+    const dist = Math.round(barreled ? randRange(415, 476) : randRange(380, 445));
     s.hitBall = makeHitBall({
-      dur: 1.75,
+      dur: barreled ? 2.55 : 1.85,
       spray: randRange(-0.8, 0.8),
-      peakZ: randRange(0.62, 0.88),
+      peakZ: barreled ? randRange(0.70, 0.96) : randRange(0.62, 0.88),
       dist,
       isHR: true,
       isOut: false,
       isFoul: false,
-      barreled
+      barreled,
+      fromCpu: true,
+      trajectory: "moonshot",
+      trackCam: barreled,
+      adv: 4,
+      exitVelo,
+      launchAngle
     });
-    emit(s, { type: "field_start", isHR: true, barreled });
-    emit(s, { type: "field_result", outcome: "hr", outs: s.outs[1], runs, barreled });
+    s.lastResult = {
+      quality: barreled ? "barreled" : "perfect",
+      adv: 4,
+      runs,
+      exitVelo,
+      launchAngle,
+      distance: dist,
+      barreled,
+      batFlip: false,
+      isOut: false,
+      isFoul: false,
+      strikeout: false,
+      fromCpu: true
+    };
+    if (barreled) {
+      emit(s, {
+        type: "contact",
+        quality: "barreled",
+        barreled: true,
+        adv: 4,
+        runs,
+        exitVelo,
+        launchAngle,
+        distance: dist,
+        isOut: false,
+        isFoul: false,
+        strikeout: false,
+        fromCpu: true,
+        team: 1
+      });
+    }
+    emit(s, { type: "field_start", isHR: true });
+    emit(s, { type: "field_result", outcome: "hr", outs: s.outs[1], runs });
+    const resDur = barreled ? 2.65 : 1.85;
     say(
       s,
-      (barreled ? "BARRELED! NO CHANCE! CPU HR! " : "CPU HOME RUN! ") + runs + " RUN" + (runs > 1 ? "S" : "") + "!",
-      barreled ? 1.85 : 1.75
+      barreled
+        ? ("BARRELED! CPU HOME RUN!" + (runs > 1 ? " " + runs + " RUNS!" : ""))
+        : ("CPU HOME RUN! " + runs + " RUN" + (runs > 1 ? "S" : "") + "!"),
+      resDur
     );
     s.phase = "result";
-    s.resultT = barreled ? 1.85 : 1.75;
+    s.resultT = resDur;
+    checkWalkOff(s);
+  }
+
+  function resolveCpuBarreledGapper(s, forcedAdv) {
+    const adv = (forcedAdv === 2 || forcedAdv === 3) ? forcedAdv : (Math.random() < 0.30 ? 3 : 2);
+    s.strikes = 0;
+    s.balls = 0;
+    s.hbpConsecutive = 0;
+    s.cpuPitch = null;
+    s.stats.cpuHits++;
+    const runs = advanceRuns(s, 1, adv);
+    if (runs > 0) recordInningRuns(s, 1, runs);
+    const exitVelo = Math.round(randRange(106, 114));
+    const launchAngle = Math.round(randRange(14, 24));
+    const dist = Math.round(adv === 3 ? randRange(340, 385) : randRange(305, 355));
+    const spray = (Math.random() < 0.5 ? -1 : 1) * randRange(0.32, 0.84);
+    s.hitBall = makeHitBall({
+      dur: 2.00,
+      spray,
+      peakZ: randRange(0.28, 0.44),
+      dist,
+      isHR: false,
+      isOut: false,
+      isFoul: false,
+      barreled: true,
+      fromCpu: true,
+      trajectory: "gap_liner",
+      trackCam: true,
+      adv,
+      exitVelo,
+      launchAngle
+    });
+    s.lastResult = {
+      quality: "barreled",
+      adv,
+      runs,
+      exitVelo,
+      launchAngle,
+      distance: dist,
+      barreled: true,
+      batFlip: false,
+      isOut: false,
+      isFoul: false,
+      strikeout: false,
+      fromCpu: true
+    };
+    emit(s, {
+      type: "contact",
+      quality: "barreled",
+      barreled: true,
+      adv,
+      runs,
+      exitVelo,
+      launchAngle,
+      distance: dist,
+      isOut: false,
+      isFoul: false,
+      strikeout: false,
+      fromCpu: true,
+      team: 1
+    });
+    say(
+      s,
+      "BARRELED! RIPPED INTO THE GAP!" + (runs ? " " + runs + " RUN" + (runs > 1 ? "S" : "") + "!" : ""),
+      2.15
+    );
+    s.phase = "result";
+    s.resultT = 2.15;
     checkWalkOff(s);
   }
 
   function startFieldPlay(s, contactKind, opts) {
     opts = opts || {};
-    const barreled = Boolean(opts.barreled);
-    const uncatchable = barreled || Boolean(opts.uncatchable);
+    const uncatchable = Boolean(opts.uncatchable);
     const kind = uncatchable ? "lineDrive"
                : contactKind === "flyBall" ? "flyBall"
                : contactKind === "lineDrive" ? "lineDrive"
@@ -2023,9 +2226,12 @@
     const windX = Number.isFinite(park.windX) ? park.windX : 0;
     const turfMul = Number.isFinite(park.turfMul) && park.turfMul > 0 ? park.turfMul : 1.0;
 
+    // Clear stale contact result so fieldPlay never displays a leftover BARRELED badge
+    s.lastResult = null;
+
     let landX, landY, peakZ, flightDur, runnerSpeed;
     if (uncatchable) {
-      // Screaming barreled gapper rockets all the way to the curved warning track wall in 0.62s!
+      // Deep screaming gapper to the warning track
       landX = clamp(randRange(165, 795) + windX * 140, 150, 810);
       landY = wallYAt(landX) + 10;
       peakZ = 48;
@@ -2077,7 +2283,6 @@
       contactKind: kind,
       isGrounder,
       isFly,
-      barreled,
       uncatchable,
       turfMul,
       batTeam,
@@ -2127,16 +2332,15 @@
       landY,
       role: fc.role,
       batTeam,
-      barreled,
       uncatchable
     });
     say(
       s,
-      barreled ? "BARRELED! NO CHANCE! CHASE IT DOWN!"
+      uncatchable ? "DEEP INTO THE GAP! CHASE IT DOWN!"
         : isGrounder ? "GROUNDER — FIELD IT!"
         : isFly ? "TRACK IT DOWN!"
         : "LINE DRIVE!",
-      barreled ? 1.4 : 1.2
+      1.2
     );
   }
 
@@ -2309,7 +2513,7 @@
       const barreledGapper = (acc === "wild" && Math.random() < (isMeatball ? 0.45 : 0.28)) ||
                              (acc === "good" && isMeatball && Math.random() < 0.12);
       if (barreledGapper) {
-        startFieldPlay(s, "lineDrive", { barreled: true });
+        resolveCpuBarreledGapper(s);
       } else {
         const cr = Math.random();
         let kind;
@@ -2454,7 +2658,7 @@
           const bc = D.fielding.baseCoords[fp.throwTargetBase - 1] || D.fielding.baseCoords[0];
           fp.throwToX = bc[0];
           fp.throwToY = bc[1];
-          say(s, fp.barreled ? "OFF THE WALL! HOLD SPACE TO THROW IN!" : "FIELDED! HOLD SPACE TO THROW!", 1.2);
+          say(s, fp.uncatchable ? "OFF THE WALL! HOLD SPACE TO THROW IN!" : "FIELDED! HOLD SPACE TO THROW!", 1.2);
         }
       }
       return;
@@ -2547,13 +2751,12 @@
           return;
         }
 
-        // Barreled / uncatchable gapper: NEVER an out — throw only holds batter to a 2B vs 3B!
-        if (fp.uncatchable || fp.barreled) {
+        // Deep uncatchable wall ball: NEVER an out — throw holds batter to 2B vs 3B (never labeled BARRELED after fielding!)
+        if (fp.uncatchable) {
           const adv = (fp.throwQuality === "errant" || fp.runnerProgress >= 1.15) ? 3 : 2;
-          const runs = advanceRuns(s, batTeam, adv);
+          const runs = advanceRuns(s, batTeam, adv, { batterAlreadyAtFirst: true });
           if (!s.isMultiplayer && batTeam === 1) s.stats.cpuHits++;
           if (runs > 0) recordInningRuns(s, batTeam, runs);
-          const wasBarreled = Boolean(fp.barreled);
           s.fieldPlay = null;
           emit(s, {
             type: "field_result",
@@ -2562,12 +2765,11 @@
             outs: s.outs[batTeam],
             runs,
             batTeam,
-            barreled: wasBarreled,
             uncatchable: true
           });
           say(
             s,
-            "BARRELED! NO CHANCE! " + batLabel + (adv === 3 ? " TRIPLE" : " DOUBLE") + (runs ? " — " + runs + " RUN!" : ""),
+            "OFF THE WALL! " + batLabel + (adv === 3 ? " TRIPLE" : " DOUBLE") + (runs ? " — " + runs + " RUN!" : ""),
             1.45
           );
           s.phase = "result";
@@ -2577,7 +2779,7 @@
         }
 
         if (fp.throwQuality === "errant") {
-          const runs = advanceRuns(s, batTeam, 2);
+          const runs = advanceRuns(s, batTeam, 2, { batterAlreadyAtFirst: true });
           if (!s.isMultiplayer && batTeam === 1) s.stats.cpuHits++;
           if (runs > 0) recordInningRuns(s, batTeam, runs);
           s.fieldPlay = null;
@@ -2618,7 +2820,7 @@
 
         // Batter beats the throw!
         const adv = fp.bounced && fp.landY < 275 ? 2 : 1;
-        const runs = advanceRuns(s, batTeam, adv);
+        const runs = advanceRuns(s, batTeam, adv, { batterAlreadyAtFirst: true });
         if (!s.isMultiplayer && batTeam === 1) s.stats.cpuHits++;
         if (runs > 0) recordInningRuns(s, batTeam, runs);
         s.fieldPlay = null;
@@ -3313,12 +3515,16 @@
     step,
     INNINGS,
     emit,
+    spawnRunner,
     advanceRuns,
     advanceWalk,
     getCurrentBatter,
     getCurrentPitcher,
     startDugoutGame,
     startFieldPlay,
+    resolveCpuPitchFlight,
+    resolveCpuHR,
+    resolveCpuBarreledGapper,
     wallYAt
   };
   root.GF_SIM = API;

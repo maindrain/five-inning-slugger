@@ -34,8 +34,14 @@
     flameRed: "#dc2626"
   };
 
-  // Safe browser-only preloader for approved Hybrid Retro-Modern brand artwork (zero DOM crash in Node!)
-  const ASSETS = { cover: null, coverReady: false, icon: null, iconReady: false };
+  // Safe browser-only preloader for Retro-Modern brand artwork & all 12 Nano Banana player portraits (zero DOM crash in Node!)
+  const PORTRAIT_IDS = ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "p0", "p1", "p2"];
+  const ASSETS = {
+    cover: null, coverReady: false,
+    icon: null, iconReady: false,
+    portraits: Object.create(null),
+    portraitsReady: Object.create(null)
+  };
   if (typeof Image !== "undefined") {
     try {
       const cov = new Image();
@@ -46,6 +52,13 @@
       ic.onload = () => { ASSETS.iconReady = true; };
       ic.src = "assets/icon.png";
       ASSETS.icon = ic;
+      for (let i = 0; i < PORTRAIT_IDS.length; i++) {
+        const pid = PORTRAIT_IDS[i];
+        const im = new Image();
+        im.onload = () => { ASSETS.portraitsReady[pid] = true; };
+        im.src = "assets/players/" + pid + ".jpg";
+        ASSETS.portraits[pid] = im;
+      }
     } catch (_) {}
   }
 
@@ -347,14 +360,35 @@
     return tones[idx] || "#f1c9a5";
   }
 
+  const DEFAULT_HAIR_BY_IDX = ["fade", "spiky", "dreads", "flow", "braids", "curls", "pompadour", "buzz", "surfer"];
+  const DEFAULT_JEWELRY_BY_IDX = ["gold_chain", "studs_chain", "gold_chain", "iced_chain", "rope_chain", "none", "gold_chain", "none", "iced_chain"];
+  const DEFAULT_EYEWEAR_BY_IDX = ["cyan_shades", "none", "aviators", "eyeblack", "gold_visor", "clear_glasses", "rose_shades", "none", "eyeblack"];
+
+  function getPortraitId(entity, fallbackPrefix) {
+    const pref = fallbackPrefix === "p" ? "p" : "b";
+    if (entity && typeof entity.portrait === "string" && entity.portrait.trim()) {
+      return entity.portrait.trim();
+    }
+    const maxCount = pref === "p" ? 3 : 9;
+    const rawId = entity && Number.isFinite(Number(entity.id)) ? Math.abs(Math.round(Number(entity.id))) : 0;
+    return pref + (rawId % maxCount);
+  }
+
   function getAppearance(entity) {
     if (!entity || typeof entity !== "object") return null;
     const src = (entity.appearance && typeof entity.appearance === "object") ? entity.appearance : entity;
+    const idx = Number.isFinite(Number(entity.id)) ? Math.abs(Math.round(Number(entity.id))) % 9 : 0;
+    const rawEye = String(src.eyewear || entity.eyewear || "").toLowerCase();
+    const rawHair = String(src.hairStyle || entity.hairStyle || "").toLowerCase();
+    const rawJewel = String(src.jewelry || entity.jewelry || "").toLowerCase();
     return {
       skin: src.skin !== undefined ? src.skin : (entity.skin !== undefined ? entity.skin : 1),
+      hairStyle: rawHair || DEFAULT_HAIR_BY_IDX[idx] || "fade",
       facialHair: String(src.facialHair || entity.facialHair || "none").toLowerCase(),
-      eyewear: String(src.eyewear || entity.eyewear || "none").toLowerCase(),
-      stance: String(src.stance || entity.stance || "balanced").toLowerCase()
+      eyewear: rawEye || DEFAULT_EYEWEAR_BY_IDX[idx] || "none",
+      jewelry: rawJewel || DEFAULT_JEWELRY_BY_IDX[idx] || "none",
+      stance: String(src.stance || entity.stance || "balanced").toLowerCase(),
+      portrait: entity.portrait || null
     };
   }
 
@@ -368,124 +402,541 @@
     return Math.round((c * 0.30 + p * 0.32 + e * 0.20 + sp * 0.18));
   }
 
+  /** Grounding 3D directional stadium-light elliptical shadow (offset slightly lower-right from overhead floodlights). */
+  function drawPlayerShadow(ctx, x, y, rx, ry, alpha) {
+    const a = alpha === undefined ? 0.36 : alpha;
+    ctx.save();
+    ctx.fillStyle = `rgba(4, 8, 18, ${(a * 0.45).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(x + rx * 0.22, y + ry * 0.28, rx * 1.18, ry * 1.12, 0.12, 0, FX.TAU);
+    ctx.fill();
+    ctx.fillStyle = `rgba(3, 6, 15, ${a.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(x + rx * 0.10, y + ry * 0.10, rx * 0.88, ry * 0.82, 0.08, 0, FX.TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
   /**
-   * Renders facial hair (goatee, mustache, beard) & eyewear (shades, eyeblack)
-   * onto a character head centered at (cx, cy) with radius r.
-   * facingDir: 0 = front-facing (pitcher/bubblegum), +1 = facing right (batter/brawler).
+   * Renders stylized retro-modern hairstyles peeking cleanly out from under the helmet or cap rim.
+   * Drawn BEFORE the cap/helmet dome so locs, curls, flow, braids & spiky tufts tuck naturally beneath.
+   */
+  function drawHairUnderCap(ctx, cx, cy, r, appearance, facingDir) {
+    if (!appearance) return;
+    const hs = String(appearance.hairStyle || "fade").toLowerCase();
+    const dir = facingDir || 0;
+    const hairDark = (hs === "surfer" || hs === "flow") ? "#5c3b1e" : "#1c130e";
+    const hairHi = (hs === "surfer" || hs === "flow") ? "#a1723a" : "#3a291f";
+
+    ctx.save();
+    if (hs === "dreads") {
+      // Flowing chunky locs peeking out back & nape of helmet (matching b2.jpg!)
+      const locs = dir === 0
+        ? [[-0.95, 0.15, -1.25, 0.95], [-0.72, 0.30, -0.98, 1.15], [0.95, 0.15, 1.25, 0.95], [0.72, 0.30, 0.98, 1.15]]
+        : [[-0.65, -0.05, -1.45, 0.62], [-0.55, 0.16, -1.38, 0.95], [-0.38, 0.34, -1.08, 1.18], [-0.15, 0.42, -0.68, 1.24]];
+      for (let i = 0; i < locs.length; i++) {
+        const [x0, y0, x1, y1] = locs[i];
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = Math.max(2.6, r * 0.36);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(cx + x0 * r, cy + y0 * r);
+        ctx.quadraticCurveTo(cx + ((x0 + x1) * 0.5 - 0.12) * r, cy + ((y0 + y1) * 0.5 + 0.12) * r, cx + x1 * r, cy + y1 * r);
+        ctx.stroke();
+        ctx.strokeStyle = i % 2 === 0 ? hairDark : hairHi;
+        ctx.lineWidth = Math.max(1.4, r * 0.21);
+        ctx.stroke();
+      }
+    } else if (hs === "flow" || hs === "surfer") {
+      // Layered wavy athletic back flow billowing past the collar
+      ctx.beginPath();
+      if (dir === 0) {
+        ctx.moveTo(cx - r * 0.95, cy - r * 0.08);
+        ctx.quadraticCurveTo(cx - r * 1.38, cy + r * 0.48, cx - r * 0.86, cy + r * 1.02);
+        ctx.quadraticCurveTo(cx - r * 0.55, cy + r * 0.65, cx - r * 0.62, cy + r * 0.12);
+        ctx.moveTo(cx + r * 0.95, cy - r * 0.08);
+        ctx.quadraticCurveTo(cx + r * 1.38, cy + r * 0.48, cx + r * 0.86, cy + r * 1.02);
+        ctx.quadraticCurveTo(cx + r * 0.55, cy + r * 0.65, cx + r * 0.62, cy + r * 0.12);
+      } else {
+        ctx.moveTo(cx - r * 0.55, cy - r * 0.22);
+        ctx.quadraticCurveTo(cx - r * 1.48, cy + r * 0.22, cx - r * 1.34, cy + r * 0.92);
+        ctx.quadraticCurveTo(cx - r * 0.92, cy + r * 1.18, cx - r * 0.42, cy + r * 0.86);
+        ctx.quadraticCurveTo(cx - r * 0.22, cy + r * 0.42, cx - r * 0.55, cy - r * 0.22);
+      }
+      ctx.closePath();
+      FX.ink(ctx, hairDark, Math.max(1.2, r * 0.13), INK);
+      ctx.strokeStyle = hairHi;
+      ctx.lineWidth = Math.max(1.0, r * 0.11);
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.72, cy + r * 0.20);
+      ctx.quadraticCurveTo(cx - r * 1.12, cy + r * 0.52, cx - r * 1.02, cy + r * 0.84);
+      ctx.stroke();
+    } else if (hs === "braids") {
+      // Crisp hanging cornrow tails with golden cuff beads
+      const cols = dir === 0 ? [-0.95, -0.76, 0.76, 0.95] : [-1.18, -0.92, -0.66];
+      for (let i = 0; i < cols.length; i++) {
+        const bx = cx + cols[i] * r;
+        const topY = cy + r * 0.08;
+        const botY = cy + r * (1.02 + (i % 2) * 0.16);
+        ctx.strokeStyle = INK; ctx.lineWidth = Math.max(2.2, r * 0.28);
+        ctx.beginPath(); ctx.moveTo(bx + (dir ? r * 0.28 : 0), topY); ctx.lineTo(bx, botY); ctx.stroke();
+        ctx.strokeStyle = hairDark; ctx.lineWidth = Math.max(1.2, r * 0.16);
+        ctx.stroke();
+        FX.disc(ctx, bx, botY, Math.max(1.2, r * 0.13));
+        ctx.fillStyle = PAL.goldBright; ctx.fill();
+      }
+    } else if (hs === "curls") {
+      // Fluffy comic curls puffing out around nape/temples + crisp athletic headband
+      const puffs = dir === 0
+        ? [[-0.95, -0.10], [-1.02, 0.24], [-0.82, 0.52], [0.95, -0.10], [1.02, 0.24], [0.82, 0.52]]
+        : [[-0.86, -0.12], [-1.05, 0.18], [-0.96, 0.52], [-0.66, 0.74], [0.46, -0.34]];
+      for (let i = 0; i < puffs.length; i++) {
+        FX.disc(ctx, cx + puffs[i][0] * r, cy + puffs[i][1] * r, r * 0.34);
+        FX.ink(ctx, i % 2 === 0 ? hairDark : hairHi, Math.max(1.1, r * 0.11), INK);
+      }
+      // White/cyan headband peeking under helmet rim
+      ctx.strokeStyle = "#f8fafc";
+      ctx.lineWidth = Math.max(1.4, r * 0.16);
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.85, cy - r * 0.30);
+      ctx.quadraticCurveTo(cx, cy - r * 0.42, cx + r * 0.85, cy - r * 0.28);
+      ctx.stroke();
+    } else if (hs === "spiky" || hs === "pompadour") {
+      // Stylized front tuft & tapered sideburn peeking under brim
+      if (dir !== 0) {
+        FX.poly(ctx, [
+          cx + r * 0.48, cy - r * 0.36,
+          cx + r * 1.12, cy - r * 0.52,
+          cx + r * 0.86, cy - r * 0.20,
+          cx + r * 1.06, cy - r * 0.22,
+          cx + r * 0.56, cy - r * 0.08
+        ]);
+        FX.ink(ctx, hairDark, Math.max(1.0, r * 0.10), INK);
+      }
+      ctx.fillStyle = hairDark;
+      ctx.fillRect(cx - r * 0.78, cy - r * 0.24, r * 0.34, r * 0.56);
+    } else {
+      // Clean fade / buzz: subtle crisp tapered temple fade shadow
+      ctx.fillStyle = "rgba(24, 16, 12, 0.36)";
+      if (dir === 0) {
+        ctx.fillRect(cx - r * 0.94, cy - r * 0.26, r * 0.22, r * 0.48);
+        ctx.fillRect(cx + r * 0.72, cy - r * 0.26, r * 0.22, r * 0.48);
+      } else {
+        ctx.fillRect(cx - r * 0.84, cy - r * 0.26, r * 0.42, r * 0.52);
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Renders stylized chains & diamond studs across the player's jersey collar (matching b0.jpg & b2.jpg!).
+   */
+  function drawPlayerJewelry(ctx, cx, cy, halfW, appearance, t, earX, earY) {
+    if (!appearance) return;
+    const jw = String(appearance.jewelry || "none").toLowerCase();
+    if (!jw || jw === "none") return;
+
+    ctx.save();
+    const isIced = jw === "iced_chain";
+    const isRope = jw === "rope_chain";
+    const chainCol = isIced ? "#e2e8f0" : PAL.goldBright;
+    const chainHi = isIced ? "#ffffff" : PAL.goldCream;
+    const drop = Math.max(6.5, halfW * 0.72);
+
+    // Chunky Cuban-link / rope chain U-curve draped across upper chest
+    ctx.lineCap = "round";
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = Math.max(3.2, halfW * 0.34);
+    ctx.beginPath();
+    ctx.moveTo(cx - halfW * 0.62, cy);
+    ctx.quadraticCurveTo(cx, cy + drop * 1.45, cx + halfW * 0.62, cy);
+    ctx.stroke();
+
+    ctx.strokeStyle = chainCol;
+    ctx.lineWidth = Math.max(1.8, halfW * 0.20);
+    ctx.stroke();
+
+    // Individual gleaming Cuban links along the curve
+    const linkCount = isRope ? 7 : 6;
+    for (let i = 1; i < linkCount; i++) {
+      const u = i / linkCount;
+      const lx = FX.lerp(cx - halfW * 0.58, cx + halfW * 0.58, u);
+      const ly = cy + Math.sin(u * Math.PI) * drop * 0.78;
+      FX.disc(ctx, lx, ly, Math.max(1.0, halfW * 0.08));
+      ctx.fillStyle = i % 2 === 0 ? chainHi : (isIced ? "#38bdf8" : PAL.goldMid);
+      ctx.fill();
+    }
+
+    // Pendant on rope_chain or diamond sparkle on iced_chain
+    if (isRope) {
+      FX.poly(ctx, [cx, cy + drop * 0.78, cx + 2.6, cy + drop * 1.06, cx, cy + drop * 1.32, cx - 2.6, cy + drop * 1.06]);
+      FX.ink(ctx, PAL.goldBright, 1.0, INK);
+    } else if (isIced && FX.comicStar && !FX.view.calm) {
+      const gl = 0.65 + 0.35 * Math.sin((t || 0) * 6.5);
+      FX.comicStar(ctx, cx + halfW * 0.16, cy + drop * 0.72, 3.6 * gl, "#e0f7fa");
+    }
+
+    // Glittering diamond ear stud star on studs_chain!
+    if (jw === "studs_chain" && earX !== undefined && earY !== undefined && FX.comicStar) {
+      const gl = FX.view.calm ? 0.85 : (0.7 + 0.3 * Math.sin((t || 0) * 7.2));
+      FX.comicStar(ctx, earX, earY, 4.0 * gl, "#ffffff");
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Renders expressive human cartoon face features, facial hair & all eyewear styles
+   * (matching Nano Banana portraits b0.jpg & b2.jpg!) onto a head at (cx, cy) radius r.
+   * facingDir: 0 = front-facing (pitcher), +1 = 3/4 profile facing right (batter/brawler).
    */
   function drawFacialDetails(ctx, cx, cy, r, appearance, facingDir) {
     if (!appearance) return;
     const hair = String(appearance.facialHair || "none").toLowerCase();
     const eye = String(appearance.eyewear || "none").toLowerCase();
     const dir = facingDir || 0;
-    const fx = cx + dir * r * 0.30; // shifted slightly toward facing edge for 3/4 profile
-    const eyeY = cy - r * 0.14;
-    const mouthY = cy + r * 0.36;
+    const fx = cx + dir * r * 0.28;
+    const eyeY = cy - r * 0.12;
+    const mouthY = cy + r * 0.38;
 
     ctx.save();
-    // 1. Facial Hair (rendered cleanly over lower jaw/mouth)
-    if (hair === "beard") {
-      ctx.fillStyle = "#2b1d14";
-      ctx.strokeStyle = "#160e09";
-      ctx.lineWidth = Math.max(0.8, r * 0.08);
+    // 0. Subtle human ear & confident expression (eyes/eyebrows/smile when no opaque shades cover eyes)
+    if (dir !== 0) {
+      FX.disc(ctx, cx - r * 0.76, cy + r * 0.06, r * 0.22, r * 0.28);
+      FX.ink(ctx, getSkinColor(appearance.skin), Math.max(1.0, r * 0.11), INK);
+    }
+    const opaqueShades = eye === "shades" || eye === "cyan_shades" || eye === "aviators" || eye === "gold_visor" || eye === "round_shades" || eye === "rose_shades";
+    if (!opaqueShades) {
+      ctx.fillStyle = "#0b1120";
+      if (dir === 0) {
+        FX.disc(ctx, cx - r * 0.32, eyeY, Math.max(1.1, r * 0.12)); ctx.fill();
+        FX.disc(ctx, cx + r * 0.32, eyeY, Math.max(1.1, r * 0.12)); ctx.fill();
+        // Confident brow line
+        ctx.strokeStyle = "#1c130e"; ctx.lineWidth = Math.max(1.1, r * 0.12);
+        ctx.beginPath();
+        ctx.moveTo(cx - r * 0.50, eyeY - r * 0.20); ctx.lineTo(cx - r * 0.14, eyeY - r * 0.14);
+        ctx.moveTo(cx + r * 0.50, eyeY - r * 0.20); ctx.lineTo(cx + r * 0.14, eyeY - r * 0.14);
+        ctx.stroke();
+      } else {
+        FX.disc(ctx, fx + r * 0.08, eyeY, Math.max(1.1, r * 0.12)); ctx.fill();
+        FX.disc(ctx, fx + r * 0.52, eyeY, Math.max(1.0, r * 0.11)); ctx.fill();
+        ctx.strokeStyle = "#1c130e"; ctx.lineWidth = Math.max(1.1, r * 0.12);
+        ctx.beginPath();
+        ctx.moveTo(fx - r * 0.06, eyeY - r * 0.22); ctx.lineTo(fx + r * 0.22, eyeY - r * 0.16);
+        ctx.moveTo(fx + r * 0.38, eyeY - r * 0.18); ctx.lineTo(fx + r * 0.64, eyeY - r * 0.20);
+        ctx.stroke();
+      }
+    }
+    // Crisp confident comic grin/mouth when not fully covered by beard
+    if (hair !== "beard") {
+      ctx.strokeStyle = "#261610";
+      ctx.lineWidth = Math.max(1.0, r * 0.11);
       ctx.beginPath();
       if (dir === 0) {
-        ctx.arc(cx, cy + r * 0.12, r * 0.94, 0.12, Math.PI - 0.12);
-        ctx.quadraticCurveTo(cx, cy + r * 0.42, cx + r * 0.92, cy + r * 0.22);
+        ctx.moveTo(cx - r * 0.26, mouthY);
+        ctx.quadraticCurveTo(cx, mouthY + r * 0.12, cx + r * 0.26, mouthY - r * 0.03);
       } else {
-        ctx.moveTo(cx - r * 0.18, cy + r * 0.10);
-        ctx.quadraticCurveTo(cx + r * 0.30, cy + r * 0.30, cx + r * 0.92, cy + r * 0.15);
-        ctx.quadraticCurveTo(cx + r * 1.02, cy + r * 0.96, cx + r * 0.22, cy + r * 1.05);
-        ctx.quadraticCurveTo(cx - r * 0.34, cy + r * 0.88, cx - r * 0.18, cy + r * 0.10);
+        ctx.moveTo(fx + r * 0.02, mouthY + r * 0.02);
+        ctx.quadraticCurveTo(fx + r * 0.26, mouthY + r * 0.12, fx + r * 0.50, mouthY - r * 0.04);
+      }
+      ctx.stroke();
+    }
+
+    // 1. Facial Hair (rendered cleanly over lower jaw/mouth)
+    if (hair === "beard") {
+      ctx.fillStyle = "#1f1510";
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = Math.max(0.9, r * 0.09);
+      ctx.beginPath();
+      if (dir === 0) {
+        ctx.arc(cx, cy + r * 0.12, r * 0.96, 0.10, Math.PI - 0.10);
+        ctx.quadraticCurveTo(cx, cy + r * 0.44, cx + r * 0.94, cy + r * 0.22);
+      } else {
+        ctx.moveTo(cx - r * 0.24, cy + r * 0.08);
+        ctx.quadraticCurveTo(cx + r * 0.28, cy + r * 0.30, cx + r * 0.94, cy + r * 0.14);
+        ctx.quadraticCurveTo(cx + r * 1.04, cy + r * 0.98, cx + r * 0.22, cy + r * 1.08);
+        ctx.quadraticCurveTo(cx - r * 0.36, cy + r * 0.88, cx - r * 0.24, cy + r * 0.08);
       }
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      // Subtle mouth highlight inside beard (b2.jpg style)
+      ctx.strokeStyle = "#4b3428";
+      ctx.lineWidth = Math.max(0.9, r * 0.09);
+      ctx.beginPath();
+      ctx.moveTo(dir === 0 ? cx - r * 0.22 : fx + r * 0.06, mouthY + r * 0.04);
+      ctx.lineTo(dir === 0 ? cx + r * 0.22 : fx + r * 0.44, mouthY + r * 0.04);
+      ctx.stroke();
     } else if (hair === "goatee") {
-      // Crisp sculpted chin goatee (Jarodactyl's signature!)
-      ctx.fillStyle = "#261911";
-      ctx.strokeStyle = "#120b07";
-      ctx.lineWidth = Math.max(0.7, r * 0.07);
+      ctx.fillStyle = "#221610";
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = Math.max(0.8, r * 0.08);
       if (dir === 0) {
-        // Neat mustache bridge + sculpted chin patch
-        FX.disc(ctx, cx, mouthY + r * 0.26, r * 0.34, r * 0.40);
+        FX.disc(ctx, cx, mouthY + r * 0.26, r * 0.35, r * 0.40);
         ctx.fill(); ctx.stroke();
         ctx.beginPath();
-        ctx.moveTo(cx - r * 0.32, mouthY - r * 0.04);
-        ctx.quadraticCurveTo(cx, mouthY - r * 0.18, cx + r * 0.32, mouthY - r * 0.04);
+        ctx.moveTo(cx - r * 0.34, mouthY - r * 0.04);
+        ctx.quadraticCurveTo(cx, mouthY - r * 0.18, cx + r * 0.34, mouthY - r * 0.04);
         ctx.lineWidth = Math.max(1.4, r * 0.16);
-        ctx.strokeStyle = "#261911";
+        ctx.strokeStyle = "#221610";
         ctx.stroke();
       } else {
-        // 3/4 profile crisp goatee wrapping mouth & chin
         ctx.beginPath();
-        ctx.moveTo(fx - r * 0.10, mouthY - r * 0.04);
+        ctx.moveTo(fx - r * 0.08, mouthY - r * 0.04);
         ctx.quadraticCurveTo(fx + r * 0.28, mouthY - r * 0.16, fx + r * 0.56, mouthY + r * 0.02);
         ctx.quadraticCurveTo(fx + r * 0.54, cy + r * 0.98, fx + r * 0.12, cy + r * 0.98);
-        ctx.quadraticCurveTo(fx - r * 0.16, cy + r * 0.72, fx - r * 0.10, mouthY - r * 0.04);
+        ctx.quadraticCurveTo(fx - r * 0.16, cy + r * 0.72, fx - r * 0.08, mouthY - r * 0.04);
         ctx.closePath();
         ctx.fill(); ctx.stroke();
       }
     } else if (hair === "mustache") {
-      // Classic bold handlebar / slugger stache
-      ctx.strokeStyle = "#261911";
+      ctx.strokeStyle = "#221610";
       ctx.lineCap = "round";
       ctx.lineWidth = Math.max(1.6, r * 0.22);
       ctx.beginPath();
       if (dir === 0) {
-        ctx.moveTo(cx - r * 0.46, mouthY + r * 0.04);
+        ctx.moveTo(cx - r * 0.48, mouthY + r * 0.04);
         ctx.quadraticCurveTo(cx - r * 0.20, mouthY - r * 0.16, cx, mouthY - r * 0.02);
-        ctx.quadraticCurveTo(cx + r * 0.20, mouthY - r * 0.16, cx + r * 0.46, mouthY + r * 0.04);
+        ctx.quadraticCurveTo(cx + r * 0.20, mouthY - r * 0.16, cx + r * 0.48, mouthY + r * 0.04);
       } else {
-        ctx.moveTo(fx - r * 0.22, mouthY + r * 0.05);
-        ctx.quadraticCurveTo(fx + r * 0.16, mouthY - r * 0.16, fx + r * 0.58, mouthY + r * 0.04);
+        ctx.moveTo(fx - r * 0.20, mouthY + r * 0.05);
+        ctx.quadraticCurveTo(fx + r * 0.18, mouthY - r * 0.16, fx + r * 0.58, mouthY + r * 0.04);
       }
       ctx.stroke();
     }
 
-    // 2. Eyewear (Shades or Classic Eye-Black)
-    if (eye === "shades") {
-      // Cool reflective sporty wraparound sunglasses
+    // 2. Eyewear (all retro-modern styles matching Nano Banana portraits!)
+    if (eye === "shades" || eye === "cyan_shades" || eye === "gold_visor" || eye === "rose_shades") {
+      const isGoldV = eye === "gold_visor";
+      const isRose = eye === "rose_shades";
+      const frameCol = isGoldV ? PAL.goldBright : (isRose ? "#f472b6" : "#00e5ff");
+      const lensFill = isGoldV
+        ? FX.fade(ctx, fx, eyeY - r * 0.2, fx + r, eyeY + r * 0.2, ["#fffbeb", "#f59e0b", "#b45309"])
+        : (isRose
+          ? FX.fade(ctx, fx, eyeY - r * 0.2, fx + r, eyeY + r * 0.2, ["#fda4af", "#e11d48", "#4c0519"])
+          : FX.fade(ctx, fx, eyeY - r * 0.2, fx + r, eyeY + r * 0.2, ["#fde047", "#00e5ff", "#1d4ed8"]));
       if (dir === 0) {
-        const lw = r * 0.78, lh = r * 0.34;
-        FX.box(ctx, cx - lw, eyeY - lh * 0.5, lw * 2, lh, lh * 0.42);
-        FX.ink(ctx, "#0b1220", Math.max(0.9, r * 0.09), "#38bdf8");
-        // Reflective cyan/gold lens sheen
-        ctx.strokeStyle = "rgba(125, 249, 255, 0.78)";
+        const lw = r * 0.82, lh = r * 0.36;
+        FX.box(ctx, cx - lw, eyeY - lh * 0.5, lw * 2, lh, lh * 0.40);
+        FX.ink(ctx, lensFill, Math.max(1.0, r * 0.10), frameCol);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
         ctx.lineWidth = Math.max(1.0, r * 0.11);
         ctx.beginPath();
-        ctx.moveTo(cx - lw * 0.74, eyeY + lh * 0.22); ctx.lineTo(cx - lw * 0.24, eyeY - lh * 0.28);
-        ctx.moveTo(cx + lw * 0.18, eyeY + lh * 0.22); ctx.lineTo(cx + lw * 0.68, eyeY - lh * 0.28);
+        ctx.moveTo(cx - lw * 0.72, eyeY + lh * 0.24); ctx.lineTo(cx - lw * 0.22, eyeY - lh * 0.28);
+        ctx.moveTo(cx + lw * 0.16, eyeY + lh * 0.24); ctx.lineTo(cx + lw * 0.68, eyeY - lh * 0.28);
         ctx.stroke();
       } else {
-        const sx = fx - r * 0.22, sy = eyeY - r * 0.18, sw = r * 0.92, sh = r * 0.36;
-        // Temple arm back toward ear
-        ctx.strokeStyle = "#0f172a";
-        ctx.lineWidth = Math.max(1.2, r * 0.13);
-        ctx.beginPath(); ctx.moveTo(cx - r * 0.52, eyeY - r * 0.04); ctx.lineTo(sx + 2, eyeY - r * 0.02); ctx.stroke();
-        // Wraparound lens frame
-        FX.box(ctx, sx, sy, sw, sh, sh * 0.42);
-        FX.ink(ctx, "#09101f", Math.max(0.9, r * 0.09), "#38bdf8");
-        // Specular diagonal lens reflection
-        ctx.strokeStyle = "rgba(125, 249, 255, 0.85)";
-        ctx.lineWidth = Math.max(1.0, r * 0.12);
+        const sx = fx - r * 0.24, sy = eyeY - r * 0.19, sw = r * 0.98, sh = r * 0.38;
+        ctx.strokeStyle = frameCol;
+        ctx.lineWidth = Math.max(1.3, r * 0.13);
+        ctx.beginPath(); ctx.moveTo(cx - r * 0.64, eyeY - r * 0.04); ctx.lineTo(sx + 2, eyeY - r * 0.02); ctx.stroke();
+        FX.box(ctx, sx, sy, sw, sh, sh * 0.38);
+        FX.ink(ctx, lensFill, Math.max(1.0, r * 0.10), frameCol);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.88)";
+        ctx.lineWidth = Math.max(1.0, r * 0.11);
         ctx.beginPath();
-        ctx.moveTo(sx + sw * 0.22, sy + sh * 0.82); ctx.lineTo(sx + sw * 0.56, sy + sh * 0.18);
-        ctx.moveTo(sx + sw * 0.62, sy + sh * 0.82); ctx.lineTo(sx + sw * 0.82, sy + sh * 0.25);
+        ctx.moveTo(sx + sw * 0.20, sy + sh * 0.82); ctx.lineTo(sx + sw * 0.56, sy + sh * 0.16);
+        ctx.moveTo(sx + sw * 0.60, sy + sh * 0.82); ctx.lineTo(sx + sw * 0.82, sy + sh * 0.24);
         ctx.stroke();
       }
-    } else if (eye === "eyeblack") {
-      // Classic twin dark charcoal grease stripes under eyes
-      ctx.fillStyle = "#111827";
+      // Signature sport eye-black stripe under cyan_shades (b0.jpg!)
+      if (eye === "cyan_shades") {
+        ctx.fillStyle = "#0b1120";
+        if (dir === 0) {
+          ctx.fillRect(cx - r * 0.58, eyeY + r * 0.24, r * 0.36, r * 0.12);
+          ctx.fillRect(cx + r * 0.22, eyeY + r * 0.24, r * 0.36, r * 0.12);
+        } else {
+          ctx.fillRect(fx - r * 0.06, eyeY + r * 0.24, r * 0.38, r * 0.12);
+        }
+      }
+    } else if (eye === "aviators") {
+      // Mirrored sunset-gold aviators (matching b2.jpg!)
+      const avGrad = FX.fade(ctx, fx, eyeY - r * 0.2, fx, eyeY + r * 0.25, ["#fffbeb", "#f59e0b", "#c2410c", "#3b0764"]);
       if (dir === 0) {
-        FX.box(ctx, cx - r * 0.56, eyeY + r * 0.06, r * 0.38, r * 0.15, 1.2); ctx.fill();
-        FX.box(ctx, cx + r * 0.18, eyeY + r * 0.06, r * 0.38, r * 0.15, 1.2); ctx.fill();
+        FX.disc(ctx, cx - r * 0.38, eyeY + r * 0.03, r * 0.34, r * 0.26);
+        FX.ink(ctx, avGrad, Math.max(1.0, r * 0.10), PAL.goldBright);
+        FX.disc(ctx, cx + r * 0.38, eyeY + r * 0.03, r * 0.34, r * 0.26);
+        FX.ink(ctx, avGrad, Math.max(1.0, r * 0.10), PAL.goldBright);
+        ctx.strokeStyle = PAL.goldBright; ctx.lineWidth = Math.max(1.0, r * 0.10);
+        ctx.beginPath(); ctx.moveTo(cx - r * 0.12, eyeY - r * 0.12); ctx.lineTo(cx + r * 0.12, eyeY - r * 0.12); ctx.stroke();
       } else {
-        FX.box(ctx, fx - r * 0.08, eyeY + r * 0.08, r * 0.42, r * 0.15, 1.2); ctx.fill();
-        FX.box(ctx, fx + r * 0.40, eyeY + r * 0.08, r * 0.30, r * 0.14, 1.2); ctx.fill();
+        ctx.strokeStyle = PAL.goldBright; ctx.lineWidth = Math.max(1.1, r * 0.11);
+        ctx.beginPath(); ctx.moveTo(cx - r * 0.62, eyeY - r * 0.05); ctx.lineTo(fx - r * 0.12, eyeY - r * 0.04); ctx.stroke();
+        FX.disc(ctx, fx + r * 0.10, eyeY + r * 0.03, r * 0.32, r * 0.26);
+        FX.ink(ctx, avGrad, Math.max(1.0, r * 0.10), PAL.goldBright);
+        FX.disc(ctx, fx + r * 0.56, eyeY + r * 0.03, r * 0.26, r * 0.25);
+        FX.ink(ctx, avGrad, Math.max(1.0, r * 0.10), PAL.goldBright);
+        ctx.strokeStyle = PAL.goldBright; ctx.lineWidth = Math.max(1.0, r * 0.09);
+        ctx.beginPath(); ctx.moveTo(fx + r * 0.26, eyeY - r * 0.14); ctx.lineTo(fx + r * 0.44, eyeY - r * 0.14); ctx.stroke();
+      }
+    } else if (eye === "round_shades" || eye === "amber_glasses" || eye === "clear_glasses") {
+      const fillC = eye === "round_shades" ? "#111827" : (eye === "amber_glasses" ? "rgba(245, 158, 11, 0.55)" : "rgba(224, 247, 250, 0.28)");
+      const rimC = eye === "round_shades" ? PAL.goldBright : (eye === "amber_glasses" ? "#fb923c" : "#1e293b");
+      if (dir === 0) {
+        FX.disc(ctx, cx - r * 0.36, eyeY, r * 0.27); FX.ink(ctx, fillC, Math.max(1.0, r * 0.10), rimC);
+        FX.disc(ctx, cx + r * 0.36, eyeY, r * 0.27); FX.ink(ctx, fillC, Math.max(1.0, r * 0.10), rimC);
+        ctx.strokeStyle = rimC; ctx.lineWidth = Math.max(1.0, r * 0.09);
+        ctx.beginPath(); ctx.moveTo(cx - r * 0.09, eyeY); ctx.lineTo(cx + r * 0.09, eyeY); ctx.stroke();
+      } else {
+        ctx.strokeStyle = rimC; ctx.lineWidth = Math.max(1.0, r * 0.10);
+        ctx.beginPath(); ctx.moveTo(cx - r * 0.62, eyeY - r * 0.04); ctx.lineTo(fx - r * 0.12, eyeY - r * 0.02); ctx.stroke();
+        FX.disc(ctx, fx + r * 0.10, eyeY, r * 0.25); FX.ink(ctx, fillC, Math.max(1.0, r * 0.10), rimC);
+        FX.disc(ctx, fx + r * 0.54, eyeY, r * 0.22); FX.ink(ctx, fillC, Math.max(1.0, r * 0.10), rimC);
+      }
+    } else if (eye === "eyeblack") {
+      ctx.fillStyle = "#0b1120";
+      if (dir === 0) {
+        FX.box(ctx, cx - r * 0.56, eyeY + r * 0.10, r * 0.38, r * 0.15, 1.2); ctx.fill();
+        FX.box(ctx, cx + r * 0.18, eyeY + r * 0.10, r * 0.38, r * 0.15, 1.2); ctx.fill();
+      } else {
+        FX.box(ctx, fx - r * 0.08, eyeY + r * 0.11, r * 0.42, r * 0.15, 1.2); ctx.fill();
+        FX.box(ctx, fx + r * 0.40, eyeY + r * 0.11, r * 0.30, r * 0.14, 1.2); ctx.fill();
       }
     }
     ctx.restore();
+  }
+
+  /**
+   * Renders a Nano Banana player portrait inside a sleek retro-modern chamfered gold/cyan frame,
+   * with a crisp vector headshot fallback if the image is still loading or running in Node.
+   */
+  function drawPlayerPortrait(ctx, portraitId, cx, cy, size, accentCol, fallbackEntity, fallbackColors) {
+    const s = Math.max(18, size || 44);
+    const half = s * 0.5;
+    const x = cx - half, y = cy - half;
+    const cut = Math.max(4, Math.min(10, s * 0.15));
+    const accent = accentCol || PAL.goldBright;
+    const pid = String(portraitId || "b0");
+    const img = ASSETS.portraits && ASSETS.portraits[pid];
+    const hasImg = Boolean(ASSETS.portraitsReady && ASSETS.portraitsReady[pid] && img && img.naturalWidth > 0);
+
+    ctx.save();
+    // Outer drop shadow
+    chamferBox(ctx, x + 2, y + 3, s, s, cut);
+    ctx.fillStyle = "rgba(3, 6, 15, 0.55)";
+    ctx.fill();
+
+    // Base metallic frame
+    chamferBox(ctx, x, y, s, s, cut);
+    FX.ink(ctx, PAL.navyDark, 2.0, INK);
+
+    // Clipped portrait interior
+    ctx.save();
+    chamferBox(ctx, x + 2, y + 2, s - 4, s - 4, Math.max(2, cut - 1.5));
+    ctx.clip();
+    if (hasImg) {
+      const iw = img.naturalWidth, ih = img.naturalHeight;
+      const side = Math.min(iw, ih);
+      const sx = (iw - side) * 0.5, sy = (ih - side) * 0.35;
+      ctx.drawImage(img, sx, sy, side, side, x + 2, y + 2, s - 4, s - 4);
+    } else {
+      // Crisp retro-modern vector headshot fallback (Node-safe!)
+      const cols = fallbackColors || YOU;
+      const app = getAppearance(fallbackEntity || { id: 0 });
+      ctx.fillStyle = FX.fade(ctx, x, y, x, y + s, [PAL.navyLit, PAL.duskPlum, PAL.duskCoral]);
+      ctx.fillRect(x, y, s, s);
+      FX.disc(ctx, cx, cy + half * 0.85, half * 0.78, half * 0.52);
+      FX.ink(ctx, cols[0], 1.5, INK);
+      drawPlayerJewelry(ctx, cx, cy + half * 0.42, half * 0.42, app, 0);
+      const hr = half * 0.46;
+      drawHairUnderCap(ctx, cx, cy + hr * 0.08, hr, app, 0);
+      FX.disc(ctx, cx, cy + hr * 0.08, hr);
+      FX.ink(ctx, getSkinColor(app.skin), 1.5, INK);
+      drawFacialDetails(ctx, cx, cy + hr * 0.08, hr, app, 0);
+      FX.disc(ctx, cx, cy - hr * 0.56, hr * 1.06, hr * 0.68);
+      FX.ink(ctx, cols[2], 1.5, INK);
+      FX.box(ctx, cx - hr * 0.92, cy - hr * 0.48, hr * 1.84, hr * 0.28, 1.5);
+      FX.ink(ctx, cols[2], 1.2, INK);
+    }
+    // Subtle top-left broadcast glass sheen
+    ctx.fillStyle = "rgba(255, 255, 255, 0.10)";
+    FX.poly(ctx, [x + 2, y + 2, x + s * 0.75, y + 2, x + s * 0.28, y + s * 0.48, x + 2, y + s * 0.48]);
+    ctx.fill();
+    ctx.restore();
+
+    // Inner bright gold/cyan chamfered border trim
+    chamferBox(ctx, x + 1.2, y + 1.2, s - 2.4, s - 2.4, Math.max(2, cut - 1));
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = s >= 64 ? 2.2 : 1.6;
+    ctx.stroke();
+
+    // Subtle corner metallic glint on large portraits
+    if (s >= 50 && FX.comicStar) {
+      FX.comicStar(ctx, x + s - cut * 0.8, y + cut * 0.8, 3.8, PAL.goldCream);
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Strict guard ensuring "BARRELED!" NEVER displays after a fielding attempt (`field_result`)
+   * — ONLY at immediate bat contact / during an active barreled `hitBall` flight.
+   */
+  const FIELDING_MSG_RE = /CAUGHT|DIVING|WEB GEM|DOUBLE PLAY|SAC FLY|SACRIFICE FLY|THROWN OUT|GUNNED|BEATS THE THROW|OVERTHROW|ERROR|DROPPED|OUT \d\/3|FIELDED|STRUCK 'EM OUT|CAUGHT LOOKING|GROUND OUT|FLY OUT|LINE OUT|CPU SINGLE|CPU DOUBLE|CPU TRIPLE/i;
+  function isBarreledBannerAllowed(s, ui) {
+    if (!s) return false;
+    if (ui && ui.suppressBarreled) return false;
+    if (s.phase === "fieldPlay" || s.phase === "fieldSwing" || s.phase === "fieldWait") return false;
+    const msg = String(s.msg || "");
+    if (FIELDING_MSG_RE.test(msg)) return false;
+    const lr = s.lastResult || null;
+    if (lr && lr.fromFielding) return false;
+    if (s.hitBall && s.hitBall.barreled && !s.hitBall.landed) return true;
+    const lrBarreled = Boolean(lr && (lr.barreled || lr.quality === "barreled"));
+    if (!lrBarreled) return false;
+    // Only allow post-contact banner on offensive result phase (not CPU fielding result)
+    if (s.phase === "result" && (s.half === "top" || s.mode === "bp" || s.mode === "derby" || s.isMultiplayer)) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Shared 3D batted-ball trajectory evaluator used by BOTH drawBattedBall and the dynamic
+   * MLB The Show ball-tracking camera so camera & visuals lock onto the exact same 3D ball!
+   */
+  function evalHitBall3D(hb, uOverride) {
+    if (!hb) return null;
+    const dur = Math.max(0.2, hb.dur || 1.75);
+    const u = uOverride !== undefined ? FX.clamp(uOverride, 0, 1) : FX.clamp((hb.t || 0) / dur, 0, 1);
+    const sp = Math.abs(hb.spray || 0) > 1.6 ? (hb.spray * Math.PI / 180) : (hb.spray || 0);
+    const dist = hb.dist || 260;
+    const depth = FX.clamp(dist / 405, 0.16, 1.32);
+
+    const tx = PLATE.x + sp * 355 * Math.min(1.18, depth);
+    const wallY = wallYAt(FX.clamp(tx, 0, SW));
+    const ty = FX.lerp(PLATE.y - 10, wallY + 6, Math.min(1.26, depth));
+
+    let traj = hb.trajectory || null;
+    if (!traj) {
+      if (hb.isHR || dist >= 385) traj = "moonshot";
+      else if (dist <= 235 && ((hb.peakZ !== undefined && hb.peakZ <= 2 ? hb.peakZ * 240 : (hb.peakZ || 115)) < 88)) traj = "laser_infield";
+      else traj = "gap_liner";
+    }
+
+    const rawPeak = (hb.peakZ !== undefined && hb.peakZ <= 2) ? (hb.peakZ * 240) : (hb.peakZ || 115);
+    let peakPx = FX.clamp(rawPeak, 26, 250);
+    if (hb.barreled) {
+      if (traj === "laser_infield") peakPx = FX.clamp(rawPeak, 20, 48);
+      else if (traj === "gap_liner") peakPx = FX.clamp(rawPeak, 60, 118);
+      else if (traj === "moonshot") peakPx = Math.max(170, FX.clamp(rawPeak, 170, 258));
+    }
+
+    // Smooth ground advance (lasers punch faster out of the box!)
+    const gU = (traj === "laser_infield") ? Math.pow(u, 0.84) : u;
+    const gx = FX.lerp(PLATE.x, tx, gU);
+    const gy = FX.lerp(PLATE.y - 6, ty, gU);
+
+    let arc;
+    if (traj === "moonshot" || hb.isHR) {
+      arc = Math.sin(Math.min(1, u * 0.90) * Math.PI);
+    } else if (traj === "laser_infield") {
+      // Screaming low-altitude infield rocket with crisp late skip hop
+      arc = u < 0.72 ? Math.sin((u / 0.72) * Math.PI) : Math.sin(((u - 0.72) / 0.28) * Math.PI) * 0.34;
+    } else {
+      // Blazing outfield gap liner
+      arc = Math.sin(u * Math.PI);
+    }
+    const z = arc * peakPx;
+    return { x: gx, y: gy - z, gx, gy, z, u, tx, ty, traj, peakPx };
   }
 
   /** Paints the tapered baseball bat with the player's selected Bat Finish & animated shimmer. */
@@ -884,25 +1335,96 @@
     }
   }
 
-  /** Paints curved stadium roof canopy overhang with steel rafters matching cover.jpg! */
+  /** Paints curved 3D stadium roof canopy overhang with steel rafters, diagonal support pillars & cast upper-deck shadow! */
   function paintStadiumCanopy(g, x0, x1, accentCol) {
-    // Dark steel cantilevered canopy shell above upper deck (-128..-110)
-    traceWallBand(g, x0, x1, 28, -128, -110);
-    FX.ink(g, FX.fade(g, 0, 24, 0, 120, ["#080e1f", "#142244"]), 2.2, INK);
+    // 3D cast overhang shadow falling beneath the roof canopy onto the upper deck (-110..-98)
+    traceWallBand(g, x0, x1, 28, -110, -96);
+    g.fillStyle = "rgba(4, 8, 18, 0.48)";
+    g.fill();
+
+    // Diagonal 3D steel support pillars anchoring the canopy down to the upper concourse
+    g.save();
+    for (let px = x0 + 36; px <= x1 - 36; px += 104) {
+      if (px > 332 && px < 628) continue;
+      const wy = wallYAt(px);
+      const lean = px < 480 ? -6 : 6;
+      g.strokeStyle = INK;
+      g.lineWidth = 5.4;
+      g.beginPath(); g.moveTo(px, wy - 112); g.lineTo(px + lean, wy - 76); g.stroke();
+      g.strokeStyle = "#223357";
+      g.lineWidth = 2.6;
+      g.beginPath(); g.moveTo(px, wy - 112); g.lineTo(px + lean, wy - 76); g.stroke();
+      // Subtle sunlit front highlight edge on pillar
+      g.strokeStyle = "rgba(255, 251, 235, 0.24)";
+      g.lineWidth = 0.9;
+      g.beginPath(); g.moveTo(px - 1, wy - 111); g.lineTo(px + lean - 1, wy - 77); g.stroke();
+    }
+    g.restore();
+
+    // Dark steel cantilevered canopy shell above upper deck (-129..-110)
+    traceWallBand(g, x0, x1, 28, -129, -110);
+    FX.ink(g, FX.fade(g, 0, 24, 0, 120, ["#070d1d", "#15254a"]), 2.2, INK);
+    // Warm sunlit 3D roof lip top bevel (-131..-128)
+    traceWallBand(g, x0, x1, 28, -131.5, -128.5);
+    g.fillStyle = "rgba(255, 248, 220, 0.18)";
+    g.fill();
     // Steel roof rafters every 52px
-    g.strokeStyle = "rgba(56, 189, 248, 0.16)";
+    g.strokeStyle = "rgba(56, 189, 248, 0.18)";
     g.lineWidth = 1.4;
     for (let rx = x0; rx <= x1; rx += 52) {
       if (rx > 344 && rx < 616) continue;
       const wy = wallYAt(rx);
-      g.beginPath(); g.moveTo(rx, wy - 127); g.lineTo(rx, wy - 110); g.stroke();
+      g.beginPath(); g.moveTo(rx, wy - 128); g.lineTo(rx, wy - 110); g.stroke();
     }
     // Bright metallic/neon underside rim strip along canopy lip
     traceWallBand(g, x0, x1, 28, -112.5, -109.5);
     g.fillStyle = accentCol || PAL.cyanRim;
-    g.globalAlpha = 0.55;
+    g.globalAlpha = 0.62;
     g.fill();
     g.globalAlpha = 1;
+  }
+
+  /** Paints 3D concrete seating tier risers, deep under-deck overhang shadow & subtle distant atmospheric dusk haze! */
+  function paint3DDeckDepth(g, x0, x1, parkId) {
+    g.save();
+    // 1. Subtle 3D stepped concrete tier risers along both upper & lower curved decks
+    const riserOffsets = [-102, -93, -84, -62, -53, -44];
+    for (let r = 0; r < riserOffsets.length; r++) {
+      const off = riserOffsets[r];
+      g.strokeStyle = r < 3 ? "rgba(255, 251, 235, 0.08)" : "rgba(255, 251, 235, 0.11)";
+      g.lineWidth = 1.3;
+      g.beginPath();
+      for (let x = x0; x <= x1; x += 28) {
+        const y = wallYAt(x) + off;
+        if (x === x0) g.moveTo(x, y); else g.lineTo(x, y);
+      }
+      g.stroke();
+      // Thin dark riser step crease right beneath each concrete tier edge
+      g.strokeStyle = "rgba(4, 8, 18, 0.34)";
+      g.lineWidth = 1.0;
+      g.beginPath();
+      for (let x = x0; x <= x1; x += 28) {
+        const y = wallYAt(x) + off + 1.4;
+        if (x === x0) g.moveTo(x, y); else g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+
+    // 2. Deep 3D under-deck overhang shadow falling beneath the mid-deck ribbon fascia onto the lower bowl!
+    traceWallBand(g, x0, x1, 28, -68, -56);
+    g.fillStyle = "rgba(4, 8, 18, 0.56)";
+    g.fill();
+    traceWallBand(g, x0, x1, 28, -56, -49);
+    g.fillStyle = "rgba(4, 8, 18, 0.24)";
+    g.fill();
+
+    // 3. Subtle glowing LED fascia spill light rim above the fascia ribbon
+    traceWallBand(g, x0, x1, 28, -81.5, -78.5);
+    g.fillStyle = parkId === "dome" ? "rgba(232, 121, 249, 0.30)"
+      : (parkId === "harbor" ? "rgba(56, 189, 248, 0.28)"
+      : (parkId === "sandlot" ? "rgba(251, 146, 60, 0.26)" : "rgba(0, 229, 255, 0.26)"));
+    g.fill();
+    g.restore();
   }
 
   function paintPark(g, park) {
@@ -1266,6 +1788,20 @@
       paintCurvedFasciaText(g, ["SLUG CITY", "BARREL ZONE", "PLAY BALL", "LIGHTNING CLUB"], -73, "#fffbeb");
     }
 
+    // Subtle warm/park atmospheric dusk haze separating distant skyline from stadium architecture + 3D deck overhang shadows!
+    {
+      const hazeCol = parkId === "dome" ? "rgba(168, 85, 247, 0.14)"
+        : (parkId === "harbor" ? "rgba(56, 189, 248, 0.14)"
+        : (parkId === "sandlot" ? "rgba(251, 146, 60, 0.16)" : "rgba(245, 161, 66, 0.14)"));
+      const hz = g.createLinearGradient(0, -10, 0, 125);
+      hz.addColorStop(0, "rgba(0,0,0,0)");
+      hz.addColorStop(0.55, hazeCol);
+      hz.addColorStop(1, "rgba(0,0,0,0)");
+      g.fillStyle = hz;
+      g.fillRect(-ox, -10, 1600, 135);
+      paint3DDeckDepth(g, -ox, parkId === "harbor" ? 396 : 1280, parkId);
+    }
+
     // ---- B. RADIAL AISLE STAIRS & MULTI-TIER CURVED GRAPHIC-NOVEL CROWD ----
     const shirts = parkId === "dome"
       ? ["#e879f9", "#00e5ff", "#fde047", "#fffbeb", "#a855f7", "#38bdf8", "#fb7185"]
@@ -1581,14 +2117,30 @@
     g.lineWidth = 2.4;
     g.stroke();
 
-    // Metallic Gold Top Home-Run Padding Rail with bright white specular sheen!
-    traceWallBand(g, -ox, 1280, 20, -37.2, -31.2);
-    FX.ink(g, parkId === "dome" ? "#e879f9" : FX.fade(g, 0, 120, 0, 215, [PAL.goldBright, PAL.goldMid]), 1.8, INK);
-    g.strokeStyle = "rgba(255, 254, 240, 0.72)";
+    // 3D Extruded Curved Outfield Wall Top Cap Ledge (warm sunlit horizontal wall thickness above vertical face!)
+    traceWallBand(g, -ox, 1280, 20, -40.8, -34.2);
+    const capGrad = parkId === "dome"
+      ? FX.fade(g, 0, 118, 0, 210, ["#4c1d95", "#2e1065"])
+      : (parkId === "sandlot" ? FX.fade(g, 0, 118, 0, 210, ["#fed7aa", "#d97706"])
+      : (parkId === "harbor" ? FX.fade(g, 0, 118, 0, 210, ["#bae6fd", "#0284c7"])
+      : FX.fade(g, 0, 118, 0, 210, ["#fef3c7", "#d97706"])));
+    FX.ink(g, capGrad, 1.8, INK);
+    // Subtle 3D panel expansion joints across the horizontal wall cap ledge
+    g.strokeStyle = "rgba(8, 13, 26, 0.28)";
+    g.lineWidth = 1.1;
+    for (let sx = -ox; sx <= 1280; sx += 56) {
+      const wy = wallYAt(sx);
+      g.beginPath(); g.moveTo(sx, wy - 40.5); g.lineTo(sx, wy - 34.4); g.stroke();
+    }
+
+    // Metallic Gold / Neon Front Home-Run Padding Rail with bright white specular sheen!
+    traceWallBand(g, -ox, 1280, 20, -35.8, -31.2);
+    FX.ink(g, parkId === "dome" ? "#e879f9" : FX.fade(g, 0, 120, 0, 215, [PAL.goldBright, PAL.goldMid]), 1.7, INK);
+    g.strokeStyle = "rgba(255, 254, 240, 0.80)";
     g.lineWidth = 1.3;
     g.beginPath();
     for (let x = -ox; x <= 1280; x += 24) {
-      const y = wallYAt(x) - 35.6;
+      const y = wallYAt(x) - 34.8;
       if (x === -ox) g.moveTo(x, y); else g.lineTo(x, y);
     }
     g.stroke();
@@ -1672,10 +2224,12 @@
       const dy = wallYAt(dx) + 3 + FX.rnd(d * 53.3) * 13;
       g.fillRect(dx, dy, 2.2, 1.5);
     }
-    // Crisp wall-base shadow & inner warning track lip
-    traceWallBand(g, -ox, 1280, 20, 0, 4.5);
-    g.fillStyle = "rgba(8, 13, 26, 0.26)"; g.fill();
-    g.strokeStyle = "rgba(56, 28, 12, 0.42)";
+    // 3D Soft Cast Wall Shadow Band falling forward onto the curved terracotta warning track!
+    traceWallBand(g, -ox, 1280, 20, 0, 6.5);
+    g.fillStyle = "rgba(6, 10, 22, 0.36)"; g.fill();
+    traceWallBand(g, -ox, 1280, 20, 6.5, 13.5);
+    g.fillStyle = "rgba(6, 10, 22, 0.16)"; g.fill();
+    g.strokeStyle = "rgba(56, 28, 12, 0.44)";
     g.lineWidth = 1.8;
     g.beginPath();
     for (let x = -ox; x <= 1280; x += 20) {
@@ -1714,7 +2268,7 @@
     g.stroke();
     g.restore();
 
-    // Crisp mowed infield grass diamond (fitted cleanly inside B1/B2/B3/PLATE)
+    // Crisp perspective-foreshortened mowed infield grass diamond (stripes converge naturally toward home plate!)
     const infieldCols = parkId === "dome"
       ? ["#16a34a", "#22c55e", "#15803d"]
       : (parkId === "harbor" ? ["#247b4c", "#329c62", "#207246"] : ["#34943c", "#46ae4b", "#318a37"]);
@@ -1728,9 +2282,16 @@
     g.fill();
     g.save();
     g.clip();
-    for (let sx = 280; sx < 680; sx += 24) {
-      g.fillStyle = ((sx / 24) | 0) % 2 ? stripeAlphaA : stripeAlphaB;
-      g.fillRect(sx, 310, 24, 180);
+    // Perspective-converging grass mowing stripes fanning toward home plate vanishing point
+    const vpX = PLATE.x, vpY = PLATE.y + 390;
+    for (let i = -8; i <= 8; i++) {
+      g.fillStyle = (i & 1) ? stripeAlphaA : stripeAlphaB;
+      const topX0 = PLATE.x + i * 24;
+      const topX1 = topX0 + 24;
+      const botX0 = FX.lerp(vpX, topX0, 0.72);
+      const botX1 = FX.lerp(vpX, topX1, 0.72);
+      FX.poly(g, [topX0, 315, topX1, 315, botX1, 485, botX0, 485]);
+      g.fill();
     }
     g.restore();
     // Crisp dark edge along infield grass cut
@@ -1740,7 +2301,7 @@
       BASES[1][0], BASES[1][1] + 22,
       BASES[2][0] + 36, BASES[2][1] - 1
     ]);
-    g.strokeStyle = "rgba(18, 52, 22, 0.42)";
+    g.strokeStyle = "rgba(18, 52, 22, 0.44)";
     g.lineWidth = 1.6;
     g.stroke();
 
@@ -1759,37 +2320,70 @@
     g.moveTo(PLATE.x, PLATE.y); g.lineTo(4, wallYAt(4));
     g.stroke();
 
-    // Crisp comic-outlined white canvas base bags (1B, 2B, 3B) with ground shadows
+    // 3D Extruded White/Slate Base Bags (1B, 2B, 3B) with directional stadium-light ground shadows!
     for (const [bx, by] of BASES) {
-      FX.shadow(g, bx, by + 3.2, 13, 4.8, 0.34);
+      // Directional stadium-light ground shadow
+      FX.shadow(g, bx + 2.2, by + 5.0, 14.5, 5.2, 0.36);
+      // 3D extruded slate-grey vertical side bevel faces
+      FX.poly(g, [bx - 12.5, by, bx, by + 5.8, bx + 12.5, by, bx + 12.5, by + 3.0, bx, by + 8.6, bx - 12.5, by + 3.0]);
+      FX.ink(g, "#cbd5e1", 1.5, INK);
+      // Shaded right-front bevel face for crisp 3D light direction
+      FX.poly(g, [bx, by + 5.8, bx + 12.5, by, bx + 12.5, by + 3.0, bx, by + 8.6]);
+      g.fillStyle = "rgba(15, 23, 42, 0.24)"; g.fill();
+      // Crisp beveled white canvas top diamond face
       FX.poly(g, [bx, by - 5.8, bx + 12.5, by, bx, by + 5.8, bx - 12.5, by]);
-      FX.ink(g, "#fffef8", 1.8, INK);
-      // Specular bevel highlight on upper half of base bag
-      FX.poly(g, [bx, by - 4.4, bx + 9.2, by - 0.5, bx, by + 0.6, bx - 9.2, by - 0.5]);
-      g.fillStyle = "rgba(255,255,255,0.65)"; g.fill();
+      FX.ink(g, "#fffef8", 1.7, INK);
+      FX.poly(g, [bx, by - 4.4, bx + 9.2, by - 0.5, bx, by + 0.8, bx - 9.2, by - 0.5]);
+      g.fillStyle = "rgba(255,255,255,0.75)"; g.fill();
     }
 
-    // Sculpted 3D-Shaded Pitching Mound (MOUND = 480, 368) with dark dirt landing trench!
-    FX.disc(g, MOUND.x, MOUND.y + 3.5, 45, 15);
-    g.fillStyle = "rgba(56, 28, 12, 0.34)"; g.fill();
-    FX.disc(g, MOUND.x, MOUND.y, 41.5, 13.8);
-    g.fillStyle = FX.fade(g, MOUND.x, MOUND.y - 14, MOUND.x, MOUND.y + 14, ["#e0a56b", "#c5864e", "#9b6030"]);
+    // Genuinely Sculpted 3D Conical Raised Pitcher's Mound (MOUND = 480, 368)!
+    // 1. Directional outer base drop shadow (lower-right from overhead floodlights)
+    g.fillStyle = "rgba(28, 14, 6, 0.36)";
+    g.beginPath(); g.ellipse(MOUND.x + 5, MOUND.y + 5.5, 48, 16.5, 0.04, 0, FX.TAU); g.fill();
+    // 2. Sculpted 3D conical clay dome with off-center radial highlight crest
+    FX.disc(g, MOUND.x, MOUND.y, 43.5, 14.8);
+    const moundRad = g.createRadialGradient(MOUND.x - 11, MOUND.y - 6.5, 3, MOUND.x + 3, MOUND.y + 2, 46);
+    moundRad.addColorStop(0.00, "#efbe88");
+    moundRad.addColorStop(0.42, "#ce8d54");
+    moundRad.addColorStop(0.78, "#a66836");
+    moundRad.addColorStop(1.00, "#7c4720");
+    g.fillStyle = moundRad;
     g.fill();
-    g.strokeStyle = "rgba(56, 28, 12, 0.35)"; g.lineWidth = 1.4; g.stroke();
-    // Sunlit crown rim on mound top
-    FX.disc(g, MOUND.x - 4, MOUND.y - 4, 24, 6.5);
-    g.fillStyle = "rgba(255, 240, 200, 0.16)"; g.fill();
-    // Dark worn cleat landing trench in front of rubber
-    FX.disc(g, MOUND.x, MOUND.y + 6.2, 11, 3.0);
-    g.fillStyle = "rgba(58, 28, 10, 0.36)"; g.fill();
-    FX.box(g, MOUND.x - 10.5, MOUND.y - 2.6, 21, 4.2, 1);
-    FX.ink(g, "#ffffff", 1.4, INK);
+    g.strokeStyle = "rgba(48, 22, 10, 0.42)"; g.lineWidth = 1.5; g.stroke();
+    // 3. Curved slope shadow crescent along lower-right mound rim + sunlit upper-left crest highlight
+    g.save();
+    FX.disc(g, MOUND.x, MOUND.y, 42.5, 14.2);
+    g.clip();
+    g.strokeStyle = "rgba(38, 16, 6, 0.34)";
+    g.lineWidth = 5.5;
+    g.beginPath(); g.ellipse(MOUND.x + 4, MOUND.y + 3, 41, 13.5, 0, 0.12, Math.PI * 0.85); g.stroke();
+    g.fillStyle = "rgba(255, 244, 210, 0.22)";
+    FX.disc(g, MOUND.x - 9, MOUND.y - 5.2, 22, 5.5); g.fill();
+    g.restore();
+    // 4. Dark worn cleats landing trench carved down the front slope toward home plate
+    FX.disc(g, MOUND.x, MOUND.y + 7.2, 12.5, 3.4);
+    g.fillStyle = "rgba(52, 24, 9, 0.42)"; g.fill();
+    FX.disc(g, MOUND.x + 1.5, MOUND.y + 9.2, 6.5, 1.8);
+    g.fillStyle = "rgba(42, 18, 6, 0.32)"; g.fill();
+    // 5. Crisp 3D White Pitching Rubber with slate side edge & cast shadow
+    FX.shadow(g, MOUND.x + 1, MOUND.y + 2.4, 12.5, 2.6, 0.35);
+    g.fillStyle = "#94a3b8";
+    g.fillRect(MOUND.x - 10.5, MOUND.y + 0.5, 21, 3.0);
+    g.strokeStyle = INK; g.lineWidth = 1.2; g.strokeRect(MOUND.x - 10.5, MOUND.y + 0.5, 21, 3.0);
+    FX.box(g, MOUND.x - 10.5, MOUND.y - 2.6, 21, 3.8, 0.8);
+    FX.ink(g, "#ffffff", 1.3, INK);
 
     // Home plate dirt circle & batter's / catcher's boxes (PLATE = 480, 500)
-    FX.disc(g, PLATE.x, PLATE.y + 8, 92, 33);
+    FX.disc(g, PLATE.x, PLATE.y + 8, 94, 34);
     g.fillStyle = FX.fade(g, PLATE.x, PLATE.y - 24, PLATE.x, PLATE.y + 42, [dirtCols[1], dirtCols[0]]);
     g.fill();
-    g.strokeStyle = "rgba(56, 28, 12, 0.35)"; g.lineWidth = 1.8; g.stroke();
+    g.strokeStyle = "rgba(56, 28, 12, 0.38)"; g.lineWidth = 1.8; g.stroke();
+
+    // Subtle worn dark cleat scuffs inside left & right batter's boxes
+    g.fillStyle = "rgba(52, 24, 10, 0.24)";
+    FX.disc(g, PLATE.x - 46, PLATE.y + 10, 11, 4.2); g.fill();
+    FX.disc(g, PLATE.x + 46, PLATE.y + 10, 11, 4.2); g.fill();
 
     // Subtle translucent pro-ballpark `SC` Diamond Crest field stencil watermark on the apron behind Home Plate!
     g.save();
@@ -1814,6 +2408,18 @@
     g.strokeStyle = "rgba(255, 254, 248, 0.48)";
     g.lineWidth = 1.6;
     g.strokeRect(PLATE.x - 24, PLATE.y + 24, 48, 32);
+
+    // 3D Extruded Home Plate with slate rubber edge & ground shadow
+    FX.shadow(g, PLATE.x + 1.5, PLATE.y + 7.5, 16, 6.2, 0.34);
+    FX.poly(g, [
+      PLATE.x - 13, PLATE.y + 4,
+      PLATE.x, PLATE.y + 11,
+      PLATE.x + 13, PLATE.y + 4,
+      PLATE.x + 13, PLATE.y + 7.2,
+      PLATE.x, PLATE.y + 14.2,
+      PLATE.x - 13, PLATE.y + 7.2
+    ]);
+    FX.ink(g, "#94a3b8", 1.5, INK);
     FX.poly(g, [
       PLATE.x - 13, PLATE.y - 4,
       PLATE.x + 13, PLATE.y - 4,
@@ -1821,38 +2427,52 @@
       PLATE.x, PLATE.y + 11,
       PLATE.x - 13, PLATE.y + 4
     ]);
-    FX.ink(g, "#ffffff", 2.2, INK);
+    FX.ink(g, "#ffffff", 2.0, INK);
 
-    // Default 3B (left) and 1B (right) Dugout geometry (labels drawn live per team/mode)
-    paintDugout(g, 36, 444, 1, YOU[0], "");
-    paintDugout(g, 924, 444, -1, CPU[0], "");
-  }
-
-  function paintDugout(g, x, y, dir, roofColor, label) {
-    g.save();
-    g.translate(x, y);
-    if (dir < 0) g.scale(-1, 1);
-    FX.poly(g, [-14, 10, 118, -22, 118, 32, -14, 68]);
-    FX.ink(g, "#111827", 1.8, INK);
-    FX.poly(g, [0, 38, 106, 8, 106, 17, 0, 48]);
-    g.fillStyle = "#8d5b34"; g.fill();
-    FX.poly(g, [-24, 6, 124, -30, 134, -18, -14, 20]);
-    FX.ink(g, roofColor, 2, INK);
-    g.strokeStyle = "rgba(255,255,255,0.30)";
-    g.lineWidth = 2;
-    g.beginPath(); g.moveTo(-18, 8); g.lineTo(124, -26); g.stroke();
-    g.strokeStyle = "#cbd5e1";
-    g.lineWidth = 2;
-    g.beginPath();
-    g.moveTo(4, 34); g.lineTo(116, 4);
-    for (let i = 0; i <= 4; i++) {
-      const px = 8 + i * 26, py = 33 - i * 7;
-      g.moveTo(px, py); g.lineTo(px, py + 24);
+    // ---- H. CLEAN OPEN 3D FOUL TERRITORY: ON-DECK BATTING CIRCLES & LOW PADDED BASELINE RAILS (NO DUGOUTS!) ----
+    // 1. Foreshortened 3D On-Deck Batting Circles on both left (3B) & right (1B) foul turf
+    for (const [oxc, oyc] of [[186, 492], [774, 492]]) {
+      // Subtle clay/turf wear ring
+      FX.disc(g, oxc, oyc + 1.5, 41, 15.2);
+      g.fillStyle = "rgba(18, 52, 22, 0.24)"; g.fill();
+      // Crisp outer chalk circle
+      g.strokeStyle = "rgba(255, 254, 248, 0.78)";
+      g.lineWidth = 2.0;
+      FX.disc(g, oxc, oyc, 35, 12.8);
+      g.stroke();
+      // Dark 3D beveled rubber on-deck batting mat
+      FX.disc(g, oxc, oyc + 1.4, 22, 8.2);
+      g.fillStyle = "rgba(6, 10, 22, 0.42)"; g.fill();
+      FX.disc(g, oxc, oyc, 21.5, 7.8);
+      FX.ink(g, "#162038", 1.6, INK);
+      // Inner concentric gold/cyan pro-ballpark target ring
+      g.strokeStyle = parkId === "dome" ? "rgba(0, 229, 255, 0.55)" : "rgba(253, 224, 71, 0.52)";
+      g.lineWidth = 1.2;
+      FX.disc(g, oxc, oyc, 14.5, 5.2);
+      g.stroke();
     }
-    g.stroke();
-    g.restore();
-    if (label) {
-      FX.text(g, label, x + dir * 52, y - 8, { size: 9.5, weight: 900, font: FONT, color: "#f8fafc", line: INK, width: 2.8 });
+
+    // 2. Sleek Low 3D Dark-Navy Padded Baseline Fence / Tarp Line along outer foreground edges (opens up the field!)
+    for (const side of [-1, 1]) {
+      const xOuter = side < 0 ? -310 : 1270;
+      const xInner = side < 0 ? 46 : 914;
+      const yOuter = 456;
+      const yInner = 648;
+      // Soft cast turf shadow inside baseline rail
+      FX.poly(g, [xOuter, yOuter + 14, xInner + side * -12, yInner + 6, xInner, yInner + 16, xOuter, yOuter + 24]);
+      g.fillStyle = "rgba(4, 8, 18, 0.34)"; g.fill();
+      // Low dark-navy padded cushion wall
+      FX.poly(g, [xOuter, yOuter, xInner, yInner - 18, xInner, yInner + 4, xOuter, yOuter + 22]);
+      FX.ink(g, FX.fade(g, 0, yOuter, 0, yInner, ["#122142", "#091124"]), 2.0, INK);
+      // Sunlit 3D top padding cap rail + sleek metallic trim stripe
+      FX.poly(g, [xOuter, yOuter - 5, xInner, yInner - 23, xInner, yInner - 17, xOuter, yOuter + 1]);
+      FX.ink(g, "#1e325c", 1.5, INK);
+      g.strokeStyle = parkId === "dome" ? PAL.cyanNeon : PAL.goldBright;
+      g.lineWidth = 1.8;
+      g.beginPath();
+      g.moveTo(xOuter, yOuter + 4);
+      g.lineTo(xInner, yInner - 14);
+      g.stroke();
     }
   }
 
@@ -2004,10 +2624,11 @@
       s.phase === "brawl" ||
       s.phase === "intro" ||
       (s.derby && s.derby.fireball) ||
-      (s.lastResult && (s.lastResult.barreled || s.lastResult.quality === "barreled") && s.msgT > 0) ||
+      (s.hitBall && s.hitBall.barreled && !s.hitBall.landed) ||
+      (isBarreledBannerAllowed(s, ui) && s.msgT > 0) ||
       (/HOME RUN|TRIPLE|DOUBLE|YOU WIN|WEB GEM|STOLEN BASE|DOUBLE PLAY|SACRIFICE FLY|PAINTED CORNER|STRIKEOUT|STRIKE THREE|BRAWL WON|EJECTED|CHARGE THE MOUND|BUFF|UNLOCKED|FIREBALL/i.test(msg) && (s.msgT > 0 || s.status === "gameOver"))
     );
-    const cheerAmp = calm ? 0 : (isHype ? 6.4 : 1.2);
+    const cheerAmp = calm ? 0 : (isHype ? 6.8 : 1.2);
     const shirts = [oppColors[0], youColors[0], "#fde047", "#fffbeb", "#16a34a", "#f97316", "#0284c7", "#a855f7"];
     const caps = [youColors[2], oppColors[2], "#091124", "#fde047"];
     const crowdLimitX = parkId === "harbor" ? 388 : 1260;
@@ -2055,13 +2676,9 @@
     // 3b. Live Animated Wind Pennant on curved RF wall
     drawWindPennant(ctx, park, t);
 
-    // 3c. Live Team-Colored Accents on Dugouts & Jumbotron Side Crests
-    const leftLbl = s.isMultiplayer ? (getTeamLabel(s, 0) + " DUGOUT") : "YOU DUGOUT";
-    const rightLbl = s.isMultiplayer ? (getTeamLabel(s, 1) + " DUGOUT") : (s.rivalTeam && s.rivalTeam.short ? (s.rivalTeam.short.toUpperCase() + " DUGOUT") : "CPU DUGOUT");
-    paintDugout(ctx, 36, 444, 1, youColors[0], leftLbl);
+    // 3c. Live Team-Colored Accents on Jumbotron Side Crests (dugouts removed for clean 3D open foul territory!)
     ctx.fillStyle = youColors[0];
     ctx.fillRect(357, 20, 4, 74);
-    paintDugout(ctx, 924, 444, -1, oppColors[0], rightLbl);
     ctx.fillStyle = oppColors[0];
     ctx.fillRect(599, 20, 4, 74);
 
@@ -2079,7 +2696,7 @@
     const parkTicker = `${String(park.name || "SLUG CITY PARK").toUpperCase()} · ${String(park.windLabel || "CALM").toUpperCase()}`;
     const msg = s.msg || "";
     const lr = s.lastResult;
-    const lrBarreled = Boolean(lr && (lr.barreled || lr.quality === "barreled"));
+    const lrBarreled = isBarreledBannerAllowed(s, ui);
     const lrDist = lr ? (lr.distance || lr.dist || 0) : 0;
     const cp = s.cpuPitch;
     const isDotFlight = s.phase === "pitchFlightCpu" && cp && (cp.accuracy === "dot" || cp.grade === "dot" || cp.isDot);
@@ -2099,7 +2716,7 @@
     else if (/KO'D|KNOCKED OUT|NEW PITCHER/i.test(msg) && s.msgT > 0) mode = "brawl_ko";
     else if (/UMPIRE WARNING|BOTH BENCHES WARNED|WARNED!/i.test(msg) && s.msgT > 0) mode = "warning";
     else if (s.activeBuff && (s.phase === "dugoutGame" || (/DUGOUT BUFF|BUFF ACTIVE|BUFF UNLOCKED|UNLOCKED:/i.test(msg) && s.msgT > 0))) mode = "buff";
-    else if (lrBarreled && s.msgT > 0) mode = "barrel";
+    else if (lrBarreled && (s.msgT > 0 || (s.hitBall && s.hitBall.barreled && !s.hitBall.landed))) mode = "barrel";
     else if (/HOME RUN|FIREBALL HR/i.test(msg) && s.msgT > 0) mode = "hr";
     else if (/DOUBLE PLAY/i.test(msg) && s.msgT > 0) mode = "dp";
     else if (/WEB GEM|DIVING CATCH|ROBBERY/i.test(msg) && s.msgT > 0) mode = "webgem";
@@ -2410,129 +3027,180 @@
     ctx.restore();
   }
 
-  function drawFielder(ctx, x, y, sc, colors, reach, shiftX, bob, stridePhase, throwPose) {
+  function drawFielder(ctx, x, y, sc, colors, reach, shiftX, bob, stridePhase, throwPose, extra) {
+    const opt = extra || {};
+    const app = opt.appearance || null;
+    const skinCol = app ? getSkinColor(app.skin) : "#e2b591";
+    const sprintDir = opt.dir || 0;
+    const scoop = opt.scoop || 0; // 0..1 glove-down grounder scoop crouch
+    const creep = opt.creep || 0; // 0..1 pre-pitch MLB ready creep-step bounce
+    const crowHop = throwPose === "cocked" ? 1 : 0;
+
     ctx.save();
     ctx.translate(x + shiftX, y);
     ctx.scale(sc, sc);
-    FX.shadow(ctx, 0, 2, 13, 4, 0.34);
+    drawPlayerShadow(ctx, 0, 2, 14, 4.4, 0.36);
 
     const running = stridePhase !== undefined && stridePhase !== null;
-    const legSwing = running ? Math.sin(stridePhase) * 7.5 : 0;
-    const hop = running ? Math.abs(Math.cos(stridePhase)) * 3.2 : 0;
-    const yOff = bob - hop;
+    const legSwing = running ? Math.sin(stridePhase) * 8.2 : 0;
+    const hop = running ? Math.abs(Math.cos(stridePhase)) * 3.6 : (creep * 3.2 + crowHop * 3.5);
+    const crouchY = scoop * 6.5 + (creep > 0 ? (1 - creep) * 2.2 : 0);
+    const yOff = bob - hop + crouchY;
+    const lean = running ? (sprintDir * 0.16) : (scoop * 0.10);
 
-    // Tapered athletic baseball pants + knee-high stirrup socks + sculpted cleats
+    // Sculpted athletic legs with tapered pants, bent knees, high team stirrups & cleats
     if (running) {
-      // Back & front running legs with knee joints & stirrups
-      for (const [hx, sw] of [[-4, -legSwing], [4, legSwing]]) {
-        const kx = hx + sw * 0.52, ky = -9 + yOff * 0.4;
+      for (const [hx, sw] of [[-4.2, -legSwing], [4.2, legSwing]]) {
+        const kx = hx + sw * 0.54, ky = -9.5 + yOff * 0.4;
         const fx = hx + sw, fy = 0;
         ctx.strokeStyle = INK; ctx.lineWidth = 8.4;
         ctx.beginPath(); ctx.moveTo(hx, -19 + yOff); ctx.lineTo(kx, ky); ctx.lineTo(fx, fy); ctx.stroke();
-        ctx.strokeStyle = colors[1]; ctx.lineWidth = 5.4;
+        ctx.strokeStyle = colors[1]; ctx.lineWidth = 5.6;
         ctx.beginPath(); ctx.moveTo(hx, -19 + yOff); ctx.lineTo(kx, ky); ctx.stroke();
         ctx.strokeStyle = colors[0]; ctx.lineWidth = 4.6;
         ctx.beginPath(); ctx.moveTo(kx, ky); ctx.lineTo(fx, fy); ctx.stroke();
-        // Cleat
-        FX.disc(ctx, fx + 1, 1.5, 4.8, 2.3);
+        FX.disc(ctx, fx + 1.2, 1.5, 4.8, 2.3);
         FX.ink(ctx, "#0f172a", 1.3, "#020617");
       }
     } else {
-      // Athletic ready-stance bent knees, tapered pants & knee-high stirrups
+      // Ready-stance / creep-step / crow-hop gather athletic legs
       for (const side of [-1, 1]) {
-        const hx = side * 5.2;
-        FX.poly(ctx, [hx - 3.6, -20 + yOff, hx + 3.6, -20 + yOff, hx + side * 1.4 + 3.0, -9 + yOff * 0.5, hx + side * 1.4 - 3.0, -9 + yOff * 0.5]);
+        const hx = side * (5.2 + scoop * 2.2);
+        const liftF = (crowHop && side === 1) ? 5.5 : 0;
+        FX.poly(ctx, [hx - 3.6, -20 + yOff, hx + 3.6, -20 + yOff, hx + side * 1.6 + 3.0, -9.5 + yOff * 0.5 - liftF * 0.5, hx + side * 1.6 - 3.0, -9.5 + yOff * 0.5 - liftF * 0.5]);
         FX.ink(ctx, colors[1], 1.7, INK);
         // Knee-high stirrup sock
-        FX.poly(ctx, [hx + side * 1.4 - 2.6, -9 + yOff * 0.5, hx + side * 1.4 + 2.6, -9 + yOff * 0.5, hx + side * 1.6 + 2.1, 0, hx + side * 1.6 - 2.1, 0]);
+        FX.poly(ctx, [hx + side * 1.6 - 2.6, -9.5 + yOff * 0.5 - liftF * 0.5, hx + side * 1.6 + 2.6, -9.5 + yOff * 0.5 - liftF * 0.5, hx + side * 1.8 + 2.1, -liftF, hx + side * 1.8 - 2.1, -liftF]);
         FX.ink(ctx, colors[0], 1.5, INK);
-        // Cleat + white sole trim
-        FX.disc(ctx, hx + side * 2, 1.5, 5.0, 2.4);
+        FX.disc(ctx, hx + side * 2, 1.5 - liftF, 5.0, 2.4);
         FX.ink(ctx, "#111827", 1.4, INK);
       }
     }
 
-    // Tapered athletic torso (broad shoulders narrowing to belted waist) with 2-tone comic cel shading
-    FX.poly(ctx, [-12, -41 + yOff, 12, -41 + yOff, 9, -19 + yOff, -9, -19 + yOff]);
-    FX.ink(ctx, colors[0], 2, INK);
-    // Sunlit upper-left cel highlight band & cool lower-right shadow band
+    // Upper body with athletic sprint lean
     ctx.save();
-    FX.poly(ctx, [-11, -40 + yOff, 11, -40 + yOff, 8.2, -20 + yOff, -8.2, -20 + yOff]);
+    ctx.translate(0, -20 + yOff);
+    ctx.rotate(lean);
+
+    // Tapered athletic torso with sloped shoulders, jersey sleeves & 2-tone cel shading
+    FX.poly(ctx, [-11.5, -21, 11.5, -21, 8.6, 1, -8.6, 1]);
+    FX.ink(ctx, colors[0], 2, INK);
+    ctx.save();
+    FX.poly(ctx, [-10.6, -20, 10.6, -20, 7.8, 0, -7.8, 0]);
     ctx.clip();
     ctx.fillStyle = "rgba(255,255,255,0.22)";
-    FX.poly(ctx, [-12, -41 + yOff, -1, -41 + yOff, -3, -19 + yOff, -10, -19 + yOff]); ctx.fill();
+    FX.poly(ctx, [-12, -21, -1, -21, -3, 1, -10, 1]); ctx.fill();
     ctx.fillStyle = "rgba(9,16,31,0.26)";
-    FX.poly(ctx, [3, -41 + yOff, 12, -41 + yOff, 10, -19 + yOff, 1, -19 + yOff]); ctx.fill();
-    // Raglan shoulder contrast trim
+    FX.poly(ctx, [3, -21, 12, -21, 10, 1, 1, 1]); ctx.fill();
+    // Contrast raglan sleeves
     ctx.fillStyle = colors[2];
-    ctx.fillRect(-12, -41 + yOff, 5, 10);
-    ctx.fillRect(7, -41 + yOff, 5, 10);
+    ctx.fillRect(-12, -21, 4.6, 9);
+    ctx.fillRect(7.4, -21, 4.6, 9);
     ctx.restore();
-    // Center jersey button piping & waist belt with buckle
+    // Center piping & belt with buckle
     ctx.strokeStyle = "rgba(255,255,255,0.42)"; ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.moveTo(0, -40 + yOff); ctx.lineTo(0, -21 + yOff); ctx.stroke();
-    FX.box(ctx, -9.2, -21.5 + yOff, 18.4, 3.2, 1);
+    ctx.beginPath(); ctx.moveTo(0, -20); ctx.lineTo(0, -1); ctx.stroke();
+    FX.box(ctx, -8.8, -1.6, 17.6, 3.2, 1);
     FX.ink(ctx, "#0f172a", 1, INK);
-    ctx.fillStyle = "#e2e8f0"; ctx.fillRect(-2, -21.2 + yOff, 4, 2.6);
+    ctx.fillStyle = "#e2e8f0"; ctx.fillRect(-2, -1.3, 4, 2.5);
 
-    // Head & cel-shaded baseball cap
-    FX.disc(ctx, 0, -48.5 + yOff, 6.6); FX.ink(ctx, "#f1c9a5", 1.8, INK);
-    FX.disc(ctx, 0, -52.5 + yOff, 7.4, 4.4); FX.ink(ctx, colors[2], 1.7, INK);
-    FX.box(ctx, -5, -53 + yOff, 12, 2.8, 1.2); FX.ink(ctx, colors[2], 1.2, INK);
+    // Visible neck & collar + optional jewelry chain
+    FX.box(ctx, -2.8, -24.5, 5.6, 4.5, 1.5);
+    FX.ink(ctx, skinCol, 1.2, INK);
+    if (app) drawPlayerJewelry(ctx, 0, -20.5, 6.2, app, FX.view.t);
+
+    // Head, individualized hair/shades & cel-shaded baseball cap
+    if (app) drawHairUnderCap(ctx, 0, -29, 6.5, app, 0);
+    FX.disc(ctx, 0, -29, 6.5); FX.ink(ctx, skinCol, 1.8, INK);
+    if (app) drawFacialDetails(ctx, 0, -29, 6.5, app, 0);
+    FX.disc(ctx, 0, -32.8, 7.3, 4.4); FX.ink(ctx, colors[2], 1.7, INK);
+    FX.box(ctx, -5, -33.2, 12, 2.7, 1.2); FX.ink(ctx, colors[2], 1.2, INK);
     ctx.strokeStyle = "rgba(255,255,255,0.38)"; ctx.lineWidth = 1.3;
-    ctx.beginPath(); ctx.arc(-2, -53 + yOff, 4.2, -2.5, -1.1); ctx.stroke();
+    ctx.beginPath(); ctx.arc(-2, -33.2, 4.0, -2.5, -1.1); ctx.stroke();
 
-    // Throwing arm cocked up during active throw meter
+    // Throwing arm: 2-segment articulated shoulder -> elbow -> hand (pumping when sprinting, cocked on crow-hop throw!)
     if (throwPose === "cocked") {
-      ctx.strokeStyle = INK; ctx.lineWidth = 7.4;
-      ctx.beginPath(); ctx.moveTo(-9, -36 + yOff); ctx.lineTo(-18, -48 + yOff); ctx.stroke();
-      ctx.strokeStyle = colors[0]; ctx.lineWidth = 4.6;
-      ctx.beginPath(); ctx.moveTo(-9, -36 + yOff); ctx.lineTo(-18, -48 + yOff); ctx.stroke();
-      FX.disc(ctx, -18, -49 + yOff, 3.8); FX.ink(ctx, "#ffffff", 1.2, INK);
+      const elX = -15, elY = -19;
+      const hdX = -18, hdY = -31;
+      ctx.strokeStyle = INK; ctx.lineWidth = 7.0;
+      ctx.beginPath(); ctx.moveTo(-9, -16); ctx.lineTo(elX, elY); ctx.lineTo(hdX, hdY); ctx.stroke();
+      ctx.strokeStyle = colors[0]; ctx.lineWidth = 4.4;
+      ctx.beginPath(); ctx.moveTo(-9, -16); ctx.lineTo(elX, elY); ctx.stroke();
+      ctx.strokeStyle = skinCol; ctx.lineWidth = 3.8;
+      ctx.beginPath(); ctx.moveTo(elX, elY); ctx.lineTo(hdX, hdY); ctx.stroke();
+      FX.disc(ctx, hdX, hdY - 1, 3.8); FX.ink(ctx, "#ffffff", 1.2, INK);
     } else if (throwPose === "follow") {
-      ctx.strokeStyle = INK; ctx.lineWidth = 7.2;
-      ctx.beginPath(); ctx.moveTo(-9, -36 + yOff); ctx.lineTo(14, -26 + yOff); ctx.stroke();
-      ctx.strokeStyle = colors[0]; ctx.lineWidth = 4.5;
-      ctx.beginPath(); ctx.moveTo(-9, -36 + yOff); ctx.lineTo(14, -26 + yOff); ctx.stroke();
+      ctx.strokeStyle = INK; ctx.lineWidth = 6.8;
+      ctx.beginPath(); ctx.moveTo(-9, -16); ctx.lineTo(13, -7); ctx.stroke();
+      ctx.strokeStyle = colors[0]; ctx.lineWidth = 4.2;
+      ctx.beginPath(); ctx.moveTo(-9, -16); ctx.lineTo(6, -10); ctx.stroke();
+      ctx.strokeStyle = skinCol; ctx.lineWidth = 3.6;
+      ctx.beginPath(); ctx.moveTo(6, -10); ctx.lineTo(13, -7); ctx.stroke();
+    } else if (running) {
+      const pump = legSwing * 0.65;
+      const elX = -11 - pump * 0.35, elY = -10;
+      const hdX = -8 + pump * 0.55, hdY = -14 + Math.abs(pump) * 0.25;
+      ctx.strokeStyle = INK; ctx.lineWidth = 6.4;
+      ctx.beginPath(); ctx.moveTo(-9, -16); ctx.lineTo(elX, elY); ctx.lineTo(hdX, hdY); ctx.stroke();
+      ctx.strokeStyle = colors[0]; ctx.lineWidth = 4.0;
+      ctx.beginPath(); ctx.moveTo(-9, -16); ctx.lineTo(elX, elY); ctx.stroke();
+      ctx.strokeStyle = skinCol; ctx.lineWidth = 3.4;
+      ctx.beginPath(); ctx.moveTo(elX, elY); ctx.lineTo(hdX, hdY); ctx.stroke();
+    } else {
+      // Athletic ready hand near glove
+      ctx.strokeStyle = INK; ctx.lineWidth = 6.2;
+      ctx.beginPath(); ctx.moveTo(-9, -16); ctx.lineTo(-9, -6 + scoop * 8); ctx.stroke();
+      ctx.strokeStyle = colors[0]; ctx.lineWidth = 3.8;
+      ctx.beginPath(); ctx.moveTo(-9, -16); ctx.lineTo(-9, -11 + scoop * 4); ctx.stroke();
+      ctx.strokeStyle = skinCol; ctx.lineWidth = 3.4;
+      ctx.beginPath(); ctx.moveTo(-9, -11 + scoop * 4); ctx.lineTo(-9, -6 + scoop * 8); ctx.stroke();
     }
 
-    // Glove arm reaching toward incoming batted ball + detailed stitched leather glove
-    const gx = 12.5 + reach * 4.5 + (running ? -legSwing * 0.4 : 0);
-    const gy = -34 + yOff - reach * 22;
-    ctx.strokeStyle = INK; ctx.lineWidth = 7.2;
-    ctx.beginPath(); ctx.moveTo(9, -36 + yOff); ctx.lineTo(gx, gy); ctx.stroke();
-    ctx.strokeStyle = colors[0]; ctx.lineWidth = 4.4;
-    ctx.beginPath(); ctx.moveTo(9, -36 + yOff); ctx.lineTo(gx, gy); ctx.stroke();
+    // Glove arm (2-segment shoulder -> elbow -> stitched leather glove; drops low for grounder scoop or reaches high on line drives!)
+    const gx = 12 + reach * 4.5 + (running ? -legSwing * 0.35 : 0) - scoop * 5;
+    const gy = -12 - reach * 21 + scoop * 16;
+    const gelX = (9 + gx) * 0.5 + 2.5;
+    const gelY = (-16 + gy) * 0.5 + 3.5;
+    ctx.strokeStyle = INK; ctx.lineWidth = 6.8;
+    ctx.beginPath(); ctx.moveTo(9, -16); ctx.lineTo(gelX, gelY); ctx.lineTo(gx, gy); ctx.stroke();
+    ctx.strokeStyle = colors[0]; ctx.lineWidth = 4.2;
+    ctx.beginPath(); ctx.moveTo(9, -16); ctx.lineTo(gelX, gelY); ctx.stroke();
+    ctx.strokeStyle = skinCol; ctx.lineWidth = 3.6;
+    ctx.beginPath(); ctx.moveTo(gelX, gelY); ctx.lineTo(gx, gy); ctx.stroke();
     drawLeatherGlove(ctx, gx, gy, 7.2 + reach * 1.4, false);
+
+    ctx.restore();
     ctx.restore();
   }
 
   /** Athletic horizontal airborne diving pose stretched along (dx, dy) with outstretched stitched leather glove. */
-  function drawDivingFielder(ctx, x, y, sc, colors, dx, dy, diveT, diveDur) {
+  function drawDivingFielder(ctx, x, y, sc, colors, dx, dy, diveT, diveDur, extra) {
     const dur = Math.max(0.15, diveDur || 0.42);
     const frac = FX.clamp(1 - (diveT || 0) / dur, 0, 1);
-    const airZ = Math.sin(frac * Math.PI) * 14;
+    const airZ = Math.sin(frac * Math.PI) * 15;
     const ang = Math.atan2((dy || 0) * 0.45, dx || 1);
     const flipY = Math.cos(ang) < 0 ? -1 : 1;
+    const app = extra && extra.appearance ? extra.appearance : null;
+    const skinCol = app ? getSkinColor(app.skin) : "#e2b591";
 
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(sc, sc);
-    FX.shadow(ctx, 0, 4, 24, 6.5, 0.36);
+    drawPlayerShadow(ctx, 0, 4, 25, 6.8, 0.38);
 
     ctx.translate(0, -10 - airZ);
     ctx.rotate(ang);
     ctx.scale(1, flipY);
 
     // Trailing extended legs with knee-high stirrup socks & cleats
-    for (const [sy, ey] of [[-2.5, -5.5], [2.5, 5.5]]) {
+    for (const [sy, ey] of [[-2.5, -5.8], [2.5, 5.8]]) {
       ctx.strokeStyle = INK; ctx.lineWidth = 8.4;
-      ctx.beginPath(); ctx.moveTo(-10, sy); ctx.lineTo(-32, ey); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-10, sy); ctx.lineTo(-33, ey); ctx.stroke();
       ctx.strokeStyle = colors[1]; ctx.lineWidth = 5.4;
       ctx.beginPath(); ctx.moveTo(-10, sy); ctx.lineTo(-22, (sy + ey) * 0.5); ctx.stroke();
       ctx.strokeStyle = colors[0]; ctx.lineWidth = 4.8;
-      ctx.beginPath(); ctx.moveTo(-22, (sy + ey) * 0.5); ctx.lineTo(-32, ey); ctx.stroke();
-      FX.disc(ctx, -33, ey, 4.4, 2.5); FX.ink(ctx, "#111827", 1.3, INK);
+      ctx.beginPath(); ctx.moveTo(-22, (sy + ey) * 0.5); ctx.lineTo(-33, ey); ctx.stroke();
+      FX.disc(ctx, -34, ey, 4.5, 2.5); FX.ink(ctx, "#111827", 1.3, INK);
     }
 
     // Tapered horizontal athletic torso with 2-tone cel shading & belt
@@ -2544,18 +3212,23 @@
     ctx.fillRect(-10, 3, 21, 4.5);
     ctx.fillStyle = "#0f172a"; ctx.fillRect(-12, -7.5, 3, 15);
 
-    // Head & cap looking forward toward glove
-    FX.disc(ctx, 18.5, -3, 6.5); FX.ink(ctx, "#f1c9a5", 1.8, INK);
-    FX.disc(ctx, 17.5, -6, 7.0, 4.2); FX.ink(ctx, colors[2], 1.6, INK);
-    FX.box(ctx, 18.5, -6.2, 8.0, 2.6, 1.2); FX.ink(ctx, colors[2], 1.2, INK);
+    // Neck, head, hair & cap looking forward toward outstretched glove
+    FX.box(ctx, 11.5, -5.5, 4.5, 5.5, 1.5); FX.ink(ctx, skinCol, 1.2, INK);
+    if (app) drawHairUnderCap(ctx, 19, -3, 6.4, app, 1);
+    FX.disc(ctx, 19, -3, 6.4); FX.ink(ctx, skinCol, 1.8, INK);
+    if (app) drawFacialDetails(ctx, 19, -3, 6.4, app, 1);
+    FX.disc(ctx, 18, -6, 7.0, 4.2); FX.ink(ctx, colors[2], 1.6, INK);
+    FX.box(ctx, 19, -6.2, 8.2, 2.6, 1.2); FX.ink(ctx, colors[2], 1.2, INK);
 
-    // Fully outstretched glove arm + stitched leather glove!
-    ctx.strokeStyle = INK; ctx.lineWidth = 7.6;
-    ctx.beginPath(); ctx.moveTo(10, 3); ctx.lineTo(31, 2); ctx.stroke();
+    // Fully outstretched athletic glove arm + forearm + stitched leather glove!
+    ctx.strokeStyle = INK; ctx.lineWidth = 7.4;
+    ctx.beginPath(); ctx.moveTo(10, 3); ctx.lineTo(32, 2); ctx.stroke();
     ctx.strokeStyle = colors[0]; ctx.lineWidth = 4.6;
-    ctx.beginPath(); ctx.moveTo(10, 3); ctx.lineTo(31, 2); ctx.stroke();
-    FX.glow(ctx, 35, 2, 16, "#00e5ff", 0.38);
-    drawLeatherGlove(ctx, 35, 2, 8.4, false);
+    ctx.beginPath(); ctx.moveTo(10, 3); ctx.lineTo(22, 2.5); ctx.stroke();
+    ctx.strokeStyle = skinCol; ctx.lineWidth = 4.0;
+    ctx.beginPath(); ctx.moveTo(22, 2.5); ctx.lineTo(32, 2); ctx.stroke();
+    FX.glow(ctx, 36, 2, 16, "#00e5ff", 0.38);
+    drawLeatherGlove(ctx, 36, 2, 8.4, false);
     ctx.restore();
   }
 
@@ -2563,18 +3236,43 @@
     const calm = FX.view.calm;
     const youColors = getTeamColors(s, ui);
     const oppColors = getOpponentColors(s, ui);
-    const defColors = (s.half !== "top" && s.mode !== "bp" && s.mode !== "derby") ? youColors : oppColors;
+    const defIsYou = s.half !== "top" && s.mode !== "bp" && s.mode !== "derby";
+    const defColors = defIsYou ? youColors : oppColors;
+    const roster = getRoster(s, ui);
+    const lineup = roster && Array.isArray(roster.lineup) ? roster.lineup : null;
     const hbTarget = s.hitBall ? getHitBallTarget(s) : null;
+    const hbLive = (s.hitBall && !s.hitBall.landed) ? evalHitBall3D(s.hitBall) : null;
     const isFieldPlay = s.phase === "fieldPlay" && Boolean(s.fieldPlay);
     const fp = isFieldPlay ? s.fieldPlay : null;
     const isFieldingSwing = s.phase === "fieldSwing";
     const fieldQ = isFieldingSwing ? FX.clamp((s.fieldT || 0) / (s.fieldDur || 1.5), 0, 1) : 0;
 
+    // Pre-pitch MLB "creep step" ready bounce synchronized right as the pitch crosses home plate!
+    let pitchCreep = 0;
+    if (!calm) {
+      if (s.phase === "pitch" && s.pitch && s.pitch.dur) {
+        const pf = s.pitch.t / s.pitch.dur;
+        if (pf > 0.50 && pf < 0.96) pitchCreep = Math.sin(((pf - 0.50) / 0.46) * Math.PI);
+      } else if (s.phase === "pitchFlightCpu" && s.cpuPitch && s.cpuPitch.dur) {
+        const cf = s.cpuPitch.t / s.cpuPitch.dur;
+        if (cf > 0.35 && cf < 0.95) pitchCreep = Math.sin(((cf - 0.35) / 0.60) * Math.PI);
+      }
+    }
+
+    function fielderAppearance(idx, role) {
+      if (defIsYou && lineup) {
+        const match = lineup.find(p => String(p.pos || "").toUpperCase() === role) || lineup[idx % lineup.length];
+        return getAppearance(match);
+      }
+      return getAppearance({ id: (idx + 3) % 9, skin: (idx * 2 + 1) % 6, eyewear: idx % 3 === 0 ? "eyeblack" : "none", facialHair: idx % 4 === 0 ? "mustache" : "none", jewelry: "none" });
+    }
+
     // Helper to draw the active controlled fielder (works for 1B..RF AND Pitcher comebackers!)
-    function drawActiveFielder(fx, fy, bob) {
+    function drawActiveFielder(fx, fy, bob, role) {
       const sc = FX.clamp(0.60 + ((fy - 190) / 310) * 0.36, 0.60, 0.98);
       const pulse = calm ? 1 : 0.78 + 0.22 * Math.sin(t * 9);
       const ringCol = fp.stage === "throw" ? "#ffd54f" : "#00e5ff";
+      const fApp = fielderAppearance(0, role || "CF");
 
       ctx.save();
       FX.glow(ctx, fx, fy + 2, 26 * sc, ringCol, 0.38 * pulse);
@@ -2616,19 +3314,36 @@
           look.diveKey = dKey;
           FX.diveSpray(fx, fy + 2, dvx, dvy);
         }
-        drawDivingFielder(ctx, fx, fy, sc, defColors, dvx, dvy, fp.diveT, fp.diveDur);
+        drawDivingFielder(ctx, fx, fy, sc, defColors, dvx, dvy, fp.diveT, fp.diveDur, { appearance: fApp });
       } else {
+        const vx = fp.vx || ((fp.landX || fx) - fx);
+        const vy = fp.vy || ((fp.landY || fy) - fy);
         const moving = fp.stage === "chase" && (
           Math.hypot(fp.vx || 0, fp.vy || 0) > 12 ||
           Math.hypot((fp.landX || fx) - fx, (fp.landY || fy) - fy) > 10
         );
         const throwPose = fp.stage === "throw" ? "cocked" : (fp.stage === "throwFlight" ? "follow" : null);
-        const reach = fp.stage === "chase" ? FX.clamp(1 - Math.hypot((fp.bx !== undefined ? fp.bx : (fp.ballX || fx)) - fx, (fp.by !== undefined ? fp.by : (fp.ballY || fy)) - fy) / 70, 0, 1) : 0.2;
-        drawFielder(ctx, fx, fy, sc, defColors, reach, 0, bob, moving ? t * 18 : null, throwPose);
+        const ballDist = Math.hypot((fp.bx !== undefined ? fp.bx : (fp.ballX || fx)) - fx, (fp.by !== undefined ? fp.by : (fp.ballY || fy)) - fy);
+        const reach = fp.stage === "chase" ? FX.clamp(1 - ballDist / 70, 0, 1) : 0.2;
+        const isGrounder = fp.contactKind === "grounder" || fp.isGrounder || (fp.bz !== undefined && fp.bz < 12);
+        const scoop = (fp.stage === "chase" && isGrounder && ballDist < 48) ? FX.clamp(1 - ballDist / 48, 0, 1) : 0;
+        // Subtle cleat turf dust kicks when sprinting hard
+        if (moving && !calm && Math.random() < 0.24) {
+          FX.emit({
+            x: fx + (Math.random() - 0.5) * 6, y: fy + 2,
+            vx: -Math.sign(vx || 1) * (12 + Math.random() * 18), vy: -8 - Math.random() * 12,
+            grow: 8, size: 3.2, alpha: 0.26, life: 0.25, color: "#c9a67a", kind: "smoke"
+          });
+        }
+        drawFielder(ctx, fx, fy, sc, defColors, reach, 0, bob, moving ? t * 18 : null, throwPose, {
+          appearance: fApp,
+          dir: vx >= 0 ? 1 : -1,
+          scoop
+        });
       }
     }
 
-    // Pick closest fielder (prefer matching by fp.role so 8-item fielderCoords with Pitcher aligns 100%!)
+    // Pick closest fielder
     let closestIdx = -1, bestDist = 1e9;
     const pitcherIsActive = isFieldPlay && fp.role === "P";
     if (isFieldPlay && fp.role && !pitcherIsActive) {
@@ -2641,35 +3356,62 @@
         if (d < bestDist) { bestDist = d; closestIdx = i; }
       }
     } else if (isFieldingSwing) {
-      closestIdx = 6; // RF / right-center glove catch
+      closestIdx = 6;
     }
 
     for (let i = 0; i < FIELDERS.length; i++) {
       const f = FIELDERS[i];
       const bob = calm ? 0 : Math.sin(t * 3.4 + i * 1.3) * 1.2;
+      const fApp = fielderAppearance(i, f.role);
 
       if (isFieldPlay && i === closestIdx) {
-        drawActiveFielder(fp.fx !== undefined ? fp.fx : f.x, fp.fy !== undefined ? fp.fy : f.y, bob);
+        drawActiveFielder(fp.fx !== undefined ? fp.fx : f.x, fp.fy !== undefined ? fp.fy : f.y, bob, f.role);
         continue;
       }
 
-      let reach = 0, shiftX = 0;
+      // Dramatic MLB reaction: infielders/outfielders dive or lunge in vain as a BARRELED! laser rockets past!
+      if (hbLive && s.hitBall && s.hitBall.barreled && !calm) {
+        const dxB = hbLive.gx - f.x;
+        const dyB = hbLive.gy - f.y;
+        const distB = Math.hypot(dxB, dyB);
+        const isInfielder = i < 4;
+        if (isInfielder && distB < 92 && hbLive.u > 0.10 && hbLive.u < 0.65 && hbLive.z < 64) {
+          // Vain diving lunge toward the screaming infield laser!
+          const diveFrac = FX.clamp((hbLive.u - 0.10) / 0.38, 0, 1);
+          drawDivingFielder(ctx, f.x + Math.sign(dxB || 1) * diveFrac * 18, f.y + dyB * 0.10, f.s, defColors, dxB || 1, dyB * 0.3, (1 - diveFrac) * 0.42, 0.42, { appearance: fApp });
+          continue;
+        } else if (!isInfielder && distB < 165 && hbLive.u > 0.25) {
+          // Outfielder sprinting helplessly toward the gap / watching moonshot sail overhead
+          const sprintDir = dxB >= 0 ? 1 : -1;
+          const shift = FX.clamp(dxB * 0.26 * hbLive.u, -36, 36);
+          drawFielder(ctx, f.x, f.y, f.s, defColors, FX.clamp(hbLive.u * 1.1, 0, 1), shift, bob, t * 17 + i, null, {
+            appearance: fApp, dir: sprintDir
+          });
+          continue;
+        }
+      }
+
+      let reach = 0, shiftX = 0, runPhase = null, dir = 0;
       if (i === closestIdx) {
         if (isFieldingSwing) {
           reach = FX.clamp(fieldQ * 1.25, 0, 1);
           shiftX = FX.lerp(0, (GLOVE.x - f.x) * 0.55, fieldQ);
+          runPhase = fieldQ < 0.85 ? t * 17 : null;
+          dir = GLOVE.x >= f.x ? 1 : -1;
         } else if (hbTarget && s.hitBall) {
           const prog = FX.clamp((s.hitBall.t || 0) / Math.max(0.2, s.hitBall.dur || 1.6), 0, 1);
           reach = FX.clamp(prog * 1.1, 0, 1);
           shiftX = FX.clamp((hbTarget.x - f.x) * 0.25 * prog, -28, 28);
+          if (Math.abs(shiftX) > 4 && prog < 0.92) { runPhase = t * 16; dir = shiftX >= 0 ? 1 : -1; }
         }
       }
-      drawFielder(ctx, f.x, f.y, f.s, defColors, reach, shiftX, bob);
+      drawFielder(ctx, f.x, f.y, f.s, defColors, reach, shiftX, bob, runPhase, null, {
+        appearance: fApp, dir, creep: runPhase === null ? pitchCreep : 0
+      });
     }
 
-    // If Pitcher ("P") is the active chasing fielder on a comebacker, render the active controlled fielder!
     if (pitcherIsActive) {
-      drawActiveFielder(fp.fx !== undefined ? fp.fx : MOUND.x, fp.fy !== undefined ? fp.fy : MOUND.y, 0);
+      drawActiveFielder(fp.fx !== undefined ? fp.fx : MOUND.x, fp.fy !== undefined ? fp.fy : MOUND.y, 0, "P");
     }
   }
 
@@ -2678,22 +3420,50 @@
     return BASES[idx - 1];
   }
 
-  function drawMiniRunner(ctx, x, y, colors, stridePhase, dir, running) {
+  /** Realistic MLB banana-turn base-rounding path curving slightly wide outside 1B/2B/3B! */
+  function evalRunnerPathPoint(fromB, segIdx, segT, totalSegs) {
+    const curBase = fromB + segIdx;
+    const nextBase = Math.min(4, curBase + 1);
+    const a = basePoint(curBase);
+    const b = basePoint(nextBase);
+    let rx = FX.lerp(a[0], b[0], segT);
+    let ry = FX.lerp(a[1], b[1], segT);
+    // Curve naturally outward from infield center (480, 400) when rounding bases on multi-base runs!
+    const rounding = totalSegs > 1 || (curBase >= 1 && curBase <= 3);
+    if (rounding) {
+      const midX = (a[0] + b[0]) * 0.5;
+      const midY = (a[1] + b[1]) * 0.5;
+      const outX = midX - 480;
+      const outY = midY - 402;
+      const outLen = Math.hypot(outX, outY) || 1;
+      const bow = Math.sin(segT * Math.PI) * (totalSegs > 1 ? 15.5 : 6.5);
+      rx += (outX / outLen) * bow;
+      ry += (outY / outLen) * bow * 0.65;
+    }
+    return { x: rx, y: ry, dir: b[0] >= a[0] ? 1 : -1 };
+  }
+
+  function drawMiniRunner(ctx, x, y, colors, stridePhase, dir, running, extra) {
+    const opt = extra || {};
+    const app = opt.appearance || null;
+    const skinCol = app ? getSkinColor(app.skin) : "#e2b591";
+    const num = opt.num !== undefined && opt.num !== null ? String(opt.num) : "";
+
     ctx.save();
     ctx.translate(x, y);
-    const s = 0.74;
+    const s = 0.78;
     ctx.scale(dir < 0 ? -s : s, s);
-    FX.shadow(ctx, 0, 2, 12, 3.8, 0.34);
+    drawPlayerShadow(ctx, 0, 2, 13, 4.0, 0.36);
 
-    const lean = running ? 0.24 : 0.04;
-    const legA = running ? Math.sin(stridePhase) * 9.5 : 0;
-    const legB = running ? Math.sin(stridePhase + Math.PI) * 9.5 : 0;
-    const hop = running ? Math.abs(Math.cos(stridePhase)) * 3.5 : 0;
+    const lean = running ? 0.28 : 0.05;
+    const legA = running ? Math.sin(stridePhase) * 10.0 : 0;
+    const legB = running ? Math.sin(stridePhase + Math.PI) * 10.0 : 0;
+    const hop = running ? Math.abs(Math.cos(stridePhase)) * 3.8 : 0;
 
     ctx.translate(0, -hop);
-    // Athletic sprinting legs with pants, knee-high stirrup socks & cleats
+    // Athletic sprinting legs with pants, bent knees, stirrup socks & cleats
     for (const [hx, sw] of [[-2.5, legB], [2.5, legA]]) {
-      const kx = hx + sw * 0.52, ky = -8.5;
+      const kx = hx + sw * 0.55, ky = -8.5;
       const fx = hx + sw, fy = 0;
       ctx.strokeStyle = INK; ctx.lineWidth = 7.6;
       ctx.beginPath(); ctx.moveTo(hx, -17); ctx.lineTo(kx, ky); ctx.lineTo(fx, fy); ctx.stroke();
@@ -2704,7 +3474,7 @@
       FX.disc(ctx, fx + 1.5, 1.5, 4.4, 2.2); FX.ink(ctx, "#0f172a", 1.2, INK);
     }
 
-    // Tapered athletic torso + 2-tone cel shading
+    // Tapered athletic torso + 2-tone cel shading + jersey number
     ctx.save();
     ctx.rotate(lean);
     FX.poly(ctx, [-9.5, -36, 9.5, -36, 7.2, -16, -7.2, -16]);
@@ -2712,17 +3482,33 @@
     ctx.fillStyle = "rgba(255,255,255,0.22)";
     ctx.fillRect(-8, -35, 5, 17);
     ctx.fillStyle = "#0f172a"; ctx.fillRect(-7.5, -18, 15, 2.8);
-    // Pumping arm
-    ctx.strokeStyle = INK; ctx.lineWidth = 6.4;
-    ctx.beginPath(); ctx.moveTo(0, -31); ctx.lineTo(legB * 0.9, -20); ctx.stroke();
+    if (num) {
+      ctx.save();
+      if (dir < 0) ctx.scale(-1, 1);
+      FX.text(ctx, num, 0, -25.5, { size: 9, weight: 900, font: FONT, color: "#ffffff", line: INK, width: 1.8 });
+      ctx.restore();
+    }
+    // Pumping 2-segment sprint arm (shoulder -> elbow -> forearm)
+    const armSw = legB * 0.92;
+    const elX = armSw * 0.55 - 2, elY = -23;
+    const hdX = armSw + 4.5, hdY = -26.5;
+    ctx.strokeStyle = INK; ctx.lineWidth = 6.2;
+    ctx.beginPath(); ctx.moveTo(0, -31); ctx.lineTo(elX, elY); ctx.lineTo(hdX, hdY); ctx.stroke();
     ctx.strokeStyle = colors[0]; ctx.lineWidth = 3.8;
-    ctx.beginPath(); ctx.moveTo(0, -31); ctx.lineTo(legB * 0.9, -20); ctx.stroke();
-    // Helmeted head with gloss specular crescent
-    FX.disc(ctx, 0, -43.5, 6.4); FX.ink(ctx, "#f1c9a5", 1.6, INK);
-    FX.disc(ctx, 0, -46.5, 7.0, 4.8); FX.ink(ctx, colors[2], 1.6, INK);
-    FX.box(ctx, 0, -47.5, 9.5, 2.8, 1.2); FX.ink(ctx, colors[2], 1.2, INK);
-    ctx.strokeStyle = "rgba(255,255,255,0.45)"; ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.arc(-1.5, -47, 4.2, -2.5, -1.0); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -31); ctx.lineTo(elX, elY); ctx.stroke();
+    ctx.strokeStyle = skinCol; ctx.lineWidth = 3.2;
+    ctx.beginPath(); ctx.moveTo(elX, elY); ctx.lineTo(hdX, hdY); ctx.stroke();
+
+    // Neck, hair peeking under helmet, face & glossy batting helmet with earflap
+    FX.box(ctx, -2.4, -39, 4.8, 4, 1.2); FX.ink(ctx, skinCol, 1.1, INK);
+    if (app) drawHairUnderCap(ctx, 0, -44, 6.4, app, 1);
+    FX.disc(ctx, 0, -44, 6.4); FX.ink(ctx, skinCol, 1.6, INK);
+    if (app) drawFacialDetails(ctx, 0, -44, 6.4, app, 1);
+    FX.disc(ctx, 0, -47, 7.1, 4.9); FX.ink(ctx, colors[2], 1.6, INK);
+    FX.box(ctx, -5.2, -47.2, 4.2, 5.5, 1.5); FX.ink(ctx, colors[2], 1.2, INK);
+    FX.box(ctx, 0.5, -48.2, 9.6, 2.8, 1.2); FX.ink(ctx, colors[2], 1.2, INK);
+    ctx.strokeStyle = "rgba(255,255,255,0.48)"; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(-1.5, -47.5, 4.2, -2.5, -1.0); ctx.stroke();
     ctx.restore();
     ctx.restore();
   }
@@ -2733,10 +3519,20 @@
     const oppColors = getOpponentColors(s, ui);
     const team = s.half !== "top" && s.mode !== "bp" && s.mode !== "derby" ? 1 : 0;
     const offColors = team === 0 ? youColors : oppColors;
+    const roster = getRoster(s, ui);
+    const lineup = roster && Array.isArray(roster.lineup) ? roster.lineup : null;
     const activeRunners = Array.isArray(s.runners) ? s.runners : [];
     const occupiedByAnim = { 1: false, 2: false, 3: false };
 
-    // 1. Active sprinting runners along basepaths (0=PLATE -> 1=1B -> 2=2B -> 3=3B -> 4=PLATE)
+    function runnerExtra(slotIdx, rTeam) {
+      if ((rTeam === 0 || (rTeam === undefined && team === 0)) && lineup && lineup.length) {
+        const pl = lineup[((s.lineupIdx || 0) - slotIdx + lineup.length * 4) % lineup.length];
+        return { appearance: getAppearance(pl), num: pl.num };
+      }
+      return { appearance: getAppearance({ id: (slotIdx + 2) % 9, skin: (slotIdx * 2) % 6 }), num: String(10 + slotIdx * 7) };
+    }
+
+    // 1. Active sprinting runners along realistic MLB base-rounding arcs (with slide dust puff on base arrival!)
     for (let i = 0; i < activeRunners.length; i++) {
       const r = activeRunners[i];
       const fromB = Math.max(0, Math.min(3, r.fromBase || 0));
@@ -2748,13 +3544,18 @@
       const p = FX.clamp(r.progress || 0, 0, 1) * totalSegs;
       const segIdx = Math.min(totalSegs - 1, Math.floor(p));
       const segT = p - segIdx;
-      const a = basePoint(fromB + segIdx);
-      const b = basePoint(fromB + segIdx + 1);
-      const rx = FX.lerp(a[0], b[0], segT);
-      const ry = FX.lerp(a[1], b[1], segT);
-      const dir = b[0] >= a[0] ? 1 : -1;
+      const pt = evalRunnerPathPoint(fromB, segIdx, segT, totalSegs);
       const rColors = (r.team === 1) ? oppColors : (r.team === 0 ? youColors : offColors);
-      drawMiniRunner(ctx, rx, ry, rColors, t * 18 + i * 2.1, dir, true);
+
+      // Crisp dirt slide dust puff as runner arrives cleanly at destination base!
+      if (!calm && segIdx === totalSegs - 1 && segT > 0.86 && segT < 0.99 && Math.random() < 0.35) {
+        FX.emit({
+          x: pt.x - pt.dir * 5 + (Math.random() - 0.5) * 6, y: pt.y + 3,
+          vx: -pt.dir * (14 + Math.random() * 20), vy: -10 - Math.random() * 14,
+          grow: 14, size: 4.4, alpha: 0.34, life: 0.32, color: "#d7b48a", kind: "smoke"
+        });
+      }
+      drawMiniRunner(ctx, pt.x, pt.y, rColors, t * 14.5 + i * 2.1, pt.dir, true, runnerExtra(i, r.team));
     }
 
     // 1b. Live Stealing Runner Sprint during top-half pitch flight with dust puffs!
@@ -2770,42 +3571,35 @@
         const sp = s.stealProgress !== undefined
           ? FX.clamp(s.stealProgress, 0, 1)
           : FX.clamp((frac - wf * 0.45) / 0.72, 0.04, 1);
-        const a = basePoint(fromB);
-        const b = basePoint(toB);
-        const rx = FX.lerp(a[0], b[0], sp);
-        const ry = FX.lerp(a[1], b[1], sp);
-        const dir = b[0] >= a[0] ? 1 : -1;
+        const pt = evalRunnerPathPoint(fromB, 0, sp, 1);
 
         if (!calm && sp > 0.04 && sp < 0.96) {
           look.stealDustT -= FX.view.dt;
           if (look.stealDustT <= 0) {
             look.stealDustT = 0.055;
             FX.emit({
-              x: rx - dir * 6 + (Math.random() - 0.5) * 4,
-              y: ry + 2,
-              vx: -dir * (16 + Math.random() * 20),
+              x: pt.x - pt.dir * 6 + (Math.random() - 0.5) * 4,
+              y: pt.y + 2,
+              vx: -pt.dir * (16 + Math.random() * 20),
               vy: -10 - Math.random() * 14,
               grow: 14, size: 4.5, alpha: 0.34, life: 0.34, color: "#d7b48a", kind: "smoke"
             });
           }
         }
-        FX.glow(ctx, rx, ry - 12, 22, "#ffd54f", 0.28);
-        drawMiniRunner(ctx, rx, ry, offColors, t * 24, dir, true);
+        FX.glow(ctx, pt.x, pt.y - 12, 22, "#ffd54f", 0.28);
+        drawMiniRunner(ctx, pt.x, pt.y, offColors, t * 20, pt.dir, true, runnerExtra(fromB, team));
       }
     }
 
-    // 1c. Live FieldPlay offensive runner(s) sprinting along basepaths if not already in s.runners
+    // 1c. Live FieldPlay offensive runner(s) sprinting along base-rounding arcs if not already in s.runners
     if (s.phase === "fieldPlay" && s.fieldPlay && activeRunners.length === 0) {
       const fp = s.fieldPlay;
       const prog = Math.max(0, fp.runnerProgress || 0);
       if (prog > 0.005) {
         const maxSeg = Math.min(3, Math.floor(prog));
         const segT = prog >= 4 ? 1 : (prog - maxSeg);
-        const a = basePoint(Math.min(3, maxSeg));
-        const b = basePoint(Math.min(4, maxSeg + 1));
-        const rx = FX.lerp(a[0], b[0], segT);
-        const ry = FX.lerp(a[1], b[1], segT);
-        drawMiniRunner(ctx, rx, ry, offColors, t * 21, b[0] >= a[0] ? 1 : -1, true);
+        const pt = evalRunnerPathPoint(0, maxSeg, segT, Math.max(1, maxSeg + 1));
+        drawMiniRunner(ctx, pt.x, pt.y, offColors, t * 17, pt.dir, true, runnerExtra(0, team));
 
         if (bases) {
           for (let bIdx = 0; bIdx < 3; bIdx++) {
@@ -2815,11 +3609,8 @@
             const curBase = bIdx + 1 + adv;
             const fIdx = Math.min(3, Math.floor(curBase));
             const sT = curBase >= 4 ? 1 : (curBase - fIdx);
-            const pA = basePoint(fIdx);
-            const pB = basePoint(Math.min(4, fIdx + 1));
-            const ux = FX.lerp(pA[0], pB[0], sT);
-            const uy = FX.lerp(pA[1], pB[1], sT);
-            drawMiniRunner(ctx, ux, uy, offColors, t * 20 + bIdx * 1.7, pB[0] >= pA[0] ? 1 : -1, true);
+            const upt = evalRunnerPathPoint(bIdx + 1, Math.max(0, fIdx - (bIdx + 1)), sT, 2);
+            drawMiniRunner(ctx, upt.x, upt.y, offColors, t * 16 + bIdx * 1.7, upt.dir, true, runnerExtra(bIdx + 1, team));
           }
         }
       }
@@ -2828,165 +3619,229 @@
     // 2. Stationary baserunners standing off occupied bags taking a rhythmic lead
     if (bases) {
       const leads = [
-        { dx: -16, dy: -12, dir: -1 }, // 1B leads toward 2B
-        { dx: -22, dy: 8,   dir: -1 }, // 2B leads toward 3B
-        { dx: 16,  dy: 14,  dir: 1 }   // 3B leads toward Home
+        { dx: -16, dy: -12, dir: -1 },
+        { dx: -22, dy: 8,   dir: -1 },
+        { dx: 16,  dy: 14,  dir: 1 }
       ];
       for (let b = 0; b < 3; b++) {
         if (!bases[b] || occupiedByAnim[b + 1]) continue;
         const pos = BASES[b];
         const ld = leads[b];
         const sway = calm ? 0 : Math.sin(t * 2.8 + b * 1.9) * 3.5;
-        drawMiniRunner(ctx, pos[0] + ld.dx + sway * ld.dir, pos[1] + ld.dy, offColors, 0, ld.dir, false);
+        drawMiniRunner(ctx, pos[0] + ld.dx + sway * ld.dir, pos[1] + ld.dy, offColors, 0, ld.dir, false, runnerExtra(b + 1, team));
       }
     }
   }
 
   // =========================================================================
-  // 3. MULTI-STAGE ARTICULATED PITCHER, BATTER, CATCHER & UMPIRE
+  // 3. MULTI-STAGE MLB THE SHOW PITCHER, BATTER, CATCHER & UMPIRE
   // =========================================================================
 
   function drawPitcher(ctx, frac, wf, colors, active, opts) {
     const x = MOUND.x, y = MOUND.y;
     const windup = wf || 0.26;
-    const appearance = opts ? getAppearance(opts.appearance || opts) : null;
-    const skinCol = appearance ? getSkinColor(appearance.skin) : "#f1c9a5";
+    const appearance = opts ? getAppearance(opts.appearance || opts) : getAppearance({ id: 0, skin: 1, hairStyle: "fade", eyewear: "none", facialHair: "goatee", jewelry: "gold_chain" });
+    const skinCol = appearance ? getSkinColor(appearance.skin) : "#e2b591";
     const num = opts && opts.num !== undefined ? opts.num : null;
+    const calm = FX.view.calm;
     ctx.save();
     ctx.translate(x, y);
 
-    // Compute 4-stage delivery kinematics
-    let legLift = 0, stride = 0, torsoLean = 0, armAng = 0.6, gloveTuck = 0, followKick = 0, releaseFlash = 0;
+    // True 5-stage MLB The Show Windup & Delivery Kinematics:
+    // 1. Poised Set & Glove Tap (0..0.22w)
+    // 2. High Athletic Knee-Lift Leg Kick & Torso Coil (0.22w..0.58w)
+    // 3. Explosive Downhill Stride & Late High-3/4 Arm Lag (0.58w..0.88w)
+    // 4. High-3/4 Arm Whip Release + Comic Speed-Lines & Mound Dirt Kick-Up (0.88w..w+0.06)
+    // 5. Balanced Square Fielding Follow-Through (> w+0.06)
+    let legLift = 0, stride = 0, torsoLean = 0, gloveTap = 0;
+    let upperArmAng = 1.05, forearmAng = 2.05; // 2-segment throwing arm!
+    let gloveTuck = 0, followKick = 0, releaseFlash = 0, releaseWhip = 0;
+
     if (active && frac > 0) {
-      if (frac < windup * 0.35) {
-        const u = frac / (windup * 0.35);
-        torsoLean = -0.05 * u;
-        armAng = FX.lerp(0.8, 1.35, u);
-      } else if (frac < windup * 0.72) {
-        const u = (frac - windup * 0.35) / (windup * 0.37);
+      if (frac < windup * 0.22) {
+        // Stage 1: Poised set with rhythmic glove tap
+        const u = frac / (windup * 0.22);
+        gloveTap = Math.sin(u * Math.PI * 2) * 2.5;
+        torsoLean = -0.04 * u;
+        upperArmAng = FX.lerp(1.05, 1.35, u);
+        forearmAng = FX.lerp(2.05, 2.35, u);
+      } else if (frac < windup * 0.58) {
+        // Stage 2: High athletic knee-lift leg kick & shoulder coil
+        const u = (frac - windup * 0.22) / (windup * 0.36);
         const s = Math.sin(u * Math.PI * 0.5);
-        legLift = s * 16;
-        torsoLean = -0.22 * s;
-        armAng = FX.lerp(1.35, -2.55, s);
-        gloveTuck = s * 0.4;
-      } else if (frac < windup) {
-        const u = (frac - windup * 0.72) / (windup * 0.28);
+        legLift = s * 19.5;
+        torsoLean = -0.25 * s;
+        upperArmAng = FX.lerp(1.35, -2.65, s);
+        forearmAng = FX.lerp(2.35, -1.55, s);
+        gloveTuck = s * 0.45;
+      } else if (frac < windup * 0.88) {
+        // Stage 3: Explosive downhill stride toward home plate with laid-back high-3/4 scapular load!
+        const u = (frac - windup * 0.58) / (windup * 0.30);
         const easeU = u * u;
-        legLift = (1 - u) * 14;
-        stride = easeU * 14;
-        torsoLean = FX.lerp(-0.22, 0.24, easeU);
-        armAng = FX.lerp(-2.55, -0.55, easeU);
-        gloveTuck = 0.4 + u * 0.6;
-        if (u > 0.78) releaseFlash = (u - 0.78) / 0.22;
-      } else {
-        const u = FX.clamp((frac - windup) / 0.35, 0, 1);
-        const d = 1 - Math.pow(1 - u, 2);
-        stride = 14;
-        torsoLean = FX.lerp(0.24, 0.32, d);
-        armAng = FX.lerp(-0.55, 1.75, d);
+        legLift = (1 - u) * 16;
+        stride = easeU * 15.5;
+        torsoLean = FX.lerp(-0.25, 0.22, easeU);
+        upperArmAng = FX.lerp(-2.65, -1.65, easeU);
+        forearmAng = FX.lerp(-1.55, -2.35, easeU); // classic laid-back MLB whip load!
+        gloveTuck = 0.45 + u * 0.55;
+      } else if (frac < windup + 0.06) {
+        // Stage 4: Explosive high-3/4 arm whip release!
+        const u = FX.clamp((frac - windup * 0.88) / (windup * 0.12 + 0.06), 0, 1);
+        stride = 15.5;
+        torsoLean = FX.lerp(0.22, 0.34, u);
+        upperArmAng = FX.lerp(-1.65, -0.15, u);
+        forearmAng = FX.lerp(-2.35, 0.45, u);
         gloveTuck = 1;
-        followKick = Math.sin(Math.min(1, u * 1.4) * Math.PI) * 10;
-        if (frac < windup + 0.04) releaseFlash = 1 - (frac - windup) / 0.04;
+        releaseFlash = Math.sin(u * Math.PI);
+        releaseWhip = 1;
+        // Subtle mound dirt kick-up from trailing drag cleat at release!
+        if (!calm && u > 0.35 && u < 0.72 && Math.random() < 0.35) {
+          FX.emit({
+            x: x - 8 + (Math.random() - 0.5) * 6, y: y + 4,
+            vx: -18 - Math.random() * 20, vy: -14 - Math.random() * 18,
+            grow: 10, size: 3.4, alpha: 0.30, life: 0.28, color: "#c98b54", kind: "smoke"
+          });
+        }
+      } else {
+        // Stage 5: Balanced square athletic fielding follow-through
+        const u = FX.clamp((frac - (windup + 0.06)) / 0.36, 0, 1);
+        const d = 1 - Math.pow(1 - u, 2);
+        stride = FX.lerp(15.5, 11, d);
+        torsoLean = FX.lerp(0.34, 0.10, d);
+        upperArmAng = FX.lerp(-0.15, 1.55, d);
+        forearmAng = FX.lerp(0.45, 2.25, d);
+        gloveTuck = FX.lerp(1, 0.55, d);
+        followKick = Math.sin(Math.min(1, u * 1.45) * Math.PI) * 11;
       }
     }
 
-    FX.shadow(ctx, 0, 3 + stride * 0.25, 17 + stride * 0.3, 5.0, 0.36);
+    drawPlayerShadow(ctx, 0, 3 + stride * 0.24, 18 + stride * 0.32, 5.4, 0.38);
 
-    // Back pivot leg (pants + knee-high stirrup + cleat)
-    const bHipX = -4.5, bHipY = -22 + stride * 0.2;
-    const bKneeX = -6 - followKick * 0.3, bKneeY = -11 - followKick * 0.5;
-    const bFootX = -7 - followKick * 0.6, bFootY = -2 - followKick;
+    // Back pivot leg (tapered pants + knee-high stirrup + cleat)
+    const bHipX = -4.6, bHipY = -22 + stride * 0.2;
+    const bKneeX = -6.2 - followKick * 0.32, bKneeY = -11 - followKick * 0.5;
+    const bFootX = -7.4 - followKick * 0.65, bFootY = -1 - followKick;
     ctx.strokeStyle = INK; ctx.lineWidth = 9.0;
     ctx.beginPath(); ctx.moveTo(bHipX, bHipY); ctx.lineTo(bKneeX, bKneeY); ctx.lineTo(bFootX, bFootY); ctx.stroke();
     ctx.strokeStyle = colors[1]; ctx.lineWidth = 6.0;
     ctx.beginPath(); ctx.moveTo(bHipX, bHipY); ctx.lineTo(bKneeX, bKneeY); ctx.stroke();
     ctx.strokeStyle = colors[0]; ctx.lineWidth = 5.2;
     ctx.beginPath(); ctx.moveTo(bKneeX, bKneeY); ctx.lineTo(bFootX, bFootY); ctx.stroke();
-    FX.disc(ctx, bFootX, bFootY + 2, 5.0, 2.5); FX.ink(ctx, "#111827", 1.4, INK);
+    FX.disc(ctx, bFootX, bFootY + 2, 5.2, 2.5); FX.ink(ctx, "#111827", 1.4, INK);
 
-    // Front stride leg (high knee lift then drives down mound with stirrup & cleat)
-    const fHipX = 4.5, fHipY = -22 + stride * 0.2;
-    const fKneeX = 5.5 + stride * 0.45, fKneeY = -10 - legLift * 0.7;
-    const fFootX = 4.5 + stride * 0.5, fFootY = 1 - legLift + stride * 0.35;
+    // Front stride leg (high knee lift then drives downhill toward plate!)
+    const fHipX = 4.6, fHipY = -22 + stride * 0.2;
+    const fKneeX = 5.8 + stride * 0.48, fKneeY = -10.5 - legLift * 0.78;
+    const fFootX = 4.6 + stride * 0.55, fFootY = 1 - legLift * 0.92 + stride * 0.38;
     ctx.strokeStyle = INK; ctx.lineWidth = 9.2;
     ctx.beginPath(); ctx.moveTo(fHipX, fHipY); ctx.lineTo(fKneeX, fKneeY); ctx.lineTo(fFootX, fFootY); ctx.stroke();
     ctx.strokeStyle = colors[1]; ctx.lineWidth = 6.2;
     ctx.beginPath(); ctx.moveTo(fHipX, fHipY); ctx.lineTo(fKneeX, fKneeY); ctx.stroke();
     ctx.strokeStyle = colors[0]; ctx.lineWidth = 5.2;
     ctx.beginPath(); ctx.moveTo(fKneeX, fKneeY); ctx.lineTo(fFootX, fFootY); ctx.stroke();
-    FX.disc(ctx, fFootX, fFootY + 1.5, 5.2, 2.6); FX.ink(ctx, "#111827", 1.4, INK);
+    FX.disc(ctx, fFootX, fFootY + 1.5, 5.4, 2.6); FX.ink(ctx, "#111827", 1.4, INK);
 
     // Articulated upper body
     ctx.save();
-    ctx.translate(stride * 0.12, -23 + stride * 0.28);
+    ctx.translate(stride * 0.14, -23 + stride * 0.28);
     ctx.rotate(torsoLean);
 
-    // Tapered athletic torso with raglan sleeves, 2-tone cel shading & waist belt
-    FX.poly(ctx, [-13, -24, 13, -24, 9.5, 1, -9.5, 1]);
+    // Tapered athletic torso with sloped shoulders, pinstripes, 2-tone cel shading & waist belt
+    FX.poly(ctx, [-13.2, -24.5, 13.2, -24.5, 9.6, 1, -9.6, 1]);
     FX.ink(ctx, colors[0], 2, INK);
     ctx.save();
-    FX.poly(ctx, [-12, -23, 12, -23, 8.6, 0, -8.6, 0]);
+    FX.poly(ctx, [-12.2, -23.5, 12.2, -23.5, 8.7, 0, -8.7, 0]);
     ctx.clip();
-    // Sunlit upper-left rim & cool lower-right shadow
+    // Crisp retro pinstripes
+    ctx.strokeStyle = "rgba(255,255,255,0.14)";
+    ctx.lineWidth = 0.9;
+    for (let px = -10; px <= 10; px += 4) {
+      ctx.beginPath(); ctx.moveTo(px, -24); ctx.lineTo(px * 0.78, 1); ctx.stroke();
+    }
     ctx.fillStyle = "rgba(255,255,255,0.22)";
     FX.poly(ctx, [-13, -24, -1, -24, -3, 1, -10, 1]); ctx.fill();
     ctx.fillStyle = "rgba(9,16,31,0.26)";
     FX.poly(ctx, [3, -24, 13, -24, 10, 1, 1, 1]); ctx.fill();
-    // Raglan shoulder contrast
     ctx.fillStyle = colors[2];
-    ctx.fillRect(-13, -24, 5.5, 10);
-    ctx.fillRect(7.5, -24, 5.5, 10);
+    ctx.fillRect(-13.5, -24.5, 5.5, 10);
+    ctx.fillRect(8.0, -24.5, 5.5, 10);
     ctx.restore();
-    // Center piping & belt
-    ctx.strokeStyle = "rgba(255,255,255,0.42)"; ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.moveTo(-1, -22); ctx.lineTo(-1, -1); ctx.stroke();
+
+    // Jersey V-neck collar, center piping & belt
+    ctx.strokeStyle = PAL.goldBright; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(-4.8, -24); ctx.lineTo(0, -18.5); ctx.lineTo(4.8, -24); ctx.stroke();
     FX.box(ctx, -9.6, -2.2, 19.2, 3.4, 1); FX.ink(ctx, "#0f172a", 1, INK);
     ctx.fillStyle = "#e2e8f0"; ctx.fillRect(-2.2, -1.8, 4.4, 2.6);
 
+    if (appearance) drawPlayerJewelry(ctx, 0, -23.5, 6.8, appearance, FX.view.t);
+
     if (num !== null && num !== "") {
-      FX.text(ctx, String(num), 2, -10.5, { size: 10.5, weight: 900, font: FONT, color: "rgba(255,255,255,0.94)", line: INK, width: 2 });
+      FX.text(ctx, String(num), 2, -10.5, { size: 10.5, weight: 900, font: FONT, color: "rgba(255,255,255,0.95)", line: INK, width: 2 });
     }
 
-    // Throwing arm (whips over top, bold comic ink contour)
-    const shX = 9.5, shY = -19;
-    const handX = shX + Math.cos(armAng) * 18.5;
-    const handY = shY + Math.sin(armAng) * 18.5;
-    ctx.strokeStyle = INK; ctx.lineWidth = 8.0;
-    ctx.beginPath(); ctx.moveTo(shX, shY); ctx.lineTo(handX, handY); ctx.stroke();
+    // 2-Segment Articulated Throwing Arm (shoulder -> elbow -> forearm -> hand)
+    const shX = 9.5, shY = -19.5;
+    const elX = shX + Math.cos(upperArmAng) * 10.5;
+    const elY = shY + Math.sin(upperArmAng) * 10.5;
+    const handX = elX + Math.cos(forearmAng) * 10.5;
+    const handY = elY + Math.sin(forearmAng) * 10.5;
+
+    // Dynamic comic whip speed-lines at high-3/4 release!
+    if (releaseWhip > 0 && !calm) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(255, 251, 235, 0.78)";
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.arc(shX, shY, 20, -2.2, -0.35);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(0, 229, 255, 0.55)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(shX, shY, 23.5, -2.0, -0.5);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.strokeStyle = INK; ctx.lineWidth = 7.8;
+    ctx.beginPath(); ctx.moveTo(shX, shY); ctx.lineTo(elX, elY); ctx.lineTo(handX, handY); ctx.stroke();
     ctx.strokeStyle = colors[0]; ctx.lineWidth = 5.0;
-    ctx.beginPath(); ctx.moveTo(shX, shY); ctx.lineTo(handX, handY); ctx.stroke();
-    FX.disc(ctx, handX, handY, 3.4); FX.ink(ctx, skinCol, 1.3, INK);
+    ctx.beginPath(); ctx.moveTo(shX, shY); ctx.lineTo(elX, elY); ctx.stroke();
+    ctx.strokeStyle = skinCol; ctx.lineWidth = 4.2;
+    ctx.beginPath(); ctx.moveTo(elX, elY); ctx.lineTo(handX, handY); ctx.stroke();
+    FX.disc(ctx, handX, handY, 3.5); FX.ink(ctx, skinCol, 1.3, INK);
 
-    if (releaseFlash > 0 && !FX.view.calm) {
-      FX.glow(ctx, handX, handY, 18 * releaseFlash, "#fff9c4", 0.75 * releaseFlash);
+    if (releaseFlash > 0 && !calm) {
+      FX.glow(ctx, handX, handY, 20 * releaseFlash, "#fff9c4", 0.78 * releaseFlash);
     }
 
-    // Glove arm + stitched leather pitcher's glove
-    const glX = FX.lerp(-13.5, -7.5, gloveTuck);
-    const glY = FX.lerp(-13, -10, gloveTuck);
-    ctx.strokeStyle = INK; ctx.lineWidth = 7.4;
-    ctx.beginPath(); ctx.moveTo(-9.5, -18); ctx.lineTo(glX, glY); ctx.stroke();
+    // Glove arm + stitched leather pitcher's glove (with subtle set-stage glove tap!)
+    const glX = FX.lerp(-13.8, -7.2, gloveTuck);
+    const glY = FX.lerp(-13.5 + gloveTap, -10.5, gloveTuck);
+    ctx.strokeStyle = INK; ctx.lineWidth = 7.2;
+    ctx.beginPath(); ctx.moveTo(-9.5, -18.5); ctx.lineTo(glX, glY); ctx.stroke();
     ctx.strokeStyle = colors[0]; ctx.lineWidth = 4.6;
-    ctx.beginPath(); ctx.moveTo(-9.5, -18); ctx.lineTo(glX, glY); ctx.stroke();
-    drawLeatherGlove(ctx, glX, glY, 6.4, true);
+    ctx.beginPath(); ctx.moveTo(-9.5, -18.5); ctx.lineTo((glX - 9.5) * 0.5, (glY - 18.5) * 0.5); ctx.stroke();
+    ctx.strokeStyle = skinCol; ctx.lineWidth = 4.0;
+    ctx.beginPath(); ctx.moveTo((glX - 9.5) * 0.5, (glY - 18.5) * 0.5); ctx.lineTo(glX, glY); ctx.stroke();
+    drawLeatherGlove(ctx, glX, glY, 6.6, true);
 
-    // Head, custom facial details & cel-shaded cap with specular sheen
-    FX.disc(ctx, 0, -31.5, 7.4); FX.ink(ctx, skinCol, 1.8, INK);
-    if (appearance) {
-      drawFacialDetails(ctx, 0, -31.5, 7.4, appearance, 0);
-    }
-    FX.disc(ctx, 0, -35.5, 8.2, 5.0); FX.ink(ctx, colors[2], 1.8, INK);
-    FX.box(ctx, -5.5, -35.5, 13, 3.0, 1.4); FX.ink(ctx, colors[2], 1.3, INK);
-    ctx.strokeStyle = "rgba(255,255,255,0.42)"; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(-2, -36, 4.6, -2.5, -1.0); ctx.stroke();
+    // Visible human neck, individualized hair under cap, face & cel-shaded cap with specular sheen
+    FX.box(ctx, -3.2, -28, 6.4, 5.2, 1.6); FX.ink(ctx, skinCol, 1.3, INK);
+    if (appearance) drawHairUnderCap(ctx, 0, -32.2, 7.4, appearance, 0);
+    FX.disc(ctx, 0, -32.2, 7.4); FX.ink(ctx, skinCol, 1.8, INK);
+    if (appearance) drawFacialDetails(ctx, 0, -32.2, 7.4, appearance, 0);
+    FX.disc(ctx, 0, -36.2, 8.2, 5.0); FX.ink(ctx, colors[2], 1.8, INK);
+    FX.box(ctx, -5.5, -36.2, 13, 3.0, 1.4); FX.ink(ctx, colors[2], 1.3, INK);
+    ctx.strokeStyle = "rgba(255,255,255,0.45)"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(-2, -36.6, 4.6, -2.5, -1.0); ctx.stroke();
     ctx.restore();
     ctx.restore();
   }
 
   function drawBatter(ctx, x, y, opts) {
     const { colors, flip, swing, load, swingMode, batFlip, t, num, batStyle } = opts;
-    const appearance = getAppearance(opts.appearance || opts.player);
-    const skinCol = appearance ? getSkinColor(appearance.skin) : "#f1c9a5";
+    const appearance = getAppearance(opts.appearance || opts.player || { id: 0 });
+    const skinCol = appearance ? getSkinColor(appearance.skin) : "#e2b591";
     const stance = appearance ? appearance.stance : "balanced";
     const batColors = typeof batStyle === "object" && batStyle && batStyle.grad ? batStyle : getBatColors(null, null, batStyle);
     const calm = FX.view.calm;
@@ -2999,63 +3854,73 @@
     const stanceBatAngOff = stance === "open" ? -0.14 : (stance === "closed" ? 0.12 : (stance === "crouched" ? -0.06 : 0));
     const stanceHandOffY = stance === "crouched" ? 3.5 : (stance === "open" ? -2.5 : 0);
 
-    // Step-in / Set-up animation when entering the box (settleFrac 0 -> 1)
+    // Smooth box step-in & cleat dirt tap when entering the box (settleFrac 0 -> 1)
     const stepX = (1 - settleFrac) * -18;
     const stepBob = settleFrac < 1 && !calm ? Math.abs(Math.sin(settleFrac * Math.PI * 2.5)) * 4.0 : 0;
-    const stepTap = settleFrac < 1 && !calm ? Math.max(0, Math.sin(settleFrac * Math.PI * 2)) * 5.0 * (1 - settleFrac) : 0;
+    const stepTap = settleFrac < 1 && !calm ? Math.max(0, Math.sin(settleFrac * Math.PI * 2)) * 5.2 * (1 - settleFrac) : 0;
+    // Confident walk-and-watch pimp step on barreled HR bat flip!
+    const pimpStep = (batFlip && !calm) ? (Math.sin(t * 2.4) * 2.5 + 6) : 0;
 
     ctx.save();
     ctx.translate(x, y);
     if (flip) ctx.scale(-1, 1);
-    ctx.translate(stepX, -stepBob * 0.35);
+    ctx.translate(stepX + pimpStep, -stepBob * 0.35);
 
-    // Subtle athletic breathing & pre-pitch bat waggle in idle
+    // Subtle athletic breathing & loose pre-pitch MLB bat waggle
     const breathe = calm ? 0 : Math.sin(t * 3.1) * 1.4;
     const waggleAmp = settleFrac < 1 ? 0.18 : 0.11;
     const waggleFreq = settleFrac < 1 ? 6.8 : 4.4;
     const waggle = calm ? 0 : Math.sin(t * waggleFreq) * waggleAmp;
 
-    // Tight ground contact shadow
-    FX.shadow(ctx, 0, 5 + stepBob * 0.35, 28 + Math.max(0, stanceLegSpread), 7, 0.38);
+    // 3D directional stadium-light shadow grounding the batter
+    drawPlayerShadow(ctx, 0, 5 + stepBob * 0.35, 29 + Math.max(0, stanceLegSpread), 7.4, 0.40);
 
-    // Kinematics
+    // MLB The Show Kinematics: toe-tap / leg-kick load -> hip-first rotation -> explosive forward whip!
     const isSwinging = swing >= 0;
     const sw = isSwinging ? FX.clamp(swing, 0, 1) : 0;
-    // Fast whip curve for bat swing
-    const whip = isSwinging ? (1 - Math.pow(1 - sw, 2.5)) : 0;
-    const hipTwist = isSwinging ? FX.lerp(-0.20, 0.30, whip) : (-0.15 * load);
-    const strideX = isSwinging ? 8 : (load * 7);
-    const strideLift = (!isSwinging && load > 0.15) ? Math.sin(load * Math.PI) * 7 : stepTap;
+    const whip = isSwinging ? (1 - Math.pow(1 - sw, 2.6)) : 0;
+    // Hip fires ahead of upper torso for authentic MLB kinetic chain!
+    const hipFire = isSwinging ? (1 - Math.pow(1 - Math.min(1, sw * 1.35), 2.2)) : 0;
+    const hipTwist = isSwinging ? FX.lerp(-0.22, 0.34, hipFire) : (-0.18 * load);
+    const strideX = isSwinging ? FX.lerp(5, 10, hipFire) : (load * 7.5);
+    // Front-foot toe-tap / leg-kick load peaking smoothly before foot plant!
+    const loadKick = (!isSwinging && load > 0.10) ? Math.sin(FX.clamp((load - 0.10) / 0.90, 0, 1) * Math.PI) * 9.5 : stepTap;
+    const backPivot = isSwinging ? hipFire * 4.5 : 0;
 
-    // Athletic Legs: tapered baseball pants with visible knees, knee-high stirrup socks & detailed cleats
-    const legTop = -31 + crouchY + breathe * 0.4;
-    const bLx = -10.5 - load * 2 - stanceLegSpread;
-    const fLx = 7.5 + strideX * 0.55 + stanceLegSpread;
+    // Sculpted Athletic Legs: tapered baseball pants with knee crease cel shading, high team stirrups & cleats
+    const legTop = -31.5 + crouchY + breathe * 0.4;
+    const bLx = -10.5 - load * 2.2 - stanceLegSpread;
+    const fLx = 7.5 + strideX * 0.58 + stanceLegSpread;
     const kneeY = -14 + crouchY * 0.4;
 
-    // Back leg (firm planted pivot leg)
-    FX.poly(ctx, [bLx - 5.5, legTop, bLx + 5.5, legTop, bLx + 4.4, kneeY, bLx - 5.2, kneeY]);
+    // Back leg (firm planted pivot leg rotating onto rear toe during hip-first swing!)
+    FX.poly(ctx, [bLx - 5.5, legTop, bLx + 5.5, legTop, bLx + 4.4 + backPivot * 0.4, kneeY, bLx - 5.0 + backPivot * 0.3, kneeY]);
     FX.ink(ctx, colors[1], 2, INK);
-    ctx.fillStyle = "rgba(15,23,42,0.14)";
+    ctx.fillStyle = "rgba(15,23,42,0.16)";
     ctx.fillRect(bLx + 0.5, legTop + 1, 3.8, kneeY - legTop - 2);
-    // Knee-high back stirrup sock
-    FX.poly(ctx, [bLx - 4.4, kneeY, bLx + 4.0, kneeY, bLx + 3.2, 1, bLx - 3.6, 1]);
+    // Pant knee crease cel line
+    ctx.strokeStyle = "rgba(15,23,42,0.28)"; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(bLx - 3.2, kneeY - 3); ctx.lineTo(bLx + 3.0, kneeY - 1.5); ctx.stroke();
+    // High team stirrup sock
+    FX.poly(ctx, [bLx - 4.4 + backPivot * 0.3, kneeY, bLx + 4.0 + backPivot * 0.4, kneeY, bLx + 3.2, 1, bLx - 3.6, 1]);
     FX.ink(ctx, colors[0], 1.8, INK);
-    ctx.fillStyle = colors[1]; ctx.fillRect(bLx - 3.4, kneeY + 2, 6.4, 2.4);
-    // Detailed back cleat
+    ctx.fillStyle = colors[1]; ctx.fillRect(bLx - 3.2 + backPivot * 0.2, kneeY + 2, 6.2, 2.4);
+    // Detailed 2-tone cleat with spikes
     FX.poly(ctx, [bLx - 6.5, 4, bLx - 5.0, -1, bLx + 5.5, -0.5, bLx + 9.0, 3.5, bLx + 7.5, 5.2, bLx - 6.0, 5.2]);
     FX.ink(ctx, "#111827", 1.8, INK);
     ctx.fillStyle = "#e2e8f0"; ctx.fillRect(bLx - 4.5, 2.8, 11, 1.5);
 
-    // Front leg (lifts during stride/step-in, braces firm during swing)
-    const fTop = legTop - strideLift;
-    const fKnee = kneeY - strideLift;
-    const fFoot = 1 - strideLift;
+    // Front leg (athletic toe-tap / leg-kick during load, plants hard into front brace on swing!)
+    const fTop = legTop - loadKick * 0.45;
+    const fKnee = kneeY - loadKick * 0.85;
+    const fFoot = 1 - loadKick;
     FX.poly(ctx, [fLx - 5.2, fTop, fLx + 5.4, fTop, fLx + 5.0, fKnee, fLx - 4.4, fKnee]);
     FX.ink(ctx, colors[1], 2, INK);
     ctx.fillStyle = "rgba(255,255,255,0.45)";
     ctx.fillRect(fLx - 4.2, fTop + 1, 3.0, fKnee - fTop - 2);
-    // Knee-high front stirrup sock
+    ctx.strokeStyle = "rgba(15,23,42,0.24)"; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(fLx - 3.0, fKnee - 3); ctx.lineTo(fLx + 3.2, fKnee - 1.5); ctx.stroke();
+    // High front stirrup sock
     FX.poly(ctx, [fLx - 4.0, fKnee, fLx + 4.4, fKnee, fLx + 3.6, fFoot, fLx - 3.2, fFoot]);
     FX.ink(ctx, colors[0], 1.8, INK);
     ctx.fillStyle = colors[1]; ctx.fillRect(fLx - 3.2, fKnee + 2, 6.6, 2.4);
@@ -3066,93 +3931,118 @@
 
     // Articulated Torso & Head
     ctx.save();
-    ctx.translate(strideX * 0.18, -30 + crouchY + breathe);
-    ctx.rotate(batFlip ? -0.10 : (hipTwist * 0.55 + (isSwinging ? stanceTorsoRot * (1 - whip) : stanceTorsoRot)));
+    ctx.translate(strideX * 0.22, -30.5 + crouchY + breathe);
+    ctx.rotate(batFlip ? -0.14 : (hipTwist * 0.56 + (isSwinging ? stanceTorsoRot * (1 - whip) : stanceTorsoRot)));
 
-    // Tapered athletic torso trapezoid (broad shoulders narrowing to belted waist) with 2-tone cel shading!
-    FX.poly(ctx, [-18, -40, 18, -40, 13.5, 2, -13.5, 2]);
+    // Sculpted Athletic Human Torso (sloped shoulders narrowing to tapered belted waist) with pinstripes & 2-tone cel shading!
+    FX.poly(ctx, [-15.5, -40.5, -6, -42.5, 6, -42.5, 15.5, -40.5, 17.5, -34, 13.0, 2, -13.0, 2, -17.5, -34]);
     FX.ink(ctx, colors[0], 2.2, INK);
     ctx.save();
-    FX.poly(ctx, [-16.8, -39, 16.8, -39, 12.6, 1, -12.6, 1]);
+    FX.poly(ctx, [-14.8, -39.6, -5.8, -41.5, 5.8, -41.5, 14.8, -39.6, 16.5, -33.5, 12.2, 1, -12.2, 1, -16.5, -33.5]);
     ctx.clip();
+    // Retro-modern pinstripes matching Nano Banana portraits!
+    ctx.strokeStyle = "rgba(255,255,255,0.16)";
+    ctx.lineWidth = 1.0;
+    for (let px = -12; px <= 12; px += 4.5) {
+      ctx.beginPath(); ctx.moveTo(px, -42); ctx.lineTo(px * 0.78, 2); ctx.stroke();
+    }
     // 2-tone comic cel lighting: sunlit upper-left rim + cool lower-right shadow
-    ctx.fillStyle = "rgba(255,255,255,0.24)";
-    FX.poly(ctx, [-18, -40, -3, -40, -6, 2, -15, 2]); ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.22)";
+    FX.poly(ctx, [-18, -42, -3, -42, -6, 2, -15, 2]); ctx.fill();
     ctx.fillStyle = "rgba(9,16,31,0.28)";
-    FX.poly(ctx, [5, -40, 18, -40, 15, 2, 2, 2]); ctx.fill();
-    // Raglan contrast sleeves
+    FX.poly(ctx, [5, -42, 18, -42, 15, 2, 2, 2]); ctx.fill();
+    // Raglan sleeve contrast + gold cuff piping
     ctx.fillStyle = colors[2];
-    FX.poly(ctx, [-18, -40, -8, -40, -13, -24, -18, -24]); ctx.fill();
-    FX.poly(ctx, [8, -40, 18, -40, 18, -24, 13, -24]); ctx.fill();
+    FX.poly(ctx, [-18, -42, -7.5, -42, -13, -24, -18, -24]); ctx.fill();
+    FX.poly(ctx, [7.5, -42, 18, -42, 18, -24, 13, -24]); ctx.fill();
     ctx.restore();
-    // Shoulder accent piping
-    ctx.strokeStyle = colors[3] || "rgba(255,255,255,0.45)";
-    ctx.lineWidth = 2.2;
-    ctx.beginPath(); ctx.moveTo(-13, -36.5); ctx.lineTo(13, -36.5); ctx.stroke();
+    // Classic metallic gold V-neck collar piping (b0.jpg & b2.jpg style!)
+    ctx.strokeStyle = PAL.goldBright;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath(); ctx.moveTo(-6.2, -41.2); ctx.lineTo(0.5, -33.5); ctx.lineTo(6.8, -41.2); ctx.stroke();
     // Belted waist with metallic buckle
-    FX.box(ctx, -14, -2.5, 28, 4.6, 1.4);
+    FX.box(ctx, -13.6, -2.5, 27.2, 4.6, 1.4);
     FX.ink(ctx, "#0f172a", 1.5, INK);
     FX.box(ctx, -3.5, -2.0, 7, 3.6, 1);
     ctx.fillStyle = "#e2e8f0"; ctx.fill();
 
+    // Chunky Cuban-link / iced / rope chain draped across jersey collar!
+    drawPlayerJewelry(ctx, 0.5, -40.5, 8.8, appearance, t, -6.5, -50.2);
+
     // Unflipped jersey number
     ctx.save();
     if (flip) ctx.scale(-1, 1);
-    FX.text(ctx, String(num || "7"), flip ? 1 : -1, -17.5, { size: 17, weight: 900, font: FONT, color: "rgba(255,255,255,0.95)", line: INK, width: 2.5 });
+    FX.text(ctx, String(num || "7"), flip ? 1 : -1, -17.5, { size: 16.5, weight: 900, font: FONT, color: "rgba(255,255,255,0.96)", line: INK, width: 2.5 });
     ctx.restore();
 
-    // Head, custom facial details & cel-shaded batting helmet with earflap + gloss crescent
-    FX.disc(ctx, 1, -50, 10.6); FX.ink(ctx, skinCol, 2.0, INK);
-    // Subtle cheek shadow band
+    // Visible athletic human neck + jawline head + hair peeking out under glossy helmet + eyewear/facial hair!
+    FX.box(ctx, -3.8, -46.5, 8.0, 7.2, 2.2); FX.ink(ctx, skinCol, 1.6, INK);
+    // Hairstyles (dreads, flow, braids, curls, spiky, fade) tucked naturally beneath helmet shell!
+    drawHairUnderCap(ctx, 1, -52.5, 10.6, appearance, 1);
+
+    // Proportional sculpted human head with subtle jawline
+    ctx.beginPath();
+    ctx.ellipse(1.2, -52.5, 10.2, 10.8, 0.04, 0, FX.TAU);
+    FX.ink(ctx, skinCol, 2.0, INK);
     ctx.save();
-    FX.disc(ctx, 1, -50, 9.8); ctx.clip();
-    ctx.fillStyle = "rgba(15,23,42,0.12)";
-    ctx.fillRect(-10, -45, 22, 8);
+    ctx.beginPath(); ctx.ellipse(1.2, -52.5, 9.4, 10.0, 0.04, 0, FX.TAU); ctx.clip();
+    ctx.fillStyle = "rgba(15,23,42,0.14)";
+    ctx.fillRect(-10, -47, 22, 8);
     ctx.restore();
     if (appearance) {
-      drawFacialDetails(ctx, 1, -50, 10.6, appearance, 1);
+      drawFacialDetails(ctx, 1.2, -52.5, 10.4, appearance, 1);
     }
-    // Helmet shell
-    FX.disc(ctx, 0, -54.5, 12.2, 9.4); FX.ink(ctx, colors[2], 2.0, INK);
-    // Sculpted earflap & front visor brim
-    FX.box(ctx, -9.5, -54.5, 6.8, 9.5, 2.8); FX.ink(ctx, colors[2], 1.6, INK);
-    FX.box(ctx, 1.5, -56.5, 15.5, 4.5, 2); FX.ink(ctx, colors[2], 1.6, INK);
-    // Crisp comic specular gloss crescent on helmet crown
-    ctx.strokeStyle = "rgba(255,255,255,0.68)"; ctx.lineWidth = 2.4;
-    ctx.beginPath(); ctx.arc(-2, -55.5, 7.2, -2.55, -1.05); ctx.stroke();
+
+    // Glossy comic-inked batting helmet shell with earflap & vent slots (matching b0.jpg & b2.jpg!)
+    FX.disc(ctx, 0.2, -56.8, 12.2, 9.5); FX.ink(ctx, colors[2], 2.0, INK);
+    FX.box(ctx, -9.5, -56.8, 6.8, 9.6, 2.8); FX.ink(ctx, colors[2], 1.6, INK);
+    FX.box(ctx, 1.8, -58.6, 15.6, 4.4, 2); FX.ink(ctx, colors[2], 1.6, INK);
+    // Crisp helmet specular gloss crescent
+    ctx.strokeStyle = "rgba(255,255,255,0.72)"; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.arc(-2, -57.8, 7.2, -2.55, -1.05); ctx.stroke();
 
     if (batFlip) {
-      // Confident HR bat-flip pimp stare (hands relaxed by hips watching the moonshot!)
-      ctx.strokeStyle = INK; ctx.lineWidth = 10.0;
+      // Confident MLB walk-and-watch HR bat-flip pimp stare (hands relaxed / pointing skyward watching the moonshot!)
+      ctx.strokeStyle = INK; ctx.lineWidth = 9.4;
       ctx.beginPath();
-      ctx.moveTo(-12, -31); ctx.lineTo(-17, -12);
-      ctx.moveTo(12, -31); ctx.lineTo(17, -14);
+      ctx.moveTo(-12.5, -33); ctx.lineTo(-17, -14);
+      ctx.moveTo(12.5, -33); ctx.lineTo(19, -18);
       ctx.stroke();
-      ctx.strokeStyle = colors[0]; ctx.lineWidth = 6.6;
+      ctx.strokeStyle = colors[0]; ctx.lineWidth = 6.2;
       ctx.beginPath();
-      ctx.moveTo(-12, -31); ctx.lineTo(-17, -12);
-      ctx.moveTo(12, -31); ctx.lineTo(17, -14);
+      ctx.moveTo(-12.5, -33); ctx.lineTo(-15, -23);
+      ctx.moveTo(12.5, -33); ctx.lineTo(16, -25);
       ctx.stroke();
-      FX.disc(ctx, -17, -11, 4.4); FX.ink(ctx, skinCol, 1.4, INK);
-      FX.disc(ctx, 17, -13, 4.4); FX.ink(ctx, skinCol, 1.4, INK);
+      ctx.strokeStyle = skinCol; ctx.lineWidth = 5.4;
+      ctx.beginPath();
+      ctx.moveTo(-15, -23); ctx.lineTo(-17, -14);
+      ctx.moveTo(16, -25); ctx.lineTo(19, -18);
+      ctx.stroke();
+      FX.disc(ctx, -17, -13, 4.3); FX.ink(ctx, "#f8fafc", 1.4, INK);
+      FX.disc(ctx, 19, -17, 4.3); FX.ink(ctx, "#f8fafc", 1.4, INK);
     } else if (swingMode === "bunt") {
       // Bunting Stance: squared around facing the pitcher, bat held horizontally across strike zone!
       const push = isSwinging ? Math.sin(whip * Math.PI) * 11 : 0;
       const tilt = isSwinging ? -0.14 * whip : -0.05;
       const bHandX = 8 + push * 0.45;
-      const bHandY = -26 + breathe * 0.3;
+      const bHandY = -27 + breathe * 0.3;
       const tHandX = 28 + push * 0.8;
-      const tHandY = -27 + breathe * 0.3 + tilt * 20;
+      const tHandY = -28 + breathe * 0.3 + tilt * 20;
 
-      ctx.strokeStyle = INK; ctx.lineWidth = 9.2;
+      ctx.strokeStyle = INK; ctx.lineWidth = 8.8;
       ctx.beginPath();
-      ctx.moveTo(-10, -30); ctx.lineTo(bHandX, bHandY);
-      ctx.moveTo(11, -30); ctx.lineTo(tHandX, tHandY);
+      ctx.moveTo(-10, -32); ctx.lineTo(bHandX, bHandY);
+      ctx.moveTo(11, -32); ctx.lineTo(tHandX, tHandY);
       ctx.stroke();
-      ctx.strokeStyle = colors[0]; ctx.lineWidth = 6.0;
+      ctx.strokeStyle = colors[0]; ctx.lineWidth = 5.6;
       ctx.beginPath();
-      ctx.moveTo(-10, -30); ctx.lineTo(bHandX, bHandY);
-      ctx.moveTo(11, -30); ctx.lineTo(tHandX, tHandY);
+      ctx.moveTo(-10, -32); ctx.lineTo((bHandX - 10) * 0.5, (bHandY - 32) * 0.5);
+      ctx.moveTo(11, -32); ctx.lineTo((tHandX + 11) * 0.5, (tHandY - 32) * 0.5);
+      ctx.stroke();
+      ctx.strokeStyle = skinCol; ctx.lineWidth = 5.0;
+      ctx.beginPath();
+      ctx.moveTo((bHandX - 10) * 0.5, (bHandY - 32) * 0.5); ctx.lineTo(bHandX, bHandY);
+      ctx.moveTo((tHandX + 11) * 0.5, (tHandY - 32) * 0.5); ctx.lineTo(tHandX, tHandY);
       ctx.stroke();
 
       ctx.save();
@@ -3169,7 +4059,7 @@
       // FIXED FORWARD SWING KINEMATICS (counter-clockwise UPWARD / FORWARD into incoming pitch!):
       // Ready/Load: bat stays high over rear shoulder (-2.22 -> -2.50 rad), never dropping behind back.
       // Swing: whips counter-clockwise strictly across the FRONT/PLATE side UPWARD into the incoming pitch:
-      // +1.05 rad (dropping into zone) -> 0.00 rad (level across plate) -> -0.84 rad (up-right to outfield) -> -2.10 rad (high finish!)
+      // +1.05 rad -> 0.00 rad (level across plate) -> -0.84 rad -> -2.10 rad (crisp 1-hand high follow-through!)
       const readyAng = -2.22 + stanceBatAngOff + waggle;
       const loadAng = readyAng - FX.clamp(load || 0, 0, 1) * 0.28;
       const startAng = 1.05 + stanceBatAngOff * 0.25;
@@ -3178,16 +4068,21 @@
 
       const handX = isSwinging
         ? FX.lerp(2, 18, Math.sin(whip * Math.PI))
-        : (-2 - load * 5 + (stance === "closed" ? -3 : 0));
+        : (-2 - load * 5.2 + (stance === "closed" ? -3 : 0));
       const handY = isSwinging
-        ? (FX.lerp(-28 + stanceHandOffY, -34, whip) + Math.sin(whip * Math.PI) * 4.5)
-        : (-31 + stanceHandOffY - load * 2);
+        ? (FX.lerp(-29 + stanceHandOffY, -36, whip) + Math.sin(whip * Math.PI) * 4.5)
+        : (-32 + stanceHandOffY - load * 2.4);
+
+      // 1-hand high follow-through release on late power finish (sw > 0.78)
+      const oneHandFinish = isSwinging && swingMode === "power" && sw > 0.78;
+      const topHandX = oneHandFinish ? FX.lerp(handX + 2, 19, (sw - 0.78) / 0.22) : (handX + 2);
+      const topHandY = oneHandFinish ? FX.lerp(handY + 2, -20, (sw - 0.78) / 0.22) : (handY + 2);
 
       // Retro-modern comic swing swoosh trailing BEHIND the upward-sweeping barrel on the plate side!
       if (isSwinging && sw > 0.06 && sw < 0.88 && !calm) {
         const isPower = swingMode === "power";
-        const arcOuter = isPower ? "rgba(249, 115, 22, 0.72)" : "rgba(0, 229, 255, 0.58)";
-        const arcCore = isPower ? "rgba(254, 240, 138, 0.94)" : "rgba(224, 247, 250, 0.92)";
+        const arcOuter = isPower ? "rgba(249, 115, 22, 0.74)" : "rgba(0, 229, 255, 0.60)";
+        const arcCore = isPower ? "rgba(254, 240, 138, 0.96)" : "rgba(224, 247, 250, 0.94)";
         const arcEnd = Math.min(startAng, batAng + 1.25);
         const coreEnd = Math.min(startAng, batAng + 0.78);
         ctx.save();
@@ -3206,16 +4101,23 @@
         ctx.restore();
       }
 
-      // Cel-outlined athletic arms connecting shoulders to hands
-      ctx.strokeStyle = INK; ctx.lineWidth = 9.6;
+      // Cel-outlined athletic jersey sleeves + forearms connecting shoulders to hands
+      const bMidX = (-12 + (handX - 2)) * 0.5, bMidY = (-32 + handY) * 0.5;
+      const fMidX = (12 + topHandX) * 0.5, fMidY = (-32 + topHandY) * 0.5;
+      ctx.strokeStyle = INK; ctx.lineWidth = 9.2;
       ctx.beginPath();
-      ctx.moveTo(-11, -30); ctx.lineTo(handX - 2, handY);
-      ctx.moveTo(11, -30); ctx.lineTo(handX + 2, handY + 2);
+      ctx.moveTo(-12, -32); ctx.lineTo(handX - 2, handY);
+      ctx.moveTo(12, -32); ctx.lineTo(topHandX, topHandY);
       ctx.stroke();
-      ctx.strokeStyle = colors[0]; ctx.lineWidth = 6.2;
+      ctx.strokeStyle = colors[0]; ctx.lineWidth = 6.0;
       ctx.beginPath();
-      ctx.moveTo(-11, -30); ctx.lineTo(handX - 2, handY);
-      ctx.moveTo(11, -30); ctx.lineTo(handX + 2, handY + 2);
+      ctx.moveTo(-12, -32); ctx.lineTo(bMidX, bMidY);
+      ctx.moveTo(12, -32); ctx.lineTo(fMidX, fMidY);
+      ctx.stroke();
+      ctx.strokeStyle = skinCol; ctx.lineWidth = 5.2;
+      ctx.beginPath();
+      ctx.moveTo(bMidX, bMidY); ctx.lineTo(handX - 2, handY);
+      ctx.moveTo(fMidX, fMidY); ctx.lineTo(topHandX, topHandY);
       ctx.stroke();
 
       // Custom Bat & cel-shaded batting gloves
@@ -3224,8 +4126,13 @@
       ctx.rotate(batAng);
       drawCustomBat(ctx, batColors, t);
       FX.disc(ctx, 2, 0, 4.9); FX.ink(ctx, "#f8fafc", 1.5, INK);
-      FX.disc(ctx, 8, 0, 4.6); FX.ink(ctx, "#f8fafc", 1.5, INK);
+      if (!oneHandFinish) {
+        FX.disc(ctx, 8, 0, 4.6); FX.ink(ctx, "#f8fafc", 1.5, INK);
+      }
       ctx.restore();
+      if (oneHandFinish) {
+        FX.disc(ctx, topHandX, topHandY, 4.6); FX.ink(ctx, "#f8fafc", 1.5, INK);
+      }
     }
 
     ctx.restore();
@@ -3254,36 +4161,39 @@
 
     const isStrikeout = s.msgT > 0 && /STRIKEOUT|STRIKE THREE/i.test(s.msg || "");
 
-    // Masked Umpire behind catcher (comic cel-shaded dark navy uniform)
+    // Masked Umpire behind catcher (comic cel-shaded dark navy uniform + directional shadow)
     ctx.save();
     const ux = PLATE.x + 36, uy = PLATE.y + 42;
-    ctx.globalAlpha = 0.80;
+    drawPlayerShadow(ctx, ux, uy + 8, 17, 5, 0.28);
+    ctx.globalAlpha = 0.84;
     FX.poly(ctx, [ux - 14, uy - 30, ux + 14, uy - 30, ux + 11, uy + 6, ux - 11, uy + 6]);
     FX.ink(ctx, "#1e293b", 2, INK);
     ctx.fillStyle = "rgba(255,255,255,0.14)";
     ctx.fillRect(ux - 12, uy - 28, 7, 32);
-    FX.disc(ctx, ux, uy - 39, 9.5); FX.ink(ctx, "#e2b895", 1.8, INK);
+    FX.box(ctx, ux - 3.2, uy - 33, 6.4, 4.5, 1.4); FX.ink(ctx, "#e2b895", 1.2, INK);
+    FX.disc(ctx, ux, uy - 39.5, 9.5); FX.ink(ctx, "#e2b895", 1.8, INK);
     ctx.strokeStyle = INK; ctx.lineWidth = 1.8;
-    FX.disc(ctx, ux, uy - 39, 9); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(ux - 7, uy - 41); ctx.lineTo(ux + 7, uy - 41); ctx.moveTo(ux - 7, uy - 37); ctx.lineTo(ux + 7, uy - 37); ctx.stroke();
+    FX.disc(ctx, ux, uy - 39.5, 9); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(ux - 7, uy - 41.5); ctx.lineTo(ux + 7, uy - 41.5); ctx.moveTo(ux - 7, uy - 37.5); ctx.lineTo(ux + 7, uy - 37.5); ctx.stroke();
     if (isStrikeout) {
+      // Dramatic MLB umpire strike-three punch-out call!
       ctx.strokeStyle = INK; ctx.lineWidth = 9.2;
-      ctx.beginPath(); ctx.moveTo(ux + 10, uy - 24); ctx.lineTo(ux + 32, uy - 44); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(ux + 10, uy - 24); ctx.lineTo(ux + 34, uy - 46); ctx.stroke();
       ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 6.2;
-      ctx.beginPath(); ctx.moveTo(ux + 10, uy - 24); ctx.lineTo(ux + 32, uy - 44); ctx.stroke();
-      FX.disc(ctx, ux + 33, uy - 45, 5); FX.ink(ctx, "#e2b895", 1.5, INK);
+      ctx.beginPath(); ctx.moveTo(ux + 10, uy - 24); ctx.lineTo(ux + 34, uy - 46); ctx.stroke();
+      FX.disc(ctx, ux + 35, uy - 47, 5.2); FX.ink(ctx, "#e2b895", 1.5, INK);
     }
     ctx.restore();
 
     // Articulated Cel-Shaded Catcher crouched behind home plate
     ctx.save();
-    FX.shadow(ctx, cx, cy + 8, 30, 8, 0.38);
-    // Articulated shin guards with knee caps
+    drawPlayerShadow(ctx, cx, cy + 8, 31, 8.2, 0.40);
+    // Articulated shin guards with sculpted knee savers
     FX.box(ctx, cx - 24, cy - 8, 12, 20, 4); FX.ink(ctx, "#334155", 1.8, INK);
     FX.box(ctx, cx + 12, cy - 8, 12, 20, 4); FX.ink(ctx, "#334155", 1.8, INK);
     FX.disc(ctx, cx - 18, cy - 6, 5.2, 4.2); FX.ink(ctx, "#475569", 1.4, INK);
     FX.disc(ctx, cx + 18, cy - 6, 5.2, 4.2); FX.ink(ctx, "#475569", 1.4, INK);
-    // Ribbed chest protector torso with 2-tone cel lighting
+    // Ribbed chest protector torso with 2-tone cel lighting & subtle gold trim
     FX.disc(ctx, cx, cy - 4, 24, 18); FX.ink(ctx, "#1e293b", 2.0, INK);
     FX.box(ctx, cx - 14, cy - 16, 28, 20, 6); FX.ink(ctx, "#475569", 1.6, INK);
     ctx.fillStyle = "rgba(255,255,255,0.16)"; ctx.fillRect(cx - 12, cy - 15, 9, 18);
@@ -3293,7 +4203,7 @@
     }
     // Glossy catcher's hockey-style helmet & face mask
     FX.disc(ctx, cx, cy - 26, 12.6); FX.ink(ctx, "#0f172a", 2.0, INK);
-    ctx.strokeStyle = "rgba(255,255,255,0.48)"; ctx.lineWidth = 2.0;
+    ctx.strokeStyle = "rgba(255,255,255,0.52)"; ctx.lineWidth = 2.0;
     ctx.beginPath(); ctx.arc(cx - 3, cy - 28, 7.2, -2.5, -1.1); ctx.stroke();
     ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(cx - 8, cy - 28); ctx.lineTo(cx + 8, cy - 28); ctx.moveTo(cx - 8, cy - 24); ctx.lineTo(cx + 8, cy - 24); ctx.stroke();
@@ -4078,60 +4988,106 @@
   function drawBattedBall(ctx, s, t) {
     const hb = s.hitBall;
     if (hb) {
-      const dur = Math.max(0.2, hb.dur || 1.75);
-      const rawQ = FX.clamp((hb.t || 0) / dur, 0, 1.15);
-      const q = Math.min(1, rawQ);
-      const sp = Math.abs(hb.spray || 0) > 1.6 ? (hb.spray * Math.PI / 180) : (hb.spray || 0);
-      const depth = FX.clamp((hb.dist || 260) / 405, 0.16, 1.28);
+      const cur = evalHitBall3D(hb);
+      if (!cur) return;
+      const q = cur.u;
+      const calm = FX.view.calm;
 
-      const tx = PLATE.x + sp * 355 * Math.min(1.15, depth);
-      const wallY = wallYAt(FX.clamp(tx, 0, SW));
-      const ty = FX.lerp(PLATE.y - 10, wallY + 6, Math.min(1.22, depth));
-      const rawPeak = (hb.peakZ !== undefined && hb.peakZ <= 2) ? (hb.peakZ * 240) : (hb.peakZ || 115);
-      const peakPx = FX.clamp(rawPeak, 26, 240);
-
-      function evalHit(u) {
-        const gx = FX.lerp(PLATE.x, tx, u);
-        const gy = FX.lerp(PLATE.y - 6, ty, u);
-        const arc = hb.isHR ? Math.sin(Math.min(1, u * 0.92) * Math.PI) : Math.sin(u * Math.PI);
-        const z = arc * peakPx;
-        return { x: gx, y: gy - z, gx, gy, z };
-      }
-
-      const cur = evalHit(q);
       const trail = [];
-      for (let i = 7; i >= 0; i--) {
-        const p = evalHit(Math.max(0, q - i * 0.032));
+      const trailSteps = hb.barreled ? 11 : 7;
+      for (let i = trailSteps; i >= 0; i--) {
+        const p = evalHitBall3D(hb, Math.max(0, q - i * (hb.barreled ? 0.026 : 0.032)));
         trail.push([p.x, p.y]);
       }
 
-      const r = FX.clamp(9.4 - q * 5.2 + (cur.z / 240) * 1.8, 2.8, 10.6);
+      const r = FX.clamp(9.6 - q * 5.0 + (cur.z / 240) * 2.0, 3.0, 11.2);
       const tCol = hb.barreled ? "#00e5ff" : (hb.isHR ? "#ffd54f" : "rgba(255,255,255,0.6)");
 
-      // Electric gold/cyan glow + trailing sparks on BARRELED hits
-      if (hb.barreled && !FX.view.calm) {
-        FX.glow(ctx, cur.x, cur.y, r * 3.8, "#ffd54f", 0.55);
-        FX.glow(ctx, cur.x, cur.y, r * 2.4, "#00e5ff", 0.55);
+      // Crisp 3D ground shadow visibly separating beneath the soaring ball (scales down & softens with altitude!)
+      if (cur.z > 2) {
+        const altScale = FX.clamp(1 - cur.z / 340, 0.36, 1.0);
+        const shadAlpha = FX.clamp(0.42 - cur.z / 480, 0.14, 0.42);
+        FX.shadow(ctx, cur.gx, cur.gy, Math.max(3.2, r * 1.35 * altScale), Math.max(1.4, r * 0.48 * altScale), shadAlpha);
+      }
+
+      // Dramatic Comet-Flame + Electric-Cyan Lightning Ribbon Trail on BARRELED! hits!
+      if (hb.barreled && !calm) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        // Outer blazing orange-gold comet flame ribbon
+        for (let i = 1; i < trail.length; i++) {
+          const f = i / (trail.length - 1);
+          ctx.strokeStyle = f > 0.65 ? "#fde047" : "#f97316";
+          ctx.globalAlpha = f * 0.62;
+          ctx.lineWidth = Math.max(1.5, r * 2.4 * f);
+          ctx.beginPath();
+          ctx.moveTo(trail[i - 1][0], trail[i - 1][1]);
+          ctx.lineTo(trail[i][0], trail[i][1]);
+          ctx.stroke();
+        }
+        // Inner electric-cyan plasma ribbon
+        for (let i = 2; i < trail.length; i++) {
+          const f = i / (trail.length - 1);
+          ctx.strokeStyle = "#00e5ff";
+          ctx.globalAlpha = f * 0.78;
+          ctx.lineWidth = Math.max(1.0, r * 1.15 * f);
+          ctx.beginPath();
+          ctx.moveTo(trail[i - 1][0], trail[i - 1][1]);
+          ctx.lineTo(trail[i][0], trail[i][1]);
+          ctx.stroke();
+        }
+        // Crackling comic lightning bolts arcing along the barreled trajectory!
+        if (FX.lightningArc && trail.length >= 6 && q > 0.04 && q < 0.94) {
+          const pA = trail[Math.max(0, trail.length - 6)];
+          const pB = trail[trail.length - 1];
+          FX.lightningArc(ctx, pA[0], pA[1], pB[0], pB[1], "#00e5ff", 2.2, 5);
+        }
+        ctx.restore();
+
+        FX.glow(ctx, cur.x, cur.y, r * 4.4, "#f97316", 0.50);
+        FX.glow(ctx, cur.x, cur.y, r * 3.0, "#fde047", 0.58);
+        FX.glow(ctx, cur.x, cur.y, r * 2.2, "#00e5ff", 0.62);
+
         look.trailEmitT -= FX.view.dt;
         if (look.trailEmitT <= 0 && q < 0.95) {
-          look.trailEmitT = 0.025;
+          look.trailEmitT = 0.020;
           FX.emit({
-            x: cur.x + (Math.random() - 0.5) * 4,
-            y: cur.y + (Math.random() - 0.5) * 4,
-            vx: (Math.random() - 0.5) * 28,
-            vy: (Math.random() - 0.5) * 28,
-            size: 2.6, life: 0.28, color: Math.random() > 0.45 ? "#ffd54f" : "#00e5ff", kind: "spark"
+            x: cur.x + (Math.random() - 0.5) * 5,
+            y: cur.y + (Math.random() - 0.5) * 5,
+            vx: (Math.random() - 0.5) * 36,
+            vy: (Math.random() - 0.5) * 36,
+            size: 3.0, life: 0.30, color: Math.random() > 0.45 ? "#fde047" : (Math.random() > 0.4 ? "#00e5ff" : "#f97316"), kind: "spark"
           });
         }
       }
 
-      drawBaseball(ctx, cur.x, cur.y, r, t * 22, trail, tCol, cur.gy);
+      // Draw spinning baseball (pass null for drawShadowAtY since we drew the altitude-scaled 3D ground shadow above)
+      drawBaseball(ctx, cur.x, cur.y, r, t * 24, trail, tCol, cur.z > 2 ? null : cur.gy);
+
+      // Beat 1 Immediate Contact Comic Stamp ("BARRELED!") + fiery halftone blast right at home plate!
+      if (hb.barreled && q < 0.24 && !hb.landed) {
+        const bf = 1 - (q / 0.24);
+        const pop = q < 0.06 ? FX.lerp(0.55, 1.18, q / 0.06) : FX.lerp(1.18, 0.96, (q - 0.06) / 0.18);
+        ctx.save();
+        ctx.translate(PLATE.x, PLATE.y - 68);
+        ctx.scale(calm ? 1 : pop, calm ? 1 : pop);
+        ctx.globalAlpha = FX.clamp(bf * 2.2, 0, 1);
+        if (FX.halftone) FX.halftone(ctx, 0, 0, 62, "#f97316", 0.36, 7);
+        FX.glow(ctx, 0, 0, 68, "#00e5ff", 0.40);
+        // Jagged retro-modern comic badge behind BARRELED! stamp
+        FX.poly(ctx, [-86, -16, -66, -24, -44, -18, 0, -26, 44, -18, 66, -24, 86, -16, 74, 0, 86, 16, 60, 22, 0, 26, -60, 22, -86, 16, -74, 0]);
+        FX.ink(ctx, FX.fade(ctx, -84, -22, 84, 22, ["#00e5ff", "#fde047", "#f97316"]), 2.6, INK);
+        FX.text(ctx, "⚡ BARRELED! ⚡", 0, 1.5, {
+          size: 20, weight: 900, font: FONT, color: "#080d1a", line: "#fffbeb", width: 2.2
+        });
+        ctx.restore();
+      }
 
       // Trigger stadium fireworks once as HR clears the outfield wall
       const fwKey = `hr_${s.inning}_${s.score ? s.score.join("-") : ""}_${Math.round(hb.dist || 0)}_${Math.round((s.time || 0) / 3)}`;
-      if (hb.isHR && q > 0.52 && look.fireworksKey !== fwKey) {
+      if ((hb.isHR || cur.traj === "moonshot") && q > 0.48 && look.fireworksKey !== fwKey) {
         look.fireworksKey = fwKey;
-        FX.fireworks(FX.clamp(tx, 210, 750), 78);
+        FX.fireworks(FX.clamp(cur.tx, 210, 750), 76);
       }
       return;
     }
@@ -4394,7 +5350,7 @@
     ctx.restore();
   }
 
-  /** Sleek compact 1-line At-Bat Batter / Pitcher pill + Active Dugout Buff Pill (uncluttered on phones). */
+  /** Sleek MLB The Show-style Broadcast At-Bat Batter / Pitcher Card with Nano Banana Portrait + Active Dugout Buff Pill. */
   function drawPlayerInfoAndBuff(ctx, s, ui, x, startY, youColors) {
     const isBP = s.mode === "bp";
     const isDerby = s.mode === "derby";
@@ -4403,7 +5359,8 @@
     const roster = getRoster(s, ui);
     const activeColors = (s.isMultiplayer && s.half === "bottom") ? getOpponentColors(s, ui) : youColors;
     let cy = startY;
-    const cardW = 236;
+    const cardW = 264;
+    const cardH = 48;
 
     if (batting) {
       const lineup = roster && Array.isArray(roster.lineup) ? roster.lineup : null;
@@ -4412,41 +5369,59 @@
         const bNum = batter.num !== undefined ? batter.num : 7;
         const bName = String(batter.name || "SLUGGER").toUpperCase();
         const bPos = String(batter.pos || "DH").toUpperCase();
-        const ch = 25;
-        FX.box(ctx, x, cy, cardW, ch, 8);
-        FX.ink(ctx, "rgba(8, 14, 28, 0.88)", 1.3, activeColors[3] || "rgba(96,165,250,0.45)");
-        FX.box(ctx, x + 4, cy + 4, 4, ch - 8, 2);
-        ctx.fillStyle = activeColors[0]; ctx.fill();
-        FX.text(ctx, `#${bNum} ${bName} · ${bPos}`, x + 14, cy + 13, {
-          size: 10.5, weight: 900, font: FONT, align: "left", color: "#f8fafc", fit: cardW - 22
+        const bCon = Math.round(batter.contact || 78);
+        const bPwr = Math.round(batter.power || 80);
+        const bSpd = Math.round(batter.speed || 74);
+        const pid = getPortraitId(batter, "b");
+
+        chamferBox(ctx, x, cy, cardW, cardH, 7);
+        FX.ink(ctx, "rgba(8, 14, 28, 0.92)", 1.5, activeColors[3] || PAL.cyanRim);
+        // Team accent bar
+        ctx.fillStyle = activeColors[0];
+        ctx.fillRect(x + 2, cy + 7, 3.5, cardH - 14);
+        // Nano Banana Portrait Tile on left (40x40)
+        drawPlayerPortrait(ctx, pid, x + 28, cy + cardH * 0.5, 40, PAL.goldBright, batter, activeColors);
+        // Batter Nameplate + Stat line
+        FX.text(ctx, `#${bNum} ${bName} · ${bPos}`, x + 55, cy + 16, {
+          size: 11.2, weight: 900, font: FONT, align: "left", color: "#ffffff", fit: cardW - 64
         });
-        cy += ch + 4;
+        FX.text(ctx, `CON ${bCon}  ·  PWR ${bPwr}  ·  SPD ${bSpd}`, x + 55, cy + 34, {
+          size: 9.4, weight: 800, font: FONT, align: "left", color: "#93c5fd", fit: cardW - 64
+        });
+        cy += cardH + 5;
       }
     } else {
-      const pitcher = s.currentPitcher || (roster && roster.pitcher) || { num: 34, name: "ACE MAVERICK", pos: "SP" };
+      const pitcher = s.currentPitcher || (roster && Array.isArray(roster.pitchers) && roster.pitchers[s.pitcherIdx || 0]) || { id: 0, num: 34, name: "ACE MAVERICK", pos: "SP", velocity: 88, control: 84 };
       const pNum = pitcher.num !== undefined ? pitcher.num : 34;
       const pName = String(pitcher.name || "ACE MAVERICK").toUpperCase();
       const pPos = String(pitcher.pos || "SP").toUpperCase();
+      const pVel = Math.round(pitcher.velocity || 88);
+      const pCtl = Math.round(pitcher.control || 84);
+      const pid = getPortraitId(pitcher, "p");
       const warned = Boolean(s.hbpWarned) && !s.isMultiplayer;
-      const ch = 25;
       const pulse = FX.view.calm ? 1 : (0.68 + 0.32 * Math.sin(FX.view.t * 10));
 
-      FX.box(ctx, x, cy, cardW, ch, 8);
-      FX.ink(ctx, "rgba(8, 14, 28, 0.88)", 1.3, warned ? `rgba(255, 82, 82, ${(0.55 + 0.45 * pulse).toFixed(2)})` : (youColors[3] || "rgba(96,165,250,0.45)"));
-      FX.box(ctx, x + 4, cy + 4, 4, ch - 8, 2);
-      ctx.fillStyle = youColors[0]; ctx.fill();
-
-      FX.text(ctx, `#${pNum} ${pName} · ${pPos}`, x + 14, cy + 13, {
-        size: 10.2, weight: 900, font: FONT, align: "left", color: "#f8fafc", fit: warned ? (cardW - 88) : (cardW - 22)
+      chamferBox(ctx, x, cy, cardW, cardH, 7);
+      FX.ink(ctx, "rgba(8, 14, 28, 0.92)", 1.5, warned ? `rgba(255, 82, 82, ${(0.55 + 0.45 * pulse).toFixed(2)})` : (youColors[3] || PAL.cyanRim));
+      ctx.fillStyle = youColors[0];
+      ctx.fillRect(x + 2, cy + 7, 3.5, cardH - 14);
+      // Nano Banana Pitcher Portrait Tile on left (40x40)
+      drawPlayerPortrait(ctx, pid, x + 28, cy + cardH * 0.5, 40, warned ? "#ff5252" : PAL.cyanNeon, pitcher, youColors);
+      // Pitcher Nameplate + Stat line + cleanly spaced WARNED badge
+      FX.text(ctx, `#${pNum} ${pName} · ${pPos}`, x + 55, cy + 16, {
+        size: 11.2, weight: 900, font: FONT, align: "left", color: "#ffffff", fit: cardW - 64
+      });
+      FX.text(ctx, `VEL ${pVel}  ·  CTL ${pCtl}`, x + 55, cy + 34, {
+        size: 9.4, weight: 800, font: FONT, align: "left", color: "#93c5fd", fit: warned ? 124 : (cardW - 64)
       });
 
       if (warned) {
-        FX.glow(ctx, x + cardW - 35, cy + 12.5, 18, "#ff5252", 0.38 * pulse);
-        FX.box(ctx, x + cardW - 68, cy + 4, 63, 17, 8.5);
-        FX.ink(ctx, "rgba(213, 0, 0, 0.92)", 1.1, "#ff8a80");
-        FX.text(ctx, "⚠ WARNED", x + cardW - 36.5, cy + 13, { size: 8, weight: 900, font: FONT, color: "#fff8e1" });
+        FX.glow(ctx, x + cardW - 38, cy + 34, 18, "#ff5252", 0.38 * pulse);
+        FX.box(ctx, x + cardW - 72, cy + 25.5, 66, 17, 8.5);
+        FX.ink(ctx, "rgba(213, 0, 0, 0.94)", 1.1, "#ff8a80");
+        FX.text(ctx, "⚠ WARNED", x + cardW - 39, cy + 34.5, { size: 8.2, weight: 900, font: FONT, color: "#fff8e1" });
       }
-      cy += ch + 4;
+      cy += cardH + 5;
     }
 
     if (s.activeBuff) {
@@ -4718,20 +5693,20 @@
     ctx.restore();
 
     // Official SC Hybrid Brand Crest on left + top "SLUG CITY LIVE" badge
-    drawBrandCrest(ctx, -cw * 0.5 + 78, 0, 32, t);
+    drawBrandCrest(ctx, -cw * 0.5 + 62, 0, 29, t);
     FX.box(ctx, -92, -ch * 0.5 - 14, 184, 26, 13);
     FX.ink(ctx, FX.fade(ctx, -92, -ch * 0.5, 92, -ch * 0.5, ["#0f1b38", "#1d4ed8", "#0f1b38"]), 2.0, "#38bdf8");
     FX.text(ctx, "SLUG CITY LIVE", 0, -ch * 0.5 - 0.5, { size: 12, weight: 900, font: FONT, color: "#fde047", line: INK, width: 2.2 });
 
-    // Matchup headline (offset cleanly right of SC crest)
-    FX.text(ctx, matchupTitle, 26, -12, {
-      size: 32, weight: 900, font: FONT, color: "#fffbeb", line: INK, width: 5.5, fit: cw - 156
+    // Matchup headline (offset cleanly right of SC crest with generous margin)
+    FX.text(ctx, matchupTitle, 38, -12, {
+      size: 31, weight: 900, font: FONT, color: "#fffbeb", line: INK, width: 5.5, fit: cw - 184
     });
 
     // Park & Wind ribbon
-    FX.box(ctx, -184, 24, 420, 26, 13);
+    FX.box(ctx, -170, 24, 412, 26, 13);
     FX.ink(ctx, "rgba(255,255,255,0.08)", 1.3, "rgba(56,189,248,0.34)");
-    FX.text(ctx, parkLine, 26, 37.5, { size: 12, weight: 900, font: FONT, color: park.accent || "#fde047", fit: 396 });
+    FX.text(ctx, parkLine, 36, 37.5, { size: 12, weight: 900, font: FONT, color: park.accent || "#fde047", fit: 388 });
 
     // Explosive comic-book "PLAY BALL!" starburst stamp cleanly BELOW card (no overlap!)
     if (showPlayBall) {
@@ -5077,53 +6052,63 @@
     ctx.restore();
   }
 
-  /** Statcast Result Callout Banner & MLB-Style Telemetry Pill. */
-  function drawResultBanner(ctx, s) {
+  /** Statcast Result Callout Banner & Live MLB Telemetry Pill (NEVER shows BARRELED after a fielding attempt!). */
+  function drawResultBanner(ctx, s, ui) {
     if (s.phase === "halfEnd") {
       drawSimpleBanner(ctx, s.half === "top" ? "TOP HALF COMPLETE" : "BOTTOM HALF COMPLETE", 290, "#ffe082", false);
       return;
     }
-    if (!s.msg || !(s.msgT > 0)) return;
 
     const lr = s.lastResult || {};
-    const barreled = Boolean(lr.barreled || lr.quality === "barreled");
-    const msg = s.msg;
+    const liveBarreledFlight = Boolean(s.hitBall && s.hitBall.barreled && !s.hitBall.landed && !(ui && ui.suppressBarreled));
+    const hasMsg = Boolean(s.msg && (s.msgT || 0) > 0);
+    if (!hasMsg && !liveBarreledFlight) return;
+
+    const barreled = isBarreledBannerAllowed(s, ui);
+    const msg = String(s.msg || "");
+    const isFieldOutcome = Boolean((ui && ui.suppressBarreled) || FIELDING_MSG_RE.test(msg) || lr.fromFielding);
     const isHR = /HOME RUN|DOUBLE PLAY|WEB GEM|PAINTED CORNER|LASER/i.test(msg);
     const isGood = /HOME RUN|TRIPLE|DOUBLE|SINGLE|WALK|PERFECT|CAUGHT|BARREL|STOLEN BASE|SACRIFICE FLY|SAC FLY|BUNT|WEB GEM|DOT/i.test(msg);
     const isBad = /STRIKEOUT|STRIKE THREE|CAUGHT STEALING|OUT!|SWING|MISS|ERRANT|HANGER/i.test(msg);
 
     const col = barreled ? "#ffd54f" : isHR ? "#ffd54f" : (isBad && !/DOUBLE PLAY|WEB GEM|CAUGHT BY/i.test(msg)) ? "#ff7066" : isGood ? "#69f0ae" : "#e2e8f0";
-    const alpha = FX.clamp((s.msgT || 0) * 3.2, 0, 1);
+    const alpha = hasMsg ? FX.clamp((s.msgT || 0) * 3.2, 0, 1) : 1;
 
-    const bannerY = s.phase === "fieldPlay" ? 184 : 152;
+    const isFieldBanner = s.phase === "fieldPlay";
+    const bannerY = isFieldBanner ? 122 : 148;
 
     ctx.save();
     ctx.globalAlpha = alpha;
-    if (barreled) {
-      // Electric BARRELED! super-tag above banner
+    if (barreled && hasMsg) {
+      // Electric BARRELED! super-tag above banner (strictly contact/barreled flight ONLY!)
       FX.glow(ctx, 480, bannerY - 12, 150, "#00e5ff", 0.34);
       FX.box(ctx, 396, bannerY - 44, 168, 22, 11);
       FX.ink(ctx, FX.fade(ctx, 396, bannerY - 44, 564, bannerY - 44, ["#00b8d4", "#ffab00", "#00b8d4"]), 1.6, "#ffffff");
       FX.text(ctx, "⚡ BARRELED! ⚡", 480, bannerY - 32.5, { size: 12.5, weight: 900, font: FONT, color: "#07101f" });
     }
-    drawSimpleBanner(ctx, msg, bannerY, col, barreled);
+    if (hasMsg) {
+      drawSimpleBanner(ctx, msg, bannerY, col, barreled, isFieldBanner);
+    }
 
-    // MLB Statcast Telemetry Pill whenever exitVelo > 0
-    if (lr.exitVelo && lr.exitVelo > 0) {
-      const ev = Math.round(lr.exitVelo);
-      const la = Math.round(lr.launchAngle || 0);
-      const dist = Math.round(lr.distance || lr.dist || 0);
-      const tag = barreled ? "BARRELED" : (lr.timingLabel || lr.timing || (isGood ? "SOLID" : "")).toUpperCase();
+    // Live MLB Statcast Telemetry Pill (suppressed on stale fielding results; active during barreled flight & offensive contact!)
+    const showStatcast = !isFieldOutcome && ((lr.exitVelo && lr.exitVelo > 0) || liveBarreledFlight);
+    if (showStatcast) {
+      const ev = Math.round(lr.exitVelo || (s.hitBall && s.hitBall.exitVelo) || 109);
+      const la = Math.round(lr.launchAngle !== undefined ? lr.launchAngle : ((s.hitBall && s.hitBall.launchAngle) || 26));
+      const dist = Math.round(lr.distance || lr.dist || (s.hitBall && s.hitBall.dist) || 0);
+      const rawTag = barreled ? "BARRELED" : (lr.timingLabel || lr.timing || (isGood ? "SOLID" : "")).toUpperCase();
+      const tag = rawTag === "BARRELED" && !barreled ? "" : rawTag;
       const tagCol = barreled ? "#00e5ff" : (tag === "PERFECT" ? "#ffd54f" : tag === "EARLY" || tag === "LATE" ? "#ffab40" : "#69f0ae");
 
-      const pw = tag ? 344 : 264;
-      const px = 480 - pw * 0.5, py = bannerY + 32;
+      const pw = tag ? 348 : 268;
+      const px = 480 - pw * 0.5;
+      const py = hasMsg ? (bannerY + 32) : 548;
       FX.box(ctx, px, py, pw, 28, 14);
-      FX.ink(ctx, "rgba(7, 13, 26, 0.92)", 1.5, barreled ? "#00e5ff" : "rgba(255,255,255,0.28)");
+      FX.ink(ctx, "rgba(7, 13, 26, 0.94)", 1.6, barreled ? "#00e5ff" : "rgba(255,255,255,0.28)");
 
-      const metrics = `EV ${ev} MPH   |   LA ${la}°   |   ${dist} FT`;
+      const metrics = `${ev} MPH  ·  ${la}°  ·  ${dist} FT`;
       FX.text(ctx, metrics, tag ? (px + 128) : 480, py + 14.5, {
-        size: 12, weight: 900, font: FONT, color: "#f8fafc", fit: 232
+        size: 12.2, weight: 900, font: FONT, color: "#f8fafc", fit: 232
       });
       if (tag) {
         FX.box(ctx, px + pw - 86, py + 4, 80, 20, 10);
@@ -5134,15 +6119,18 @@
     ctx.restore();
   }
 
-  function drawSimpleBanner(ctx, str, y, color, electric) {
-    ctx.font = "900 28px " + FONT;
-    const w = Math.min(820, Math.max(220, ctx.measureText(str).width + 64));
-    FX.box(ctx, 480 - w * 0.5, y - 24, w, 46, 23);
-    FX.ink(ctx, "rgba(8, 14, 28, 0.90)", electric ? 2.6 : 2, electric ? "#00e5ff" : color);
-    FX.text(ctx, str, 480, y + 0.5, { size: 28, weight: 900, font: FONT, color, line: INK, width: 4, fit: w - 34 });
+  function drawSimpleBanner(ctx, str, y, color, electric, compact) {
+    const fz = compact ? 18 : 28;
+    const h = compact ? 34 : 46;
+    const maxW = compact ? 356 : 820;
+    ctx.font = "900 " + fz + "px " + FONT;
+    const w = Math.min(maxW, Math.max(compact ? 190 : 220, ctx.measureText(str).width + (compact ? 40 : 64)));
+    FX.box(ctx, 480 - w * 0.5, y - h * 0.5 - 1, w, h, h * 0.5);
+    FX.ink(ctx, "rgba(8, 14, 28, 0.92)", electric ? 2.6 : 2, electric ? "#00e5ff" : color);
+    FX.text(ctx, str, 480, y + 0.5, { size: fz, weight: 900, font: FONT, color, line: INK, width: compact ? 3 : 4, fit: w - 26 });
   }
 
-  /** Dugout & Crowd Heckle Comic Speech Bubbles (`ui.heckles`: [{ text, side, t, dur }]). */
+  /** Crowd & Sideline Heckle Comic Speech Bubbles (floating cleanly near lower left/right sidelines without dugouts!). */
   function drawHeckles(ctx, ui) {
     const heckles = ui && Array.isArray(ui.heckles) ? ui.heckles : null;
     if (!heckles || !heckles.length) return;
@@ -5158,9 +6146,9 @@
       const fadeOut = age > dur - 0.35 ? FX.clamp((dur - age) / 0.35, 0, 1) : 1;
 
       const side = String(h.side || "left").toLowerCase();
-      let bx = 136, by = 392 - i * 44, tailDir = -1;
+      let bx = 128, by = 414 - i * 44, tailDir = -1;
       if (side === "right" || side === "1b" || side === "cpu") {
-        bx = 824; by = 392 - i * 44; tailDir = 1;
+        bx = 832; by = 414 - i * 44; tailDir = 1;
       } else if (side === "crowd" || side === "center") {
         bx = 480 + (i % 2 ? 155 : -155); by = 228; tailDir = 0;
       }
@@ -5443,15 +6431,17 @@
     ));
 
     ctx.save();
-    // 1. Dual Arcade Fighter Health Bar Plate positioned cleanly BELOW the Center-Field Jumbotron (y=118)
+    // 1. Dual Arcade Fighter Health Bar Plate with Nano Banana Fighter Portrait Badges (y=118)
     const py = 118;
-    FX.box(ctx, 36, py, 888, 68, 16);
-    FX.ink(ctx, "rgba(8, 13, 28, 0.90)", 2, "rgba(255, 213, 79, 0.45)");
+    FX.box(ctx, 28, py, 904, 68, 16);
+    FX.ink(ctx, "rgba(8, 13, 28, 0.92)", 2, "rgba(255, 213, 79, 0.48)");
 
-    // Left bar: YOU (drains toward center)
-    const barW = 360, barH = 22, barY = py + 28;
-    const lx = 54;
-    FX.text(ctx, `YOU · ${pName}`, lx + 4, py + 15, { size: 12.5, weight: 900, font: FONT, align: "left", color: youColors[3] || "#93c5fd", fit: 280 });
+    // Left Fighter Portrait (YOU pitcher) + HP Bar
+    const youPid = getPortraitId(s.currentPitcher || { id: 0 }, "p");
+    drawPlayerPortrait(ctx, youPid, 64, py + 34, 52, youColors[3] || PAL.cyanNeon, s.currentPitcher, youColors);
+    const barW = 326, barH = 22, barY = py + 28;
+    const lx = 98;
+    FX.text(ctx, `YOU · ${pName}`, lx + 4, py + 15, { size: 12.5, weight: 900, font: FONT, align: "left", color: youColors[3] || "#93c5fd", fit: 256 });
     FX.text(ctx, `${Math.round(youPct * 100)}%`, lx + barW - 4, py + 15, { size: 12, weight: 900, font: FONT, align: "right", color: "#ffffff" });
     FX.box(ctx, lx, barY, barW, barH, 11);
     FX.ink(ctx, "#111827", 1.6, "rgba(255,255,255,0.28)");
@@ -5467,9 +6457,12 @@
       ctx.restore();
     }
 
-    // Right bar: CPU (drains toward center)
-    const rx = 546;
-    FX.text(ctx, cName, rx + barW - 4, py + 15, { size: 12.5, weight: 900, font: FONT, align: "right", color: "#fca5a5", fit: 280 });
+    // Right Fighter Portrait (CPU batter) + HP Bar
+    const cpuBatterEntity = b.batter || { id: ((s.inning || 1) + (s.outs ? s.outs[1] : 0) + 2) % 9 };
+    const cpuPid = getPortraitId(cpuBatterEntity, "b");
+    drawPlayerPortrait(ctx, cpuPid, 896, py + 34, 52, "#ff5252", cpuBatterEntity, getOpponentColors(s, ui));
+    const rx = 536;
+    FX.text(ctx, cName, rx + barW - 4, py + 15, { size: 12.5, weight: 900, font: FONT, align: "right", color: "#fca5a5", fit: 256 });
     FX.text(ctx, `${Math.round(cpuPct * 100)}%`, rx + 4, py + 15, { size: 12, weight: 900, font: FONT, align: "left", color: "#ffffff" });
     FX.box(ctx, rx, barY, barW, barH, 11);
     FX.ink(ctx, "#111827", 1.6, "rgba(255,255,255,0.28)");
@@ -5882,6 +6875,7 @@
 
   /** Interactive Team & 9-Player Roster Customizer Studio Screen (`s._customizer || ui.screen === "customizer"`). */
   function drawCustomizer(ctx, s, ui, t) {
+    const D = getData();
     const v = FX.view;
     const hover = ui.hoverBtn || null;
     const roster = getRoster(s, ui) || {};
@@ -6022,24 +7016,24 @@
     // =====================================================================
     const rx = cx + 400, rw = 416;
 
-    // 1. Live Animated Batter Showcase Stage
-    const stageY = cy + 56, stageH = 148;
+    // 1. Live Animated Batter Showcase Stage + Large 86x86 Nano Banana Portrait Card!
+    const stageY = cy + 54, stageH = 136;
     FX.box(ctx, rx, stageY, rw, stageH, 14);
     FX.ink(ctx, FX.fade(ctx, rx, stageY, rx, stageY + stageH, ["#0c1a36", "#13294b", "#0b1426"]), 1.6, youColors[3] || "rgba(96,165,250,0.5)");
-    FX.glow(ctx, rx + 108, stageY + 90, 82, youColors[0], 0.34);
+    FX.glow(ctx, rx + 82, stageY + 86, 74, youColors[0], 0.34);
     // Floor platform disc
-    FX.disc(ctx, rx + 108, stageY + 134, 58, 11);
+    FX.disc(ctx, rx + 82, stageY + 122, 50, 9.5);
     ctx.fillStyle = "rgba(255,255,255,0.08)"; ctx.fill();
 
-    // Live 1.22x animated custom batter (clipped safely inside stage box)
+    // Live 1.16x animated custom batter (clipped safely inside stage box)
     const pCycle = (t * 0.42) % 1;
     const pSwing = FX.view.calm ? -1 : (pCycle > 0.72 ? (pCycle - 0.72) / 0.22 : -1);
     const pLoad = FX.view.calm ? 0 : (pCycle > 0.50 && pCycle <= 0.72 ? (pCycle - 0.50) / 0.22 : 0);
     ctx.save();
     FX.box(ctx, rx + 2, stageY + 2, rw - 4, stageH - 4, 12);
     ctx.clip();
-    ctx.translate(rx + 104, stageY + 132);
-    ctx.scale(1.22, 1.22);
+    ctx.translate(rx + 80, stageY + 120);
+    ctx.scale(1.16, 1.16);
     drawBatter(ctx, 0, 0, {
       colors: youColors,
       flip: false,
@@ -6054,121 +7048,82 @@
     });
     ctx.restore();
 
-    // Player Nameplate, OVR Shield & Front-Facing Face Portrait Badge (shows Skin, Hair, Eyewear live!)
+    // Player Nameplate & OVR Shield (center column inside stage)
     const ovr = computeOVR(player);
-    FX.text(ctx, `ORDER #${custIdx + 1}  ·  ${String(player.pos || "DH").toUpperCase()}`, rx + 206, stageY + 24, {
-      size: 10.5, weight: 900, font: FONT, align: "left", color: "#93c5fd"
+    FX.text(ctx, `ORDER #${custIdx + 1} · ${String(player.pos || "DH").toUpperCase()}`, rx + 162, stageY + 22, {
+      size: 10, weight: 900, font: FONT, align: "left", color: "#93c5fd"
     });
-    FX.text(ctx, String(player.name || "SLUGGER").toUpperCase(), rx + 206, stageY + 49, {
-      size: 18, weight: 900, font: FONT, align: "left", color: "#ffffff", line: INK, width: 3, fit: 196
+    FX.text(ctx, String(player.name || "SLUGGER").toUpperCase(), rx + 162, stageY + 46, {
+      size: 16.5, weight: 900, font: FONT, align: "left", color: "#ffffff", line: INK, width: 2.8, fit: 144
     });
-    FX.text(ctx, `JERSEY #${player.num !== undefined ? player.num : 7}  ·  ${String(app.stance).toUpperCase()}`, rx + 206, stageY + 72, {
-      size: 10.5, weight: 800, font: FONT, align: "left", color: "#cbd5e1", fit: 196
+    FX.text(ctx, `#${player.num !== undefined ? player.num : 7} · ${String(app.stance).toUpperCase()}`, rx + 162, stageY + 67, {
+      size: 10, weight: 800, font: FONT, align: "left", color: "#cbd5e1", fit: 144
     });
     // OVR Shield badge
-    FX.box(ctx, rx + 206, stageY + 90, 92, 42, 10);
+    FX.box(ctx, rx + 162, stageY + 82, 86, 38, 9);
     FX.ink(ctx, "rgba(7, 13, 26, 0.90)", 1.8, "#ffd54f");
-    FX.text(ctx, "OVR", rx + 229, stageY + 111.5, { size: 11, weight: 900, font: FONT, color: "#94a3b8" });
-    FX.text(ctx, String(ovr), rx + 270, stageY + 111.5, { size: 22, weight: 900, font: FONT, color: "#ffd54f" });
+    FX.text(ctx, "OVR", rx + 183, stageY + 101.5, { size: 10.5, weight: 900, font: FONT, color: "#94a3b8" });
+    FX.text(ctx, String(ovr), rx + 222, stageY + 101.5, { size: 20, weight: 900, font: FONT, color: "#ffd54f" });
 
-    // Front-Facing Headshot Portrait (live preview of Skin Tone, Facial Hair & Eyewear!)
-    {
-      const px = rx + 352, py = stageY + 111, pr = 27;
-      ctx.save();
-      FX.disc(ctx, px, py, pr);
-      FX.ink(ctx, "rgba(7, 13, 26, 0.92)", 1.8, youColors[3] || "#60a5fa");
-      FX.disc(ctx, px, py, pr - 1);
-      ctx.clip();
-      // Shoulders
-      FX.disc(ctx, px, py + 24, 22, 14);
-      ctx.fillStyle = youColors[0]; ctx.fill();
-      // Head
-      const skinCol = getSkinColor(app.skin);
-      FX.disc(ctx, px, py + 3, 14);
-      FX.ink(ctx, skinCol, 1.4, INK);
-      // Front-facing eyes
-      ctx.fillStyle = "#0f172a";
-      FX.disc(ctx, px - 5, py + 1, 1.8); ctx.fill();
-      FX.disc(ctx, px + 5, py + 1, 1.8); ctx.fill();
-      // Eyewear (front view!)
-      if (app.eyewear === "shades") {
-        FX.box(ctx, px - 11, py - 2.5, 9.5, 6, 2); FX.ink(ctx, "#0b1220", 1, "#38bdf8");
-        FX.box(ctx, px + 1.5, py - 2.5, 9.5, 6, 2); FX.ink(ctx, "#0b1220", 1, "#38bdf8");
-        ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 1.4;
-        ctx.beginPath(); ctx.moveTo(px - 1.5, py); ctx.lineTo(px + 1.5, py); ctx.stroke();
-      } else if (app.eyewear === "eyeblack") {
-        ctx.fillStyle = "#0b1220";
-        ctx.fillRect(px - 8.5, py + 4, 6, 2.2);
-        ctx.fillRect(px + 2.5, py + 4, 6, 2.2);
-      }
-      // Facial hair (front view!)
-      if (app.facialHair === "mustache") {
-        ctx.fillStyle = "#2b1b12";
-        FX.disc(ctx, px, py + 7.5, 7, 2.4); ctx.fill();
-      } else if (app.facialHair === "goatee") {
-        ctx.fillStyle = "#2b1b12";
-        FX.disc(ctx, px, py + 11.5, 5.5, 5); ctx.fill();
-      } else if (app.facialHair === "beard") {
-        ctx.fillStyle = "#2b1b12";
-        FX.disc(ctx, px, py + 10.5, 11.5, 7.5); ctx.fill();
-      }
-      // Cap dome & brim
-      FX.disc(ctx, px, py - 8, 14.5, 9);
-      FX.ink(ctx, youColors[2], 1.4, INK);
-      FX.box(ctx, px - 13, py - 7, 26, 3.8, 1.5);
-      ctx.fillStyle = youColors[0]; ctx.fill();
-      ctx.restore();
-    }
+    // Large 86x86 Nano Banana Portrait Card cleanly framed on right side of Showcase Stage!
+    const custPid = getPortraitId(player, "b");
+    drawPlayerPortrait(ctx, custPid, rx + rw - 54, stageY + 68, 86, PAL.goldBright, player, youColors);
 
     // Helper for crisp `< VALUE >` cycler controls
     function drawCycler(x, y, w, label, valText, prevId, nextId, swatchColor, centerId) {
-      const h = 28;
-      FX.box(ctx, x, y, w, h, 8);
+      const h = 25;
+      FX.box(ctx, x, y, w, h, 7);
       FX.ink(ctx, "rgba(15, 23, 42, 0.86)", 1.1, "rgba(255,255,255,0.16)");
-      const lblW = Math.min(64, w * 0.30);
-      FX.text(ctx, label, x + 8, y + h * 0.5 + 0.5, { size: 9, weight: 900, font: FONT, align: "left", color: "#94a3b8" });
-      const bW = 24;
+      const lblW = Math.min(58, w * 0.29);
+      FX.text(ctx, label, x + 7, y + h * 0.5 + 0.5, { size: 8.6, weight: 900, font: FONT, align: "left", color: "#94a3b8" });
+      const bW = 22;
       const pX = x + lblW;
       const nX = x + w - bW - 3;
-      drawButton(ctx, { id: prevId, x: pX, y: y + 3, w: bW, h: h - 6, label: "◀", style: "glass", hover: hover === prevId, radius: 6, fontSize: 10 });
-      drawButton(ctx, { id: nextId, x: nX, y: y + 3, w: bW, h: h - 6, label: "▶", style: "glass", hover: hover === nextId, radius: 6, fontSize: 10 });
+      drawButton(ctx, { id: prevId, x: pX, y: y + 2.5, w: bW, h: h - 5, label: "◀", style: "glass", hover: hover === prevId, radius: 5, fontSize: 9.5 });
+      drawButton(ctx, { id: nextId, x: nX, y: y + 2.5, w: bW, h: h - 5, label: "▶", style: "glass", hover: hover === nextId, radius: 5, fontSize: 9.5 });
       const midX = pX + bW + 3;
       const midW = nX - midX - 3;
       if (centerId) {
         buttons.push({ id: centerId, x: midX, y: y + 2, w: midW, h: h - 4 });
-        FX.box(ctx, midX, y + 3, midW, h - 6, 6);
+        FX.box(ctx, midX, y + 2.5, midW, h - 5, 5);
         FX.ink(ctx, hover === centerId ? "rgba(56, 189, 248, 0.22)" : "rgba(255,255,255,0.06)", 1, hover === centerId ? "#38bdf8" : "rgba(255,255,255,0.15)");
       }
       if (swatchColor) {
-        FX.disc(ctx, midX + 12, y + h * 0.5, 6.5);
-        FX.ink(ctx, swatchColor, 1.3, "#ffffff");
-        FX.text(ctx, valText, midX + midW * 0.5 + 8, y + h * 0.5 + 0.5, { size: 10.5, weight: 900, font: FONT, color: "#f8fafc", fit: midW - 22 });
+        FX.disc(ctx, midX + 10, y + h * 0.5, 5.8);
+        FX.ink(ctx, swatchColor, 1.2, "#ffffff");
+        FX.text(ctx, valText, midX + midW * 0.5 + 7, y + h * 0.5 + 0.5, { size: 9.8, weight: 900, font: FONT, color: "#f8fafc", fit: midW - 20 });
       } else {
-        FX.text(ctx, valText, midX + midW * 0.5, y + h * 0.5 + 0.5, { size: 10.5, weight: 900, font: FONT, color: "#f8fafc", fit: midW - 8 });
+        FX.text(ctx, valText, midX + midW * 0.5, y + h * 0.5 + 0.5, { size: 9.8, weight: 900, font: FONT, color: "#f8fafc", fit: midW - 6 });
       }
     }
 
-    // 2. Identity & Appearance Cyclers (Name, Number, Skin Tone, Facial Hair, Eyewear, Stance)
-    const cy1 = stageY + stageH + 8;
+    // 2. Identity & Appearance Cyclers (Name, Number, Skin, Hair Style, Facial Hair, Eyewear, Bling/Jewelry, Stance)
+    const cy1 = stageY + stageH + 6;
     const halfW = (rw - 8) * 0.5;
     drawCycler(rx, cy1, rw, "NAME", `${String(player.name || "SLUGGER").toUpperCase()}  ✎`, "cust_name_prev", "cust_name_next", null, "cust_name_edit");
 
-    const cy2 = cy1 + 33;
+    const cy2 = cy1 + 28;
     const skinIdx = Number.isFinite(Number(app.skin)) ? (Number(app.skin) | 0) : 1;
     drawCycler(rx, cy2, halfW, "NUMBER", `#${player.num !== undefined ? player.num : 7}`, "cust_num_prev", "cust_num_next");
     drawCycler(rx + halfW + 8, cy2, halfW, "SKIN", `TONE ${skinIdx + 1}`, "cust_skin_prev", "cust_skin_next", skinTones[skinIdx % skinTones.length]);
 
-    const cy3 = cy2 + 33;
-    const hairLabels = { none: "CLEAN", goatee: "GOATEE", mustache: "STACHE", beard: "BEARD" };
-    const eyeLabels = { none: "NONE", shades: "SHADES", eyeblack: "EYE-BLACK" };
-    drawCycler(rx, cy3, halfW, "HAIR", hairLabels[app.facialHair] || app.facialHair.toUpperCase(), "cust_hair_prev", "cust_hair_next");
-    drawCycler(rx + halfW + 8, cy3, halfW, "EYES", eyeLabels[app.eyewear] || app.eyewear.toUpperCase(), "cust_eye_prev", "cust_eye_next");
+    const cy3 = cy2 + 28;
+    const hairStyleLabels = { fade: "FADE", dreads: "DREADS", flow: "FLOW", braids: "BRAIDS", curls: "CURLS", spiky: "SPIKY", pompadour: "POMP", buzz: "BUZZ", surfer: "SURFER" };
+    const facialLabels = { none: "CLEAN", goatee: "GOATEE", mustache: "STACHE", beard: "BEARD" };
+    drawCycler(rx, cy3, halfW, "HAIR", hairStyleLabels[app.hairStyle] || String(app.hairStyle || "FADE").toUpperCase(), "cust_hairstyle_prev", "cust_hairstyle_next");
+    drawCycler(rx + halfW + 8, cy3, halfW, "FACIAL", facialLabels[app.facialHair] || String(app.facialHair || "NONE").toUpperCase(), "cust_hair_prev", "cust_hair_next");
 
-    const cy4 = cy3 + 33;
-    drawCycler(rx, cy4, rw, "STANCE", String(app.stance || "balanced").toUpperCase(), "cust_stance_prev", "cust_stance_next");
+    const cy4 = cy3 + 28;
+    const eyeLabels = { none: "NONE", shades: "SHADES", cyan_shades: "CYAN SHDS", aviators: "AVIATORS", gold_visor: "GOLD VISOR", round_shades: "ROUND", rose_shades: "ROSE SHDS", amber_glasses: "AMBER GLS", clear_glasses: "GLASSES", eyeblack: "EYE-BLACK" };
+    const blingLabels = { none: "NONE", gold_chain: "GOLD CHAIN", iced_chain: "ICED CHAIN", rope_chain: "ROPE CHAIN", studs_chain: "STUDS+CHN" };
+    drawCycler(rx, cy4, halfW, "EYES", eyeLabels[app.eyewear] || String(app.eyewear || "NONE").toUpperCase(), "cust_eye_prev", "cust_eye_next");
+    drawCycler(rx + halfW + 8, cy4, halfW, "BLING", blingLabels[app.jewelry] || String(app.jewelry || "NONE").toUpperCase(), "cust_jewelry_prev", "cust_jewelry_next");
+
+    const cy5 = cy4 + 28;
+    drawCycler(rx, cy5, rw, "STANCE", String(app.stance || "balanced").toUpperCase(), "cust_stance_prev", "cust_stance_next");
 
     // 3. Compact Baseball 9 Attribute Bars (CON, PWR, EYE, SPD) with - / + Buttons!
-    const statY = cy4 + 36;
+    const statY = cy5 + 31;
     const statSpecs = [
       { key: "contact", label: "CON", colors: ["#7dd3fc", "#0284c7"] },
       { key: "power",   label: "PWR", colors: ["#fdba74", "#ea580c"] },
@@ -6177,18 +7132,18 @@
     ];
     for (let i = 0; i < statSpecs.length; i++) {
       const sp = statSpecs[i];
-      const sy = statY + i * 27;
+      const sy = statY + i * 24;
       const val = FX.clamp(
         player[sp.key] !== undefined ? player[sp.key] : ((player.stats && player.stats[sp.key]) || 75),
         0, 99
       );
-      FX.text(ctx, sp.label, rx + 4, sy + 11.5, { size: 11, weight: 900, font: FONT, align: "left", color: sp.colors[0] });
-      FX.bar(ctx, rx + 44, sy + 4, rw - 154, 14, val / 99, sp.colors);
-      FX.text(ctx, String(Math.round(val)), rx + rw - 86, sy + 11.5, { size: 12.5, weight: 900, font: FONT, color: "#ffffff" });
+      FX.text(ctx, sp.label, rx + 4, sy + 10.5, { size: 10.5, weight: 900, font: FONT, align: "left", color: sp.colors[0] });
+      FX.bar(ctx, rx + 42, sy + 3.5, rw - 150, 13, val / 99, sp.colors);
+      FX.text(ctx, String(Math.round(val)), rx + rw - 84, sy + 10.5, { size: 12, weight: 900, font: FONT, color: "#ffffff" });
       const mId = `cust_stat_${sp.key}_minus`;
       const pId = `cust_stat_${sp.key}_plus`;
-      drawButton(ctx, { id: mId, x: rx + rw - 64, y: sy, w: 28, h: 22, label: "−", style: "glass", hover: hover === mId, radius: 6, fontSize: 13 });
-      drawButton(ctx, { id: pId, x: rx + rw - 32, y: sy, w: 28, h: 22, label: "+", style: "chipOn", hover: hover === pId, radius: 6, fontSize: 13 });
+      drawButton(ctx, { id: mId, x: rx + rw - 62, y: sy, w: 27, h: 20, label: "−", style: "glass", hover: hover === mId, radius: 6, fontSize: 12.5 });
+      drawButton(ctx, { id: pId, x: rx + rw - 31, y: sy, w: 27, h: 20, label: "+", style: "chipOn", hover: hover === pId, radius: 6, fontSize: 12.5 });
     }
 
     // Bottom Studio Action Bar: RESET DEFAULTS & SAVE & BACK [ESC]
@@ -7314,7 +8269,7 @@
     ctx.fillRect(v.x - 360, v.y - 260, v.w + 720, v.h + 520);
     ctx.fillStyle = skyBleed;
     ctx.fillRect(v.x - 360, v.y - 320, v.w + 720, 240 - (v.y - 320));
-    ctx.drawImage(FX.layer("park_curved_" + parkId, 1600, 900, (g) => paintPark(g, park)), -320, -150, 1600, 900);
+    ctx.drawImage(FX.layer("park_3d_v6_" + parkId, 1600, 900, (g) => paintPark(g, park)), -320, -150, 1600, 900);
   }
 
   function render(ctx, view, s, ui) {
@@ -7328,8 +8283,11 @@
     const isIntro = !isTitle && !isCustomizer && !isSetup && !isLeague && s.status !== "gameOver" && s.phase === "intro";
     const isPaused = Boolean(ui.paused) && !isTitle && !isCustomizer && !isSetup && !isLeague && s.status !== "gameOver";
 
-    // Opening Broadcast Intro Camera Sweep (1.20 -> 1.0, panning down from outfield lights to home plate),
-    // 0.3s Snap-Zoom Outfield Camera during fieldPlay, smooth 1.0 elsewhere!
+    // Dynamic 3D Broadcast Camera Pipeline:
+    // 1. Opening Broadcast Intro Camera Sweep (1.20 -> 1.0)
+    // 2. 0.3s Snap-Zoom Outfield Camera during interactive fieldPlay (0.84)
+    // 3. MLB The Show 3D Ball-Tracking Hit Camera on BARRELED! hits (Beat 1 impact punch-zoom -> Beat 2 ball follow 1.16..1.32 -> Beat 3 ease back to 1.0)
+    const activeGameplay = !isTitle && !isCustomizer && !isSetup && !isLeague && s.status !== "gameOver";
     if (isIntro) {
       if (FX.view.calm) {
         FX.setCamera(1.0, 480, 300, 18);
@@ -7339,11 +8297,34 @@
         const easeOut = 1 - Math.pow(1 - iFrac, 2.4);
         FX.setCamera(FX.lerp(1.20, 1.0, easeOut), 480, FX.lerp(178, 300, easeOut), 24);
       }
-    } else if (!isTitle && !isCustomizer && !isSetup && !isLeague && s.status !== "gameOver" && s.phase === "fieldPlay" && s.fieldPlay) {
+    } else if (activeGameplay && s.phase === "fieldPlay" && s.fieldPlay) {
       const fp = s.fieldPlay;
       const focusX = FX.lerp(480, fp.landX !== undefined ? fp.landX : 480, 0.32);
       const focusY = FX.lerp(300, fp.landY !== undefined ? fp.landY : 280, 0.25);
       FX.setCamera(0.84, focusX, focusY, 11);
+    } else if (activeGameplay && s.hitBall && s.hitBall.barreled && !s.hitBall.landed && !FX.view.calm) {
+      const b3d = evalHitBall3D(s.hitBall);
+      const u = b3d ? b3d.u : 0;
+      const bx = b3d ? b3d.gx : 480;
+      const by = b3d ? b3d.gy : 460;
+      const bz = b3d ? b3d.z : 0;
+      const trackX = FX.clamp(FX.lerp(480, bx, 0.72), 145, 815);
+      const trackY = FX.clamp(FX.lerp(360, by - bz * 0.45, 0.78), 115, 470);
+      if (u < 0.14) {
+        // Beat 1: Explosive impact punch-zoom around home plate!
+        const u1 = u / 0.14;
+        const e1 = 1 - (1 - u1) * (1 - u1);
+        FX.setCamera(FX.lerp(1.06, 1.16, e1), FX.lerp(480, trackX, 0.22 * e1), FX.lerp(448, 460, e1), 22);
+      } else if (u <= 0.92) {
+        // Beat 2: Smoothly pan & zoom (1.16 -> 1.32) tracking the screaming baseball through the infield, gap, or dusk sky!
+        const u2 = (u - 0.14) / 0.78;
+        const e2 = u2 < 0.5 ? 2 * u2 * u2 : 1 - Math.pow(-2 * u2 + 2, 2) / 2;
+        FX.setCamera(FX.lerp(1.16, 1.32, e2), trackX, trackY, 14);
+      } else {
+        // Beat 3: Smoothly ease broadcast camera back to 1.0!
+        const u3 = FX.clamp((u - 0.92) / 0.08, 0, 1);
+        FX.setCamera(FX.lerp(1.32, 1.0, u3), FX.lerp(trackX, 480, u3), FX.lerp(trackY, 300, u3), 11);
+      }
     } else {
       FX.setCamera(1.0, 480, 300, 9);
     }
@@ -7671,7 +8652,7 @@
     drawScorebug(ctx, s, ui);
     drawTopRightControls(ctx, s, ui);
     drawHeckles(ctx, ui);
-    drawResultBanner(ctx, s);
+    drawResultBanner(ctx, s, ui);
     drawInputToast(ctx, s, ui);
 
     // Pause Modal Overlay (clears underlying gameplay button hitboxes so only Pause controls receive clicks!)

@@ -4,7 +4,7 @@ const D = require("../js/data.js");
 const ROSTER = require("../js/roster.js");
 const STATS = require("../js/stats.js");
 const LEAGUE = require("../js/league.js");
-const { createGame, step, INNINGS, getCurrentBatter, getCurrentPitcher, startDugoutGame, startFieldPlay, wallYAt } = require("../js/sim.js");
+const { createGame, step, INNINGS, getCurrentBatter, getCurrentPitcher, startDugoutGame, startFieldPlay, spawnRunner, advanceRuns, resolveCpuPitchFlight, resolveCpuHR, resolveCpuBarreledGapper, wallYAt } = require("../js/sim.js");
 const assert = require("assert");
 
 const DT = 1 / 60;
@@ -787,7 +787,7 @@ check("GF_ROSTER loads/saves 9 batters + 3 pitchers, cycles customization, and c
   assert.strictEqual(r.teamName, "SLUGGERS");
   assert.strictEqual(r.lineup.length, 9);
   assert.strictEqual(r.pitchers.length, 3);
-  assert.strictEqual(r.lineup[2].name, "Dingus Dingerson");
+  assert.strictEqual(r.lineup[2].name, "Marcus Vance");
 
   const pal0 = ROSTER.getTeamPalette(r);
   assert.strictEqual(pal0.length, 4);
@@ -860,12 +860,12 @@ check("9-player lineup rotates cleanly across completed plate appearances and su
     }
   }
   assert.strictEqual(s.lineupIdx, 1, "after 10 PAs, lineup should wrap back to index 1");
-  assert.strictEqual(s.currentBatter.name, "Slick Rick");
+  assert.strictEqual(s.currentBatter.name, "Mateo Vega");
 
   // BP mode respects opts.batterIdx
   const bp = createGame({ mode: "bp", batterIdx: 2 });
   assert.strictEqual(bp.lineupIdx, 2);
-  assert.strictEqual(bp.currentBatter.name, "Dingus Dingerson");
+  assert.strictEqual(bp.currentBatter.name, "Marcus Vance");
 });
 
 check("HBP 1st pitch issues umpire warning + 1B; 2nd HBP launches brawl (win ejects CPU, loss swaps pitcher)", () => {
@@ -950,7 +950,7 @@ check("HBP 1st pitch issues umpire warning + 1B; 2nd HBP launches brawl (win eje
   assert.strictEqual(s2.brawl, null);
   assert(s2.events.some((e) => e.type === "brawl_end" && e.winner === "cpu"), "expected CPU brawl win");
   assert.strictEqual(s2.pitcherIdx, 1, "losing brawl must swap to next pitcher");
-  assert.strictEqual(s2.currentPitcher.name, "Slider Sam");
+  assert.strictEqual(s2.currentPitcher.name, "Kobe Reyes");
   assert.strictEqual(s2.pitcherStamina, 1.0, "new reliever must have fresh 1.0 stamina");
   assert.strictEqual(s2.bases[1][0], true, "CPU batter must take 1B after winning brawl");
   assert.strictEqual(s2.stats.brawlsLost, 1);
@@ -1548,89 +1548,275 @@ check("Deeper curved outfield fielding: fly balls stay inside curved wall arc wi
   assert(sl.fieldPlay.landY >= wallYAt(sl.fieldPlay.landX) + 18 - 1e-6);
 });
 
-check("Barreled defense rule: CPU barreled gapper (uncatchable) cannot be caught on the fly or by diving", () => {
-  // Part A: Fielder parked dead-center on landing spot + diving in landing window CANNOT catch barreled gapper!
+check("Barreled defense rule: CPU barreled hits resolve immediately at contact with trackCam and NEVER print BARRELED after fielding", () => {
+  // Part A: Human batter barreled hit produces trackCam + trajectory + generous dur/resultT immediately at contact
+  const sh = createGame({ mode: "bp" });
+  let sawMoonshot = false;
+  let sawNonHrTrack = false;
+  for (let i = 0; i < 40 && !(sawMoonshot && sawNonHrTrack); i++) {
+    sh.phase = "idle";
+    sh.prevSwing = false;
+    waitForPitch(sh);
+    sh.pitch.isStrike = true;
+    sh.pitch.targetX = 0.05;
+    sh.pitch.targetY = -0.05;
+    sh.pitch.t = sh.pitch.dur * (D.swing.strikeZone - 0.004);
+    step(sh, { swing: true, swingType: "contact", pciX: 0.05, pciY: -0.05 }, DT);
+    let g = 0;
+    while (sh.phase === "pitch" && g++ < 12) step(sh, { swing: false, pciX: 0.05, pciY: -0.05 }, DT);
+    assert.strictEqual(sh.phase, "result");
+    assert(sh.hitBall && sh.hitBall.barreled === true && sh.hitBall.trackCam === true,
+      "human barreled hit must set hitBall.barreled & trackCam");
+    if (sh.lastResult.adv >= 4) {
+      sawMoonshot = true;
+      assert.strictEqual(sh.hitBall.trajectory, "moonshot");
+      assert(sh.hitBall.dur >= 2.6, "expected HR hitBall dur >= 2.6, got " + sh.hitBall.dur);
+      assert(sh.resultT >= 2.75, "expected HR resultT >= 2.75, got " + sh.resultT);
+    } else {
+      sawNonHrTrack = true;
+      assert(["laser_infield", "gap_liner"].includes(sh.hitBall.trajectory),
+        "unexpected non-HR barreled trajectory: " + sh.hitBall.trajectory);
+      assert(sh.hitBall.dur >= 2.0, "expected non-HR barreled dur >= 2.0, got " + sh.hitBall.dur);
+      assert(sh.resultT >= 2.1, "expected non-HR barreled resultT >= 2.1, got " + sh.resultT);
+    }
+  }
+  assert(sawMoonshot, "expected at least one barreled moonshot HR");
+
+  // Part B: CPU barreled HR & barreled gapper resolve IMMEDIATELY at contact (never entering fieldPlay!)
+  const sHr = createGame({ ballpark: "slug_city" });
+  sHr.half = "bottom";
+  sHr.events = [];
+  resolveCpuHR(sHr, { barreled: true });
+  assert.strictEqual(sHr.phase, "result");
+  assert.strictEqual(sHr.fieldPlay, null);
+  assert(sHr.hitBall && sHr.hitBall.barreled === true && sHr.hitBall.trackCam === true && sHr.hitBall.fromCpu === true);
+  assert.strictEqual(sHr.hitBall.trajectory, "moonshot");
+  assert.strictEqual(sHr.hitBall.isHR, true);
+  assert(sHr.hitBall.dur >= 2.5);
+  assert(sHr.resultT >= 2.6);
+  assert(sHr.msg.includes("BARRELED"), "expected BARRELED at contact for CPU barreled HR, got: " + sHr.msg);
+  assert(sHr.events.some((e) => e.type === "contact" && e.quality === "barreled" && e.barreled === true && e.adv === 4 && e.team === 1));
+
+  const sGap = createGame({ ballpark: "slug_city" });
+  sGap.half = "bottom";
+  sGap.events = [];
+  resolveCpuBarreledGapper(sGap, 2);
+  assert.strictEqual(sGap.phase, "result");
+  assert.strictEqual(sGap.fieldPlay, null);
+  assert(sGap.hitBall && sGap.hitBall.barreled === true && sGap.hitBall.trackCam === true && sGap.hitBall.fromCpu === true);
+  assert.strictEqual(sGap.hitBall.trajectory, "gap_liner");
+  assert.strictEqual(sGap.hitBall.isHR, false);
+  assert.strictEqual(sGap.hitBall.adv, 2);
+  assert(sGap.hitBall.dur >= 1.95);
+  assert(sGap.resultT >= 2.1);
+  assert(sGap.msg.includes("BARRELED"), "expected BARRELED at contact for CPU barreled gapper, got: " + sGap.msg);
+  assert(sGap.events.some((e) => e.type === "contact" && e.quality === "barreled" && e.barreled === true && e.adv === 2 && e.team === 1));
+
+  // Part C: Across 120 wild meatball pitches via resolveCpuPitchFlight, every CPU barreled hit resolves at contact
+  // and NEVER enters fieldPlay; and whenever fieldPlay IS entered, it NEVER emits barreled or prints BARRELED!
+  let cpuBarrelsObserved = 0;
+  let fieldPlaysChecked = 0;
+  for (let i = 0; i < 120; i++) {
+    const sc = createGame({ ballpark: "slug_city" });
+    sc.half = "bottom";
+    sc.phase = "pitchFlightCpu";
+    sc.events = [];
+    sc.cpuPitch = {
+      type: D.pitch.types[0],
+      startX: 0, startY: 0, targetX: 0, targetY: 0,
+      finalX: 0.05, finalY: 0.05,
+      isStrike: true, accuracy: "wild", errDist: 0.75,
+      mph: 94, spin: 18, t: D.pitching.flightDur, dur: D.pitching.flightDur,
+      cpuSwung: false, cpuSwingT: -1, beanIntent: false
+    };
+    resolveCpuPitchFlight(sc);
+    if (sc.hitBall && sc.hitBall.barreled) {
+      cpuBarrelsObserved++;
+      assert.strictEqual(sc.phase, "result", "CPU barreled hit must resolve immediately at contact, never fieldPlay");
+      assert.strictEqual(sc.fieldPlay, null);
+      assert.strictEqual(sc.hitBall.trackCam, true);
+      assert(sc.msg.includes("BARRELED"), "CPU barreled hit must say BARRELED at contact");
+    } else if (sc.phase === "fieldPlay") {
+      fieldPlaysChecked++;
+      assert(!/BARRELED/i.test(sc.msg), "fieldPlay start must NEVER say BARRELED: " + sc.msg);
+      // Finish the fielding play and verify post-fielding result NEVER says BARRELED or tags barreled: true
+      let g = 0;
+      while (sc.phase === "fieldPlay" && g++ < 360) {
+        const fp = sc.fieldPlay;
+        const inp = fp.stage === "chase"
+          ? { fieldX: fp.bounced ? fp.bx : fp.landX, fieldY: fp.bounced ? fp.by : fp.landY }
+          : fp.stage === "throw"
+          ? { hold: fp.throwCharge < 0.72 }
+          : {};
+        step(sc, inp, DT);
+      }
+      assert(!/BARRELED/i.test(sc.msg), "post-fielding message must NEVER say BARRELED: " + sc.msg);
+      const fr = sc.events.find((e) => e.type === "field_result");
+      if (fr) {
+        assert(!fr.barreled, "field_result must NEVER set barreled: true after a fielding attempt");
+      }
+    }
+  }
+  assert(cpuBarrelsObserved >= 5, "expected multiple CPU barreled hits across 120 wild meatballs, got " + cpuBarrelsObserved);
+  assert(fieldPlaysChecked >= 5, "expected multiple fieldable plays across 120 wild meatballs, got " + fieldPlaysChecked);
+});
+
+check("Baserunning pacing, deduplication, runner metadata, and zero repeat-looping after fieldPlay", () => {
   const s = createGame({ ballpark: "slug_city" });
-  s.half = "bottom";
-  s.outs[1] = 0;
-  s.events = [];
-  startFieldPlay(s, "lineDrive", { barreled: true });
-  const fp = s.fieldPlay;
-  assert(fp, "expected fieldPlay");
-  assert.strictEqual(fp.barreled, true);
-  assert.strictEqual(fp.uncatchable, true);
-  assert(Math.abs(fp.flightDur - 0.62) < 1e-6, "expected 0.62s laser flightDur, got " + fp.flightDur);
-  assert(Math.abs(fp.landY - (wallYAt(fp.landX) + 10)) < 1e-6,
-    "expected barreled gapper to rocket to warning track wallYAt(landX)+10");
-  assert(s.events.some((e) => e.type === "field_start" && e.barreled === true),
-    "expected field_start event with barreled: true");
 
-  // Park fielder right on top of landing spot and dive during the landing window (0.88..1.0 * flightDur)
-  fp.fx = fp.landX;
-  fp.fy = fp.landY;
-  let divedInWindow = false;
-  let guard = 0;
-  while (s.phase === "fieldPlay" && s.fieldPlay && !s.fieldPlay.bounced && guard++ < 60) {
-    s.fieldPlay.fx = s.fieldPlay.landX;
-    s.fieldPlay.fy = s.fieldPlay.landY;
-    const inWindow = s.fieldPlay.t >= s.fieldPlay.flightDur * 0.88;
-    const doDive = inWindow && !divedInWindow;
-    if (doDive) divedInWindow = true;
-    step(s, { fieldX: s.fieldPlay.landX, fieldY: s.fieldPlay.landY, swing: doDive }, DT);
+  // 1. Realistic athletic sprint durations: 1B >= 1.4s (1.50s), 2B = 2.65s, 3B = 3.80s, HR >= 4.5s (4.95s)
+  const r1 = spawnRunner(s, 0, 0, 1);
+  assert(r1 && r1.dur >= 1.4 && Math.abs(r1.dur - 1.50) < 1e-6, "expected 1B dur=1.50s, got " + (r1 && r1.dur));
+  assert(Number.isInteger(r1.id) && r1.id > 0, "expected unique runner id");
+  assert(r1.player && r1.player.num && typeof r1.player.skin === "number" && r1.player.hairStyle,
+    "expected runner player metadata: " + JSON.stringify(r1.player));
+
+  // Guard: toBase <= fromBase never spawns
+  assert.strictEqual(spawnRunner(s, 0, 2, 2), null);
+  assert.strictEqual(spawnRunner(s, 0, 3, 1), null);
+
+  // Deduplication: spawning again with same team & fromBase while progress < 0.35 does not double up
+  const r1Dup = spawnRunner(s, 0, 0, 2);
+  assert.strictEqual(s.runners.filter((r) => r.team === 0 && r.fromBase === 0).length, 1,
+    "duplicate runner from same fromBase must be deduplicated");
+  assert(Math.abs(r1Dup.dur - 2.65) < 1e-6, "expected 2B dur=2.65s, got " + r1Dup.dur);
+
+  s.runners = [];
+  const r3 = spawnRunner(s, 0, 0, 3);
+  assert(Math.abs(r3.dur - 3.80) < 1e-6, "expected 3B dur=3.80s, got " + r3.dur);
+  s.runners = [];
+  const rHR = spawnRunner(s, 0, 0, 4);
+  assert(rHR.dur >= 4.5 && Math.abs(rHR.dur - 4.95) < 1e-6, "expected HR dur=4.95s, got " + rHR.dur);
+
+  // 2. advanceRuns with batterAlreadyAtFirst:
+  //    - Single (adv=1): batter is ALREADY at 1B -> ZERO fromBase===0 runners spawned!
+  const s1 = createGame();
+  s1.runners = [];
+  advanceRuns(s1, 1, 1, { batterAlreadyAtFirst: true });
+  assert.strictEqual(s1.bases[1][0], true);
+  assert.strictEqual(s1.runners.filter((r) => r.fromBase === 0).length, 0,
+    "single with batterAlreadyAtFirst must NOT spawn fromBase=0 runner");
+
+  //    - Double (adv=2): batter continues seamlessly 1 -> 2 (ZERO fromBase===0 runners!)
+  const s2 = createGame();
+  s2.runners = [];
+  s2.bases[1] = [true, false, false]; // runner on 1B advances to 3B via 2 -> 3
+  advanceRuns(s2, 1, 2, { batterAlreadyAtFirst: true });
+  assert.deepStrictEqual(s2.bases[1], [false, true, true]);
+  assert.strictEqual(s2.runners.filter((r) => r.fromBase === 0).length, 0,
+    "double with batterAlreadyAtFirst must NOT restart batter from Home (fromBase=0)");
+  assert(s2.runners.some((r) => r.fromBase === 1 && r.toBase === 2),
+    "double with batterAlreadyAtFirst must continue batter 1 -> 2");
+  assert(s2.runners.some((r) => r.fromBase === 2 && r.toBase === 3),
+    "1B runner on double with batterAlreadyAtFirst must continue 2 -> 3");
+
+  // 3. Real fieldPlay hit resolution passes batterAlreadyAtFirst: true (never restarts batter at Home!)
+  const sf = createGame();
+  sf.half = "bottom";
+  sf.runners = [];
+  startFieldPlay(sf, "grounder");
+  sf.fieldPlay.stage = "throwFlight";
+  sf.fieldPlay.throwQuality = "good";
+  sf.fieldPlay.runnerProgress = 1.25; // batter beats throw cleanly for a single
+  sf.fieldPlay.throwT = sf.fieldPlay.throwDur - 0.005;
+  step(sf, {}, DT);
+  assert.strictEqual(sf.phase, "result");
+  assert.strictEqual(sf.bases[1][0], true);
+  assert.strictEqual(sf.runners.filter((r) => r.fromBase === 0).length, 0,
+    "fieldPlay single must NOT spawn a repeat fromBase=0 runner");
+
+  // 4. Errant throw in fieldPlay -> +2 bases continues batter 1 -> 2 with zero fromBase=0 runners
+  const se = createGame();
+  se.half = "bottom";
+  se.runners = [];
+  startFieldPlay(se, "grounder");
+  se.fieldPlay.stage = "throwFlight";
+  se.fieldPlay.throwQuality = "errant";
+  se.fieldPlay.runnerProgress = 0.85;
+  se.fieldPlay.throwT = se.fieldPlay.throwDur - 0.005;
+  step(se, {}, DT);
+  assert.strictEqual(se.phase, "result");
+  assert.strictEqual(se.bases[1][1], true);
+  assert.strictEqual(se.runners.filter((r) => r.fromBase === 0).length, 0,
+    "fieldPlay errant throw must NOT spawn fromBase=0 runner");
+  assert(se.runners.some((r) => r.fromBase === 1 && r.toBase === 2),
+    "fieldPlay errant throw must continue batter 1 -> 2");
+
+  // 5. Half-inning end clears lingering runners
+  se.outs[1] = 2;
+  se.phase = "fieldPlay";
+  startFieldPlay(se, "flyBall");
+  se.runners = [spawnRunner(se, 1, 1, 2)];
+  se.fieldPlay.t = se.fieldPlay.flightDur * 0.95;
+  se.fieldPlay.fx = se.fieldPlay.landX;
+  se.fieldPlay.fy = se.fieldPlay.landY;
+  step(se, { fieldX: se.fieldPlay.landX, fieldY: se.fieldPlay.landY }, DT);
+  assert.strictEqual(se.phase, "halfEnd");
+  assert.strictEqual(se.runners.length, 0, "checkHalfEnd must clear s.runners");
+});
+
+check("v0.6 Roster traits: individualized lineup + portraits, hairStyle/jewelry cycling, persistence & legacy backfill", () => {
+  assert.strictEqual(ROSTER.STORAGE_KEY, "sc_roster_v2");
+  const r = ROSTER.reset();
+  const expectedBatters = [
+    ["Ricky Rockets", "b0", "fade", "gold_chain"],
+    ["Mateo Vega", "b1", "flow", "studs_chain"],
+    ["Marcus Vance", "b2", "dreads", "gold_chain"],
+    ["Dante Cruz", "b3", "pompadour", "rope_chain"],
+    ["Kenji Sato", "b4", "spiky", "iced_chain"],
+    ["Trey Callahan", "b5", "surfer", "rope_chain"],
+    ["Devon Brooks", "b6", "braids", "studs_chain"],
+    ["Carlos Mendez", "b7", "buzz", "gold_chain"],
+    ["Jaxon Cole", "b8", "curls", "gold_chain"]
+  ];
+  for (let i = 0; i < expectedBatters.length; i++) {
+    const p = r.lineup[i];
+    assert.strictEqual(p.name, expectedBatters[i][0]);
+    assert.strictEqual(p.portrait, expectedBatters[i][1]);
+    assert.strictEqual(p.hairStyle, expectedBatters[i][2]);
+    assert.strictEqual(p.jewelry, expectedBatters[i][3]);
+  }
+  const expectedPitchers = [
+    ["Ace Maverick", "p0", "flow", "gold_chain"],
+    ["Kobe Reyes", "p1", "dreads", "studs_chain"],
+    ["Vicente Ortiz", "p2", "flow", "gold_chain"]
+  ];
+  for (let i = 0; i < expectedPitchers.length; i++) {
+    const p = r.pitchers[i];
+    assert.strictEqual(p.name, expectedPitchers[i][0]);
+    assert.strictEqual(p.portrait, expectedPitchers[i][1]);
+    assert.strictEqual(p.hairStyle, expectedPitchers[i][2]);
+    assert.strictEqual(p.jewelry, expectedPitchers[i][3]);
   }
 
-  assert(divedInWindow, "expected dive attempt inside landing window");
-  assert.strictEqual(s.phase, "fieldPlay", "barreled gapper must NOT be caught on the fly or by diving");
-  assert.strictEqual(s.fieldPlay.bounced, true, "barreled gapper must bounce off warning track");
-  assert.strictEqual(s.fieldPlay.caughtOnFly, false);
-  assert.strictEqual(s.outs[1], 0, "defense must NOT get an out on barreled gapper");
+  // Cycle hairStyle & jewelry and persist through save() / load()
+  const origHair = r.lineup[0].hairStyle;
+  const origJewelry = r.lineup[0].jewelry;
+  ROSTER.cyclePlayerField(r, 0, "hairStyle", 1);
+  ROSTER.cyclePlayerField(r, 0, "jewelry", 1);
+  assert.notStrictEqual(r.lineup[0].hairStyle, origHair);
+  assert.notStrictEqual(r.lineup[0].jewelry, origJewelry);
+  ROSTER.save(r);
+  const reloaded = ROSTER.load();
+  assert.strictEqual(reloaded.lineup[0].hairStyle, r.lineup[0].hairStyle);
+  assert.strictEqual(reloaded.lineup[0].jewelry, r.lineup[0].jewelry);
+  assert.strictEqual(reloaded.lineup[0].portrait, "b0");
 
-  // Now field the bounced ball and fire a clean laser throw -> holds to a DOUBLE (never an out!)
-  guard = 0;
-  while (s.phase === "fieldPlay" && s.fieldPlay && s.fieldPlay.stage === "chase" && guard++ < 120) {
-    step(s, { fieldX: s.fieldPlay.bx, fieldY: s.fieldPlay.by }, DT);
-  }
-  assert.strictEqual(s.fieldPlay.stage, "throw", "expected pickup after bounce");
-  guard = 0;
-  while (s.phase === "fieldPlay" && s.fieldPlay && s.fieldPlay.stage === "throw" &&
-         s.fieldPlay.throwCharge < 0.72 && guard++ < 120) {
-    step(s, { hold: true }, DT);
-  }
-  step(s, { hold: false }, DT);
-  guard = 0;
-  while (s.phase === "fieldPlay" && guard++ < 120) {
-    step(s, {}, DT);
-  }
+  // Legacy normalize backfill: older save lacking hairStyle, jewelry, portrait gets auto-backfilled from defaults
+  const backfilled = ROSTER.normalize({
+    teamName: "LEGACY",
+    lineup: [{ name: "Custom Slugger", contact: 90 }],
+    pitchers: [{ name: "Custom Ace", velocity: 92 }]
+  });
+  assert.strictEqual(backfilled.lineup[0].name, "Custom Slugger");
+  assert.strictEqual(backfilled.lineup[0].hairStyle, "fade");
+  assert.strictEqual(backfilled.lineup[0].jewelry, "gold_chain");
+  assert.strictEqual(backfilled.lineup[0].portrait, "b0");
+  assert.strictEqual(backfilled.pitchers[0].hairStyle, "flow");
+  assert.strictEqual(backfilled.pitchers[0].jewelry, "gold_chain");
+  assert.strictEqual(backfilled.pitchers[0].portrait, "p0");
 
-  assert.strictEqual(s.outs[1], 0, "barreled gapper must NEVER become an out even after laser throw");
-  const resEv = s.events.find((e) => e.type === "field_result");
-  assert(resEv && resEv.outcome === "hit" && resEv.barreled === true && resEv.adv >= 2,
-    "expected barreled extra-base hit field_result, got " + JSON.stringify(resEv));
-  assert.strictEqual(resEv.adv, 2, "clean laser throw should hold barreled gapper to a double");
-
-  // Part B: Overcharged/errant throw on barreled gapper yields a TRIPLE (adv === 3)
-  const s2 = createGame({ ballpark: "slug_city" });
-  s2.half = "bottom";
-  s2.outs[1] = 0;
-  s2.events = [];
-  startFieldPlay(s2, "lineDrive", { barreled: true });
-  guard = 0;
-  while (s2.phase === "fieldPlay" && s2.fieldPlay && s2.fieldPlay.stage === "chase" && guard++ < 240) {
-    step(s2, { fieldX: s2.fieldPlay.bx, fieldY: s2.fieldPlay.by }, DT);
-  }
-  // Overcharge throw (>= 0.96 -> errant)
-  guard = 0;
-  while (s2.phase === "fieldPlay" && s2.fieldPlay && s2.fieldPlay.stage === "throw" && guard++ < 180) {
-    step(s2, { hold: true }, DT);
-  }
-  guard = 0;
-  while (s2.phase === "fieldPlay" && guard++ < 120) {
-    step(s2, {}, DT);
-  }
-  const resEv2 = s2.events.find((e) => e.type === "field_result");
-  assert(resEv2 && resEv2.outcome === "hit" && resEv2.barreled === true && resEv2.adv === 3,
-    "expected errant throw on barreled gapper to give up a triple, got " + JSON.stringify(resEv2));
-  assert.strictEqual(s2.outs[1], 0);
+  ROSTER.reset();
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

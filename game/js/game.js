@@ -86,6 +86,7 @@
   let lastWheelSlice = -1;
   let prevPadCount = 0;
   let inputToast = null;
+  let suppressBarreled = false;
 
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
@@ -146,6 +147,7 @@
     FX.clear();
     heckles = [];
     leagueReward = null;
+    suppressBarreled = false;
     paused = false;
     clearHeldInputs();
     screen = "playing";
@@ -478,15 +480,31 @@
     }
 
     const fieldMap = {
-      cust_name_prev: ["name", -1], cust_name_next: ["name", 1],
-      cust_num_prev: ["num", -1],   cust_num_next: ["num", 1],
-      cust_skin_prev: ["skin", -1], cust_skin_next: ["skin", 1],
-      cust_hair_prev: ["facialHair", -1], cust_hair_next: ["facialHair", 1],
-      cust_eye_prev: ["eyewear", -1],     cust_eye_next: ["eyewear", 1],
-      cust_stance_prev: ["stance", -1],   cust_stance_next: ["stance", 1]
+      cust_name_prev: ["name", -1],           cust_name_next: ["name", 1],
+      cust_num_prev: ["num", -1],             cust_num_next: ["num", 1],
+      cust_skin_prev: ["skin", -1],           cust_skin_next: ["skin", 1],
+      cust_hairstyle_prev: ["hairStyle", -1], cust_hairstyle_next: ["hairStyle", 1],
+      cust_hair_prev: ["facialHair", -1],     cust_hair_next: ["facialHair", 1],
+      cust_eye_prev: ["eyewear", -1],         cust_eye_next: ["eyewear", 1],
+      cust_jewelry_prev: ["jewelry", -1],     cust_jewelry_next: ["jewelry", 1],
+      cust_stance_prev: ["stance", -1],       cust_stance_next: ["stance", 1]
     };
     if (fieldMap[id]) {
-      ROSTER.cyclePlayerField(roster, custIdx, fieldMap[id][0], fieldMap[id][1]);
+      const fld = fieldMap[id][0];
+      const dir = fieldMap[id][1];
+      const curP = roster.lineup && roster.lineup[custIdx];
+      const prevVal = curP ? curP[fld] : undefined;
+      ROSTER.cyclePlayerField(roster, custIdx, fld, dir);
+      // Graceful fallback if roster.js build doesn't yet cycle hairStyle/jewelry
+      if (curP && curP[fld] === prevVal && (fld === "hairStyle" || fld === "jewelry")) {
+        const custCfg = (window.GF_DATA && window.GF_DATA.customizer) || {};
+        const fallbackList = fld === "hairStyle"
+          ? (Array.isArray(custCfg.hairStyles) && custCfg.hairStyles.length ? custCfg.hairStyles : ["fade", "dreads", "flow", "braids", "curls", "spiky", "pompadour", "buzz", "surfer"])
+          : (Array.isArray(custCfg.jewelries) && custCfg.jewelries.length ? custCfg.jewelries : ["none", "gold_chain", "iced_chain", "rope_chain", "studs_chain"]);
+        const ci = fallbackList.indexOf(curP[fld]);
+        const nextIdx = ((ci < 0 ? 0 : ci) + (dir < 0 ? -1 : 1) + fallbackList.length) % fallbackList.length;
+        curP[fld] = fallbackList[nextIdx];
+      }
       saveRoster();
       return true;
     }
@@ -922,6 +940,7 @@
 
       // 3. Visual FX, Camera Juice & Controller Haptics
       if (ev.type === "contact") {
+        suppressBarreled = false;
         const ix = 480 + (state.lastPitchDot ? (state.lastPitchDot.x || 0) * 56 : 0);
         const iy = 462 + (state.lastPitchDot ? (state.lastPitchDot.y || 0) * 61 : 0);
         const isHR = (ev.adv || 0) >= 4;
@@ -993,6 +1012,7 @@
         FX.burst(14, 120, { x: bp[0], y: bp[1], color: ev.safe ? "#ffd54f" : "#ff6b6b", life: 0.45, kind: ev.safe ? "spark" : "smoke", size: ev.safe ? 2.6 : 6 });
         if (ev.safe) FX.shake(3.5, 0.12);
       } else if (ev.type === "field_result") {
+        suppressBarreled = true;
         if (ev.outcome === "out") {
           const fp = state.fieldPlay;
           const gx = fp ? fp.fx : 642;
@@ -1003,6 +1023,8 @@
           FX.shake(7, 0.24);
           FX.flash("#ff5252", 0.18, 0.25);
         }
+      } else if (ev.type === "pitch_start" || ev.type === "play_ball") {
+        suppressBarreled = false;
       } else if (ev.type === "heckle") {
         spawnHeckle(ev.text, ev.side);
       }
@@ -1326,7 +1348,8 @@
       touchEnabled: Boolean(gp.touchEnabled),
       padCount: gp.padCount || 0,
       padNames: gp.padNames || [],
-      inputToast
+      inputToast,
+      suppressBarreled
     };
 
     GF_RENDER.render(ctx, view, screen === "playing" ? state : menuState(), ui);

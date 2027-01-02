@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.maindrain.slugcity"
-    android:versionCode="5"
-    android:versionName="0.5.0">
+    android:versionCode="6"
+    android:versionName="0.6.0">
 
     <uses-sdk
         android:minSdkVersion="24"
@@ -18,6 +18,7 @@
     <application
         android:label="Slug City"
         android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:hardwareAccelerated="true"
         android:allowBackup="true"
         android:theme="@style/SlugCityTheme">
