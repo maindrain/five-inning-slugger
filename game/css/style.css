@@ -225,11 +225,21 @@ body.pointer #cv {
 .sc-pitch-pills,
 .sc-pitch-main,
 .sc-brawl-row,
-.sc-dugout-row {
+.sc-dugout-row,
+.sc-field-row {
   display: flex;
   align-items: flex-end;
   gap: 6px;
   pointer-events: none;
+}
+
+.sc-field-row {
+  align-items: center;
+  gap: 10px;
+}
+
+.sc-stick-zone.sc-stick-dim {
+  opacity: 0.45;
 }
 
 /* Base Tactile Arcade Button with Crisp Comic Ink Rim */
@@ -459,6 +469,157 @@ body.pointer #cv {
   box-shadow: 0 2.5px 0 #09101f, 0 0 12px rgba(34, 211, 238, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.75);
 }
 
+/* ---------- MLB The Show Right-Thumb 148x148px Diamond Base-Throw Pad ---------- */
+.sc-diamond-pad {
+  position: relative;
+  width: 148px;
+  height: 148px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.sc-diamond-lines {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 72px;
+  height: 72px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  border: 2px solid rgba(148, 197, 255, 0.36);
+  background: radial-gradient(circle at 50% 50%, rgba(16, 28, 56, 0.48), rgba(8, 14, 30, 0.22));
+  border-radius: 6px;
+  box-shadow: inset 0 0 14px rgba(0, 229, 255, 0.14);
+  pointer-events: none;
+}
+
+.sc-base-btn {
+  --charge: 0;
+  position: absolute;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  appearance: none;
+  -webkit-appearance: none;
+  pointer-events: auto;
+  touch-action: none;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-family: inherit;
+  font-weight: 900;
+  color: #f8fafc;
+  text-shadow: 0 1.5px 2px rgba(0, 0, 0, 0.85);
+  background: radial-gradient(circle at 35% 28%, rgba(30, 52, 96, 0.92) 0%, rgba(11, 18, 36, 0.94) 100%);
+  border: 2.5px solid rgba(148, 197, 255, 0.65);
+  box-shadow:
+    0 0 0 2px #080d1a,
+    0 4px 12px rgba(0, 0, 0, 0.52),
+    inset 0 1px 4px rgba(255, 255, 255, 0.24);
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.08s ease, box-shadow 0.12s ease, border-color 0.12s ease, filter 0.1s ease;
+}
+
+.sc-base-2 { top: 0; left: 50%; transform: translateX(-50%); }
+.sc-base-3 { left: 0; top: 50%; transform: translateY(-50%); }
+.sc-base-1 { right: 0; top: 50%; transform: translateY(-50%); }
+.sc-base-4 { bottom: 0; left: 50%; transform: translateX(-50%); }
+
+.sc-base-2.sc-pressed { transform: translateX(-50%) scale(0.90); filter: brightness(1.18); }
+.sc-base-3.sc-pressed { transform: translateY(-50%) scale(0.90); filter: brightness(1.18); }
+.sc-base-1.sc-pressed { transform: translateY(-50%) scale(0.90); filter: brightness(1.18); }
+.sc-base-4.sc-pressed { transform: translateX(-50%) scale(0.90); filter: brightness(1.18); }
+
+.sc-base-lbl {
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: 0.04em;
+}
+
+.sc-base-4 .sc-base-lbl {
+  font-size: 10px;
+}
+
+.sc-base-tag {
+  position: absolute;
+  top: -11px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 8px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #080d1a;
+  background: #fde047;
+  border: 1.5px solid #080d1a;
+  border-radius: 999px;
+  padding: 0 5px;
+  line-height: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+  display: none;
+}
+
+.sc-base-btn.is-rec .sc-base-tag:not(:empty) {
+  display: block;
+}
+
+/* Smart Recommended Base: pulsing championship gold rim */
+.sc-base-btn.is-rec {
+  border-color: #fde047;
+  background: radial-gradient(circle at 35% 28%, rgba(254, 240, 138, 0.36) 0%, rgba(202, 138, 4, 0.82) 55%, rgba(120, 53, 15, 0.94) 100%);
+  color: #fffbeb;
+  box-shadow:
+    0 0 0 2px #080d1a,
+    0 0 18px rgba(253, 224, 71, 0.72),
+    inset 0 1px 5px rgba(255, 255, 255, 0.45);
+  animation: sc-rec-pulse 1.15s ease-in-out infinite;
+}
+
+/* Active Threat Base: amber/crimson alert pip */
+.sc-base-btn.is-threat::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #fb923c;
+  border: 1.5px solid #080d1a;
+  box-shadow: 0 0 8px rgba(251, 146, 60, 0.92);
+}
+
+/* Queued / Locked Base Target: electric-cyan halo */
+.sc-base-btn.is-queued {
+  border-color: #00e5ff;
+  box-shadow:
+    0 0 0 2px #080d1a,
+    0 0 20px rgba(0, 229, 255, 0.88),
+    inset 0 0 12px rgba(0, 229, 255, 0.45);
+}
+
+/* Hold-to-Charge Circular Throw Meter Ring */
+.sc-base-btn.is-charging::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: conic-gradient(
+    #00e5ff 0deg,
+    #fde047 calc(var(--charge) * 360deg),
+    rgba(255, 255, 255, 0.14) calc(var(--charge) * 360deg) 360deg
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4.5px), #000 calc(100% - 3.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4.5px), #000 calc(100% - 3.5px));
+  pointer-events: none;
+}
+
+@keyframes sc-rec-pulse {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.18); }
+}
+
 /* ---------- Compact Landscape Phone Responsive Scaling ---------- */
 @media (max-height: 450px), (max-width: 740px) {
   #sc-touch-hud {
@@ -525,6 +686,21 @@ body.pointer #cv {
     padding: 0 4px;
     font-size: 9.5px;
   }
+
+  .sc-diamond-pad {
+    width: 136px;
+    height: 136px;
+  }
+
+  .sc-diamond-lines {
+    width: 64px;
+    height: 64px;
+  }
+
+  .sc-base-btn {
+    width: 44px;
+    height: 44px;
+  }
 }
 
 /* Large Tablet Comfort Scaling */
@@ -549,6 +725,16 @@ body.pointer #cv {
     height: 104px;
     font-size: 19px;
   }
+
+  .sc-diamond-pad {
+    width: 164px;
+    height: 164px;
+  }
+
+  .sc-base-btn {
+    width: 54px;
+    height: 54px;
+  }
 }
 
 /* Respect Reduced Motion Accessibility Preference */
@@ -556,8 +742,10 @@ body.pointer #cv {
   .sc-stick-base,
   .sc-stick-knob,
   .sc-btn,
-  .sc-pill {
+  .sc-pill,
+  .sc-base-btn {
     transition: none !important;
+    animation: none !important;
   }
 }
 

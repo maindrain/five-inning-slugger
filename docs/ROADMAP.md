@@ -79,3 +79,16 @@ See [JARODACTYL_RESEARCH.md](JARODACTYL_RESEARCH.md) for the source research beh
 - **Local & Online Multiplayer:**
   - 2-Player local/online **Pitcher vs. Batter** head-to-head mode.
   - Scalable multi-position **Slugger Society-style** lobby rooms with live spectators, `T`-key overhead speech bubbles with animated talking mouths, and live dugout minigames while waiting your turn to bat.
+
+---
+
+## `v0.8.0` — Retro-Modern Unification, MLB The Show Camera & Interactive Fielding Overhaul *(Design Reviewed — Next Up)*
+
+See [V08_DESIGN_REVIEW.md](V08_DESIGN_REVIEW.md) for the full 3-Director Design Council audit and asset/state-machine specs covering all 10 `v0.7.0` playtest notes:
+
+1. **Retro-Modern Comic-Arcade Sprite Unification & Camera-Axis Fixes (Notes 1 & 2):** Regenerate all field sprites in a cohesive 5.5–6.0 head thick-ink throwback-meets-neon style (blank mirror-safe backs, symmetric cap emblems, stirrups), lock all 4 batter frames to rear-3/4 facing the pitcher, regenerate direct rear-facing catcher & umpire sprites, and add dedicated glove-free baserunner sprites.
+2. **CPU Batter Take/Swing Synchronization (Note 3):** Pre-decide CPU swing/take/check-swing at release and persist `cpuDidSwing`/`cpuSwingT` so taken balls and called strikes never trigger a swing animation.
+3. ***MLB The Show* Tight Batting/Pitching Broadcast Camera (Note 4):** Aspect-aware `1.94×–2.06×` Strike Zone 2 zoom (`focusY = 408`, ~41% screen height), catcher/umpire rendered behind the strike zone, and `1.55×` oversampled park cache.
+4. **Live 3D Trajectory Fielding, Auto-Infield Grounders & Diamond Base-Throw Controls (Notes 5, 6, 7 & 8):** Real-time moving/bouncing/rolling ball physics (`ballX/Y/Z`), auto-fielded infield grounders, manual user fielding on fly balls / line drives / outfield grounders, `fp.liveRunners` force/tag engine, and single-action Diamond Base-Throw controls (`148×148px` touch pad, gamepad `Y/X/B/A` + `RB/RT` Dive, keyboard `1–4` / guarded `WASD`/Arrows, clickable world bags) with pre-queueing and Double Play relay chaining.
+5. **Field & Minigame Aesthetic Polish (Notes 9 & 10):** Remove on-deck batting circles, re-anchor heckle bubbles to bleachers/sidelines, and upgrade Mound Charge Brawls (10 comic sprites) and all 3 Dugout Minigames (5 custom Nano Banana assets + chamfered retro panels).
+

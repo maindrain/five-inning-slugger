@@ -86,7 +86,12 @@
       throwOvercharge: 0.96,
       throwChargeRate: 1.05,
       throwWaitTimeout: 2.35,          // time to charge Hold-SPACE / Hold-THROW before auto-release
-      throwTimeout: 2.35               // alias kept for compatibility
+      throwTimeout: 2.35,              // alias kept for compatibility
+      gravZ: 340,                      // real-time 3D vertical gravity (px/s^2)
+      runnerBaseSpeed: 0.40,           // real-time live baserunner speed (bases/sec)
+      throwSpeedPx: 640,               // base fielder throw speed (px/s)
+      laserSpeedMul: 1.32,             // laser throw velocity multiplier
+      autoInfieldSpeedMul: 1.12        // auto-infield grounder intercept speed multiplier
     },
     bases: { count: 3 },
     heckles: {
