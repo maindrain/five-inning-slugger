@@ -1,12 +1,10 @@
 # Slug City
 
-![Concept art: Bottom of the ninth: a batter crushes a fastball under stadium lights as the catcher stares.](docs/concept-art.svg)
+![Slug City — Retro-Modern Arcade Baseball Cover Art](docs/cover.jpg)
 
-Fast-paced arcade baseball in the browser: 2D PCI batting, guaranteed-uncatchable **BARRELED** home runs, active cursor-fight pitching, snap-zoom interactive fielding, 1v1 mound brawls, between-inning dugout minigames, and customizable 9-player rosters — all built in zero-dependency vanilla JS & HTML5 Canvas.
+Fast-paced arcade baseball in the browser & Android: 2D PCI batting, guaranteed-uncatchable **BARRELED** home runs, active cursor-fight pitching, snap-zoom interactive fielding, 1v1 mound brawls, between-inning dugout minigames, Diamond League seasons, 4 curved ballparks, 1P/2P multiplayer, and customizable 9-player rosters — built in zero-dependency vanilla JS & HTML5 Canvas.
 
 > Forked and evolved from `five-inning-slugger`. Inspired by arcade baseball classics (*Slugger Society*, *Baseball 9*). Not affiliated with or endorsed by any third-party creators or rights holders.
-
-![Screenshot of Slug City](docs/screenshot.jpg)
 
 ## Features
 
