@@ -25,7 +25,7 @@ function run(s, inputFn, maxSec) {
 
 function waitForPitch(s, inp) {
   let g = 0;
-  while (s.phase === "idle" && g++ < 120) {
+  while (s.phase === "idle" && g++ < 180) {
     step(s, inp || {}, DT);
   }
 }
@@ -80,7 +80,7 @@ check("full game completes with a winner", () => {
     const base = inp();
     return { swing: base.swing && (tick % 4 === 0) };
   };
-  while (s.status === "playing" && t < 1600) { step(s, inp2(), DT); t += DT; }
+  while (s.status === "playing" && t < 2400) { step(s, inp2(), DT); t += DT; }
   assert.strictEqual(s.status, "gameOver");
   assert(s.score[0] + s.score[1] >= 0);
   console.log("    final:", s.score[0], "-", s.score[1],
@@ -234,7 +234,7 @@ check("2-strike normal foul preserves 2 strikes (does not auto-strikeout)", () =
     s.pitch.t = s.pitch.dur * (D.swing.strikeZone - 0.135);
     step(s, { swing: true, swingType: "contact", pciX: 0, pciY: 0 }, DT);
     let guard = 0;
-    while (s.phase === "pitch" && guard++ < 40) {
+    while (s.phase === "pitch" && guard++ < 60) {
       step(s, { swing: false, pciX: 0, pciY: 0 }, DT);
     }
     if (s.lastResult && s.lastResult.quality === "foul") {
@@ -291,7 +291,7 @@ check("batting practice mode with pitchFilter='curve' only throws curveballs and
       pitchesChecked++;
     }
     return { swing: false };
-  }, 60);
+  }, 80);
   assert.strictEqual(s.status, "playing", "BP must never end game");
   assert.strictEqual(s.half, "top", "BP must never switch to bottom half");
   assert.strictEqual(s.outs[0], 0, "BP must keep outs cleared");
@@ -624,7 +624,7 @@ check("base stealing arms on 1B, launches on pitch release, and resolves cleanly
 
     // Step through windup until release
     let guard = 0;
-    while (s.phase === "pitch" && !s.pitch.released && guard++ < 60) {
+    while (s.phase === "pitch" && !s.pitch.released && guard++ < 90) {
       step(s, {}, DT);
     }
     assert.strictEqual(s.pitch.released, true);
@@ -635,7 +635,7 @@ check("base stealing arms on 1B, launches on pitch release, and resolves cleanly
 
     // Take pitch until plate crossing
     guard = 0;
-    while (s.phase === "pitch" && guard++ < 120) {
+    while (s.phase === "pitch" && guard++ < 180) {
       step(s, { swing: false }, DT);
     }
     const res = s.events.find((e) => e.type === "steal_result");
@@ -679,7 +679,7 @@ check("sacrifice fly with runner on 3B and <2 outs scores a run cleanly", () => 
     s.pitch.t = s.pitch.dur * (D.swing.strikeZone - 0.085);
     step(s, { swing: true, swingType: "contact", pciX: 0, pciY: 0 }, DT);
     let guard = 0;
-    while (s.phase === "pitch" && guard++ < 25) {
+    while (s.phase === "pitch" && guard++ < 40) {
       step(s, { swing: false, pciX: 0, pciY: 0 }, DT);
     }
     if (s.events.some((e) => e.type === "sac_fly")) {
@@ -729,7 +729,7 @@ check("full 5-inning game with active Phase 2 pitching and fielding completes cl
   let pitched = false;
   let fielded = false;
 
-  while (s.status === "playing" && t < 900) {
+  while (s.status === "playing" && t < 1500) {
     tick++;
     const inp = {};
     if (s.phase === "pitch" && s.pitch) {
@@ -766,7 +766,7 @@ check("full 5-inning game with active Phase 2 pitching and fielding completes cl
     t += DT;
   }
 
-  assert.strictEqual(s.status, "gameOver", "Phase 2 game did not finish in 900s");
+  assert.strictEqual(s.status, "gameOver", "Phase 2 game did not finish in 1500s");
   assert(pitched, "expected active pitchFight phase during bottom half");
   assert(s.pitcherPitchCount > 0, "expected pitcherPitchCount > 0");
   assert(Number.isFinite(s.score[0]) && Number.isFinite(s.score[1]));
@@ -1817,6 +1817,198 @@ check("v0.6 Roster traits: individualized lineup + portraits, hairStyle/jewelry 
   assert.strictEqual(backfilled.pitchers[0].portrait, "p0");
 
   ROSTER.reset();
+});
+
+check("v0.7 CPU s.defPlay animation lifecycle and faceted MLB wallYAt geometry", () => {
+  // 1. Faceted 5-segment MLB ballpark wall geometry
+  assert.strictEqual(wallYAt(480), 174, "flat Batter's Eye dead-CF wall must be y=174");
+  assert.strictEqual(wallYAt(385), 174, "left edge of flat dead-CF wall must be y=174");
+  assert.strictEqual(wallYAt(575), 174, "right edge of flat dead-CF wall must be y=174");
+  assert.strictEqual(wallYAt(225), 186, "left power-alley facet vertex must be y=186");
+  assert.strictEqual(wallYAt(735), 186, "right power-alley facet vertex must be y=186");
+  assert.strictEqual(wallYAt(0), 210, "left foul corner must be y=210");
+  assert.strictEqual(wallYAt(960), 210, "right foul corner must be y=210");
+
+  const validKinds = ["double_play", "groundout", "diving_out", "flyout", "sac_fly", "hit_retrieve", "hr_watch"];
+
+  // 2. Fair batted ball populates s.defPlay, moves primary fielder, animates throws & emits def_throw, then clears on idle
+  const s = createGame({ fastSettle: true });
+  assert.strictEqual(s.defPlay, null, "createGame must initialize s.defPlay to null");
+
+  let sawThrowPlay = false;
+  for (let attempt = 0; attempt < 40 && !sawThrowPlay; attempt++) {
+    s.phase = "idle";
+    s.outs[0] = 0;
+    s.prevSwing = false;
+    s.events = [];
+    waitForPitch(s);
+    assert.strictEqual(s.defPlay, null, "newPitch must clear s.defPlay");
+    s.pitch.isStrike = true;
+    s.pitch.targetX = 0.0;
+    s.pitch.targetY = 0.0;
+    s.pitch.t = s.pitch.dur * (D.swing.strikeZone - 0.08);
+    step(s, { swing: true, swingType: "contact", pciX: 0.0, pciY: 0.0 }, DT);
+    let g = 0;
+    while (s.phase === "pitch" && g++ < 30) step(s, { swing: false, pciX: 0.0, pciY: 0.0 }, DT);
+    if (s.defPlay && s.defPlay.throws.length >= 1) {
+      sawThrowPlay = true;
+      const dp = s.defPlay;
+      assert(validKinds.includes(dp.kind), "unexpected defPlay kind: " + dp.kind);
+      assert(dp.primary && typeof dp.primary.x === "number" && typeof dp.primary.y === "number");
+      assert.strictEqual(dp.phase, "chase");
+      const initX = dp.primary.x;
+      const initY = dp.primary.y;
+
+      let sawPhaseAdvance = false;
+      let sawMove = false;
+      let sawThrowActive = false;
+      let sawThrowArc = false;
+      let sawThrowDone = false;
+      let sawDonePhase = false;
+
+      let guard = 0;
+      while (s.phase === "result" && guard++ < 300) {
+        step(s, {}, DT);
+        if (s.defPlay) {
+          if (s.defPlay.phase !== "chase") sawPhaseAdvance = true;
+          if (s.defPlay.phase === "done") sawDonePhase = true;
+          if (Math.hypot(s.defPlay.primary.x - initX, s.defPlay.primary.y - initY) > 1.5) sawMove = true;
+          for (const th of s.defPlay.throws) {
+            if (th.active) sawThrowActive = true;
+            if (th.z > 1) sawThrowArc = true;
+            if (th.done) sawThrowDone = true;
+          }
+        }
+      }
+      assert(sawPhaseAdvance, "expected defPlay.phase to advance beyond chase");
+      assert(sawMove, "expected defPlay.primary.x/y to move toward ball");
+      assert(sawThrowActive, "expected defPlay throw to become active");
+      assert(sawThrowArc, "expected defPlay throw parabolic arc z > 1");
+      assert(sawThrowDone, "expected defPlay throw to complete (done=true)");
+      assert(sawDonePhase, "expected defPlay.phase to reach done");
+      assert(s.events.some((e) => e.type === "def_throw"), "expected def_throw event on throw launch");
+      assert.strictEqual(s.phase, "idle");
+      assert.strictEqual(s.defPlay, null, "defPlay must clear once result finishes into idle");
+    }
+  }
+  assert(sawThrowPlay, "expected fair batted ball with active defPlay throw");
+
+  // 3. Double play (2-throw 6-4-3 / 4-6-3 / 5-4-3) triggers on weak grounder with runner on 1B
+  const sdp = createGame({ fastSettle: true });
+  let sawDP = false;
+  for (let attempt = 0; attempt < 120 && !sawDP; attempt++) {
+    sdp.phase = "idle";
+    sdp.half = "top";
+    sdp.outs[0] = 0;
+    sdp.bases[0] = [true, false, false];
+    sdp.prevSwing = false;
+    sdp.events = [];
+    waitForPitch(sdp);
+    sdp.pitch.isStrike = true;
+    sdp.pitch.targetX = 0.0;
+    sdp.pitch.targetY = 0.0;
+    sdp.pitch.t = sdp.pitch.dur * (D.swing.strikeZone - 0.145);
+    step(sdp, { swing: true, swingType: "contact", pciX: 0.0, pciY: 0.0 }, DT);
+    let g = 0;
+    while (sdp.phase === "pitch" && g++ < 45) step(sdp, { swing: false, pciX: 0.0, pciY: 0.0 }, DT);
+    if (sdp.defPlay && sdp.defPlay.kind === "double_play") {
+      sawDP = true;
+      assert.strictEqual(sdp.outs[0], 2, "double play must record 2 outs");
+      assert.strictEqual(sdp.bases[0][0], false, "double play must clear runner on 1B");
+      assert.strictEqual(sdp.lastResult.doublePlay, true);
+      assert(sdp.msg.includes("DOUBLE PLAY!"), "expected DOUBLE PLAY! callout, got: " + sdp.msg);
+      assert.strictEqual(sdp.defPlay.throws.length, 2, "double play must have 2 relay throws");
+      let sawT1 = false, sawT2 = false;
+      let guard = 0;
+      while (sdp.phase === "result" && guard++ < 300) {
+        step(sdp, {}, DT);
+        if (sdp.defPlay) {
+          if (sdp.defPlay.phase === "throw1") sawT1 = true;
+          if (sdp.defPlay.phase === "throw2") sawT2 = true;
+        }
+      }
+      assert(sawT1 && sawT2, "expected both throw1 and throw2 phases during double play");
+      assert(sdp.events.filter((e) => e.type === "def_throw").length === 2, "expected 2 def_throw events on DP");
+    }
+  }
+  assert(sawDP, "expected at least one double_play in 120 weak-contact attempts with runner on 1B");
+
+  // 4. HR populates hr_watch with generous resultT >= 2.9s and fair bunt populates defPlay
+  const shr = createGame({ mode: "bp", fastSettle: true });
+  let sawHrWatch = false;
+  for (let i = 0; i < 20 && !sawHrWatch; i++) {
+    shr.phase = "idle";
+    shr.prevSwing = false;
+    waitForPitch(shr);
+    shr.pitch.isStrike = true;
+    shr.pitch.targetX = 0;
+    shr.pitch.targetY = 0;
+    shr.pitch.t = shr.pitch.dur * (D.swing.strikeZone - 0.004);
+    step(shr, { swing: true, swingType: "power", pciX: 0, pciY: 0 }, DT);
+    let g = 0;
+    while (shr.phase === "pitch" && g++ < 15) step(shr, { swing: false, pciX: 0, pciY: 0 }, DT);
+    if (shr.lastResult && shr.lastResult.adv === 4) {
+      sawHrWatch = true;
+      assert(shr.defPlay && shr.defPlay.kind === "hr_watch", "HR must populate hr_watch defPlay");
+      assert.strictEqual(shr.defPlay.throws.length, 0);
+      assert(shr.resultT >= 2.9, "HR resultT must be >= 2.9s, got " + shr.resultT);
+    }
+  }
+  assert(sawHrWatch, "expected hr_watch defPlay on HR");
+
+  const sb = createGame({ fastSettle: true });
+  sb.phase = "idle";
+  waitForPitch(sb);
+  sb.pitch.isStrike = true;
+  sb.pitch.targetX = 0;
+  sb.pitch.targetY = 0;
+  sb.pitch.t = sb.pitch.dur * (D.swing.strikeZone - 0.01);
+  step(sb, { swing: true, swingType: "bunt", pciX: 0, pciY: 0 }, DT);
+  let gb = 0;
+  while (sb.phase === "pitch" && gb++ < 15) step(sb, { swing: false, swingType: "bunt", pciX: 0, pciY: 0 }, DT);
+  assert(sb.defPlay && validKinds.includes(sb.defPlay.kind), "fair bunt must populate s.defPlay");
+});
+
+check("v0.7 MLB Pitch-to-Pitch Cadence: windupFrac, pitch speed, new-batter and between-pitch idleT", () => {
+  assert(D.pitch.windupFrac >= 0.38, "expected D.pitch.windupFrac >= 0.38, got " + D.pitch.windupFrac);
+  assert(D.pitch.speedMin >= 1.2, "expected D.pitch.speedMin >= 1.2, got " + D.pitch.speedMin);
+  assert(D.pitch.speedMax >= 1.5, "expected D.pitch.speedMax >= 1.5, got " + D.pitch.speedMax);
+
+  // 1. New batter stepping in (default batterSetScale = 1.0): idleT >= 1.7s
+  const s = createGame();
+  assert.strictEqual(s.batterSetScale, 1.0);
+  assert.strictEqual(s.isNewBatter, true);
+  let newBatterIdleT = 0;
+  let guard = 0;
+  while (s.phase === "idle" && guard++ < 240) {
+    step(s, {}, DT);
+    newBatterIdleT += DT;
+  }
+  assert.strictEqual(s.phase, "pitch", "expected pitch to spawn after new-batter settle");
+  assert(newBatterIdleT >= 1.7, "new-batter idleT must be >= 1.7s, got " + newBatterIdleT.toFixed(3));
+  assert(s.pitch.windupFrac >= 0.38, "spawned pitch must carry windupFrac >= 0.38");
+
+  // 2. Take a called strike -> verify 1.20s result hold, then measure between-pitch idleT >= 1.35s
+  s.pitch.isStrike = true;
+  s.pitch.t = s.pitch.dur * (D.swing.strikeZone - 0.002);
+  guard = 0;
+  while (s.phase === "pitch" && guard++ < 15) step(s, { swing: false }, DT);
+  assert.strictEqual(s.phase, "result");
+  assert(s.resultT >= 1.15, "called strike resultT must be >= 1.15s (1.20s), got " + s.resultT);
+
+  guard = 0;
+  while (s.phase === "result" && guard++ < 120) step(s, {}, DT);
+  assert.strictEqual(s.phase, "idle");
+  assert.strictEqual(s.isNewBatter, false, "same AB should set isNewBatter=false");
+
+  let betweenPitchIdleT = 0;
+  guard = 0;
+  while (s.phase === "idle" && guard++ < 200) {
+    step(s, {}, DT);
+    betweenPitchIdleT += DT;
+  }
+  assert.strictEqual(s.phase, "pitch", "expected next pitch after between-pitch delay");
+  assert(betweenPitchIdleT >= 1.35, "between-pitch idleT must be >= 1.35s, got " + betweenPitchIdleT.toFixed(3));
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

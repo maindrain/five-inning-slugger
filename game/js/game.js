@@ -898,6 +898,10 @@
         else if (ev.kind === "wheel") SFX.play({ type: "dugout_tick" });
       } else if (ev.type === "play_ball") {
         SFX.play({ type: "handoff", player: 1 });
+      } else if (ev.type === "def_throw") {
+        try {
+          SFX.play({ type: "throw_release", quality: ev.quality || "good" });
+        } catch (_) {}
       } else {
         SFX.play(ev);
       }

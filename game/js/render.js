@@ -34,13 +34,24 @@
     flameRed: "#dc2626"
   };
 
-  // Safe browser-only preloader for Retro-Modern brand artwork & all 12 Nano Banana player portraits (zero DOM crash in Node!)
+  // Safe browser-only preloader for Retro-Modern brand artwork, 12 portraits & all 26 transparent Nano Banana human ballplayer sprites (zero DOM crash in Node!)
   const PORTRAIT_IDS = ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "p0", "p1", "p2"];
+  const SPRITE_KEYS = [
+    "batter_you_0", "batter_you_1", "batter_you_2", "batter_you_3",
+    "batter_cpu_0", "batter_cpu_1", "batter_cpu_2", "batter_cpu_3",
+    "pitcher_you_0", "pitcher_you_1", "pitcher_you_2", "pitcher_you_3",
+    "pitcher_cpu_0", "pitcher_cpu_1", "pitcher_cpu_2", "pitcher_cpu_3",
+    "fielder_you_0", "fielder_you_1", "fielder_you_2", "fielder_you_3",
+    "fielder_cpu_0", "fielder_cpu_1", "fielder_cpu_2", "fielder_cpu_3",
+    "catcher", "umpire"
+  ];
   const ASSETS = {
     cover: null, coverReady: false,
     icon: null, iconReady: false,
     portraits: Object.create(null),
-    portraitsReady: Object.create(null)
+    portraitsReady: Object.create(null),
+    sprites: Object.create(null),
+    spritesReady: Object.create(null)
   };
   if (typeof Image !== "undefined") {
     try {
@@ -59,11 +70,47 @@
         im.src = "assets/players/" + pid + ".jpg";
         ASSETS.portraits[pid] = im;
       }
+      for (let i = 0; i < SPRITE_KEYS.length; i++) {
+        const sk = SPRITE_KEYS[i];
+        const simg = new Image();
+        simg.onload = () => { ASSETS.spritesReady[sk] = true; };
+        simg.src = "assets/sprites/" + sk + ".png";
+        ASSETS.sprites[sk] = simg;
+      }
     } catch (_) {}
+  }
+
+  /** Returns the loaded transparent Nano Banana sprite Image if ready, else null (clean fallback in Node/preload). */
+  function getSprite(key) {
+    if (!key || !ASSETS.sprites) return null;
+    const img = ASSETS.sprites[key];
+    if (img && (ASSETS.spritesReady[key] || img.complete) && img.naturalWidth > 0) {
+      return img;
+    }
+    return null;
+  }
+
+  /** Draws a sprite scaled cleanly to `targetH` anchored at fractional (anchorX, anchorY) around local (0, 0). */
+  function drawSpriteAnchored(ctx, img, targetH, anchorX, anchorY) {
+    const ax = anchorX === undefined ? 0.5 : anchorX;
+    const ay = anchorY === undefined ? 1.0 : anchorY;
+    const h = targetH;
+    const w = h * (img.naturalWidth / Math.max(1, img.naturalHeight));
+    ctx.drawImage(img, -w * ax, -h * ay, w, h);
+    return { w, h };
   }
 
   const YOU = ["#1d63dc", "#f1f5f9", "#0e3b8c", "#60a5fa"]; // shirt, pants, cap, accent
   const CPU = ["#d62839", "#f1f5f9", "#8c1320", "#ff758f"];
+
+  /** Identifies whether a jersey palette (or explicit side tag) belongs to the Crimson CPU/opponent squad. */
+  function isCpuTeam(colors, side) {
+    if (side === "cpu") return true;
+    if (side === "you") return false;
+    if (!colors || !colors[0]) return false;
+    const c0 = String(colors[0]).toLowerCase();
+    return c0 === CPU[0].toLowerCase() || c0 === "#d62839" || c0 === "#dc2626" || c0 === "#b91c1c" || c0 === "#e11d48";
+  }
 
   const FIELDERS = [
     { role: "1B", x: 636, y: 342, s: 0.86 },
@@ -75,32 +122,49 @@
     { role: "RF", x: 732, y: 226, s: 0.66 }
   ];
 
-  /** Shared elliptical outfield wall curve: deepest at CF (x=480, y=158), curving to LF/RF corners (y=236). */
+  /** Authentic faceted 5-segment MLB ballpark outfield wall matching sim.js: flat CF under Batter's Eye + angular power alleys & foul corners. */
   function wallYAt(x) {
-    const nx = (x - 480) / 480;
-    return 158 + 78 * nx * nx;
+    const d = Math.abs(x - 480);
+    if (d <= 95) return 174;                                // Flat dead-CF wall under Batter's Eye
+    if (d <= 255) return 174 + ((d - 95) / 160) * 12;       // Power-alley angular facet (174 -> 186)
+    return 186 + Math.min(1.5, (d - 255) / 225) * 24;       // Foul-corner facet (186 -> 210 at x=0/960)
   }
 
-  /** Tangent angle (radians) of the curved outfield wall at x for aligning billboards & distance plaques. */
+  /** Facet angle (radians) of the 5-segment MLB outfield wall at x for aligning billboards & distance plaques. */
   function wallAngleAt(x) {
-    const slope = (156 * (x - 480)) / (480 * 480);
-    return Math.atan(slope);
+    const d = Math.abs(x - 480);
+    const sgn = x < 480 ? -1 : 1;
+    if (d <= 95) return 0;
+    if (d <= 255) return Math.atan(sgn * (12 / 160));
+    return Math.atan(sgn * (24 / 225));
   }
 
-  /** Traces a closed polygon band following wallYAt(x) between topOff and botOff across [x0, x1]. */
-  function traceWallBand(ctx, x0, x1, step, topOff, botOff) {
-    ctx.beginPath();
-    let started = false;
-    for (let x = x0; x <= x1; x += step) {
-      const y = wallYAt(x) + topOff;
-      if (!started) { ctx.moveTo(x, y); started = true; }
-      else ctx.lineTo(x, y);
+  const WALL_KNOTS = [-320, -112.5, 0, 34, 225, 385, 575, 735, 926, 960, 1072.5, 1280];
+
+  /** Returns sorted architectural facet x-vertices spanning [x0, x1] so straight MLB wall segments stay razor sharp. */
+  function wallVertices(x0, x1) {
+    const pts = [x0];
+    for (let i = 0; i < WALL_KNOTS.length; i++) {
+      const kx = WALL_KNOTS[i];
+      if (kx > x0 + 0.5 && kx < x1 - 0.5) pts.push(kx);
     }
-    ctx.lineTo(x1, wallYAt(x1) + topOff);
-    for (let x = x1; x >= x0; x -= step) {
+    pts.push(x1);
+    return pts;
+  }
+
+  /** Traces a razor-crisp straight-faceted polygon band following wallYAt(x) between topOff and botOff across [x0, x1]. */
+  function traceWallBand(ctx, x0, x1, step, topOff, botOff) {
+    const xs = wallVertices(x0, x1);
+    ctx.beginPath();
+    for (let i = 0; i < xs.length; i++) {
+      const x = xs[i];
+      const y = wallYAt(x) + topOff;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    for (let i = xs.length - 1; i >= 0; i--) {
+      const x = xs[i];
       ctx.lineTo(x, wallYAt(x) + botOff);
     }
-    ctx.lineTo(x0, wallYAt(x0) + botOff);
     ctx.closePath();
   }
 
@@ -139,9 +203,10 @@
     winConfettiKey: null,
     dotLockKey: null,
     diveKey: null,
+    defDiveKey: null,
     laserKey: null,
-    catcherGx: PLATE.x + 14,
-    catcherGy: PLATE.y + 38,
+    catcherGx: PLATE.x + 6,
+    catcherGy: 0,
     trailEmitT: 0,
     stealDustT: 0
   };
@@ -998,13 +1063,13 @@
     const vx = v.w ? v.x : 0, vy = v.h ? v.y : 0;
     const x = vx + nx * vw;
     const y = vy + ny * vh;
-    const pciX = FX.clamp((x - SZ.cx) / (SZ.w * 0.5), -1.5, 1.5);
-    const pciY = FX.clamp((y - SZ.cy) / (SZ.h * 0.5), -1.5, 1.5);
     const cz = v.camZoom || 1;
     const cx = v.camX !== undefined ? v.camX : (SW * 0.5);
     const cy = v.camY !== undefined ? v.camY : (SH * 0.5);
     const worldX = cx + (x - SW * 0.5) / cz;
     const worldY = cy + (y - SH * 0.5) / cz;
+    const pciX = FX.clamp((worldX - SZ.cx) / (SZ.w * 0.5), -1.5, 1.5);
+    const pciY = FX.clamp((worldY - SZ.cy) / (SZ.h * 0.5), -1.5, 1.5);
     return { x, y, pciX, pciY, worldX, worldY };
   }
 
@@ -1319,9 +1384,20 @@
     ctx.restore();
   }
 
-  /** Paints curved illuminated mid-deck ribbon fascia marquee text following wallYAt(x). */
+  /** Traces a straight-faceted polyline along wallYAt(x) + yOff using exact architectural facet vertices. */
+  function traceWallLine(ctx, x0, x1, yOff) {
+    const xs = wallVertices(x0, x1);
+    ctx.beginPath();
+    for (let i = 0; i < xs.length; i++) {
+      const x = xs[i];
+      const y = wallYAt(x) + yOff;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+  }
+
+  /** Paints faceted illuminated mid-deck ribbon fascia marquee text aligned cleanly to MLB wall facets. */
   function paintCurvedFasciaText(g, textList, yOff, color) {
-    const slots = [-240, -60, 120, 290, 670, 840, 1020, 1200];
+    const slots = [-220, -40, 125, 296, 664, 835, 1000, 1180];
     for (let i = 0; i < slots.length; i++) {
       const cx = slots[i];
       const cy = wallYAt(cx) + yOff;
@@ -1329,88 +1405,74 @@
       g.translate(cx, cy);
       g.rotate(wallAngleAt(cx));
       FX.text(g, textList[i % textList.length], 0, 0.5, {
-        size: 6.4, weight: 900, font: FONT, color: color || PAL.goldBright, fit: 130
+        size: 6.4, weight: 900, font: FONT, color: color || PAL.goldBright, fit: 126
       });
       g.restore();
     }
   }
 
-  /** Paints curved 3D stadium roof canopy overhang with steel rafters, diagonal support pillars & cast upper-deck shadow! */
+  /** Paints straight-faceted MLB structural steel roof canopy overhang, vertical steel support columns & cast shadow. */
   function paintStadiumCanopy(g, x0, x1, accentCol) {
-    // 3D cast overhang shadow falling beneath the roof canopy onto the upper deck (-110..-98)
+    // 3D cast overhang shadow falling beneath the roof canopy onto the upper deck (-110..-96)
     traceWallBand(g, x0, x1, 28, -110, -96);
     g.fillStyle = "rgba(4, 8, 18, 0.48)";
     g.fill();
 
-    // Diagonal 3D steel support pillars anchoring the canopy down to the upper concourse
+    // Vertical structural steel MLB roof columns anchoring canopy to upper deck
     g.save();
-    for (let px = x0 + 36; px <= x1 - 36; px += 104) {
-      if (px > 332 && px < 628) continue;
+    for (let px = x0 + 36; px <= x1 - 36; px += 92) {
+      if (px > 362 && px < 598) continue;
       const wy = wallYAt(px);
-      const lean = px < 480 ? -6 : 6;
       g.strokeStyle = INK;
       g.lineWidth = 5.4;
-      g.beginPath(); g.moveTo(px, wy - 112); g.lineTo(px + lean, wy - 76); g.stroke();
+      g.beginPath(); g.moveTo(px, wy - 114); g.lineTo(px, wy - 76); g.stroke();
       g.strokeStyle = "#223357";
       g.lineWidth = 2.6;
-      g.beginPath(); g.moveTo(px, wy - 112); g.lineTo(px + lean, wy - 76); g.stroke();
-      // Subtle sunlit front highlight edge on pillar
+      g.beginPath(); g.moveTo(px, wy - 114); g.lineTo(px, wy - 76); g.stroke();
       g.strokeStyle = "rgba(255, 251, 235, 0.24)";
       g.lineWidth = 0.9;
-      g.beginPath(); g.moveTo(px - 1, wy - 111); g.lineTo(px + lean - 1, wy - 77); g.stroke();
+      g.beginPath(); g.moveTo(px - 1, wy - 113); g.lineTo(px - 1, wy - 77); g.stroke();
     }
     g.restore();
 
-    // Dark steel cantilevered canopy shell above upper deck (-129..-110)
-    traceWallBand(g, x0, x1, 28, -129, -110);
-    FX.ink(g, FX.fade(g, 0, 24, 0, 120, ["#070d1d", "#15254a"]), 2.2, INK);
-    // Warm sunlit 3D roof lip top bevel (-131..-128)
-    traceWallBand(g, x0, x1, 28, -131.5, -128.5);
-    g.fillStyle = "rgba(255, 248, 220, 0.18)";
+    // Dark steel cantilevered MLB canopy deck (-130..-110)
+    traceWallBand(g, x0, x1, 28, -130, -110);
+    FX.ink(g, FX.fade(g, 0, 36, 0, 130, ["#070d1d", "#15254a"]), 2.2, INK);
+    traceWallBand(g, x0, x1, 28, -132.5, -129.5);
+    g.fillStyle = "rgba(255, 248, 220, 0.20)";
     g.fill();
-    // Steel roof rafters every 52px
-    g.strokeStyle = "rgba(56, 189, 248, 0.18)";
+    // Crisp structural steel rafters along canopy fascia
+    g.strokeStyle = "rgba(56, 189, 248, 0.20)";
     g.lineWidth = 1.4;
-    for (let rx = x0; rx <= x1; rx += 52) {
-      if (rx > 344 && rx < 616) continue;
+    for (let rx = x0; rx <= x1; rx += 46) {
+      if (rx > 364 && rx < 596) continue;
       const wy = wallYAt(rx);
-      g.beginPath(); g.moveTo(rx, wy - 128); g.lineTo(rx, wy - 110); g.stroke();
+      g.beginPath(); g.moveTo(rx, wy - 129); g.lineTo(rx, wy - 110); g.stroke();
     }
-    // Bright metallic/neon underside rim strip along canopy lip
-    traceWallBand(g, x0, x1, 28, -112.5, -109.5);
+    traceWallBand(g, x0, x1, 28, -113, -110);
     g.fillStyle = accentCol || PAL.cyanRim;
-    g.globalAlpha = 0.62;
+    g.globalAlpha = 0.65;
     g.fill();
     g.globalAlpha = 1;
   }
 
-  /** Paints 3D concrete seating tier risers, deep under-deck overhang shadow & subtle distant atmospheric dusk haze! */
+  /** Paints straight-faceted MLB concrete seating risers, mezzanine fascia lip & overhang shadows. */
   function paint3DDeckDepth(g, x0, x1, parkId) {
     g.save();
-    // 1. Subtle 3D stepped concrete tier risers along both upper & lower curved decks
     const riserOffsets = [-102, -93, -84, -62, -53, -44];
     for (let r = 0; r < riserOffsets.length; r++) {
       const off = riserOffsets[r];
-      g.strokeStyle = r < 3 ? "rgba(255, 251, 235, 0.08)" : "rgba(255, 251, 235, 0.11)";
+      g.strokeStyle = r < 3 ? "rgba(255, 251, 235, 0.085)" : "rgba(255, 251, 235, 0.12)";
       g.lineWidth = 1.3;
-      g.beginPath();
-      for (let x = x0; x <= x1; x += 28) {
-        const y = wallYAt(x) + off;
-        if (x === x0) g.moveTo(x, y); else g.lineTo(x, y);
-      }
+      traceWallLine(g, x0, x1, off);
       g.stroke();
-      // Thin dark riser step crease right beneath each concrete tier edge
-      g.strokeStyle = "rgba(4, 8, 18, 0.34)";
+      g.strokeStyle = "rgba(4, 8, 18, 0.36)";
       g.lineWidth = 1.0;
-      g.beginPath();
-      for (let x = x0; x <= x1; x += 28) {
-        const y = wallYAt(x) + off + 1.4;
-        if (x === x0) g.moveTo(x, y); else g.lineTo(x, y);
-      }
+      traceWallLine(g, x0, x1, off + 1.4);
       g.stroke();
     }
 
-    // 2. Deep 3D under-deck overhang shadow falling beneath the mid-deck ribbon fascia onto the lower bowl!
+    // Deep concrete under-deck overhang shadow falling beneath mid-deck mezzanine fascia onto lower deck
     traceWallBand(g, x0, x1, 28, -68, -56);
     g.fillStyle = "rgba(4, 8, 18, 0.56)";
     g.fill();
@@ -1418,12 +1480,316 @@
     g.fillStyle = "rgba(4, 8, 18, 0.24)";
     g.fill();
 
-    // 3. Subtle glowing LED fascia spill light rim above the fascia ribbon
+    // Subtle glowing LED fascia spill light rim above mezzanine fascia ribbon
     traceWallBand(g, x0, x1, 28, -81.5, -78.5);
     g.fillStyle = parkId === "dome" ? "rgba(232, 121, 249, 0.30)"
       : (parkId === "harbor" ? "rgba(56, 189, 248, 0.28)"
       : (parkId === "sandlot" ? "rgba(251, 146, 60, 0.26)" : "rgba(0, 229, 255, 0.26)"));
     g.fill();
+    g.restore();
+  }
+
+  /** Paints the iconic dark matte MLB Batter's Eye structure in dead Center Field (x = 385..575, above wall top y=140). */
+  function paintBattersEye(g, parkId) {
+    const bx0 = 385, bx1 = 575, bw = bx1 - bx0; // 190px wide directly behind dead CF
+    const wallTopY = 174 - 34; // 140
+    const eyeH = 56;           // rises cleanly to y = 84 directly beneath Jumbotron frame
+    const eyeTopY = wallTopY - eyeH;
+
+    g.save();
+    // Main tiered architectural dark matte Batter's Eye enclosure (zero bright seats behind pitcher release!)
+    const bgCols = parkId === "dome"
+      ? ["#0b0720", "#130d32", "#080518"]
+      : (parkId === "harbor"
+        ? ["#061926", "#0b2738", "#05141e"]
+        : (parkId === "sandlot"
+          ? ["#0c2919", "#133b24", "#081e12"]
+          : ["#082315", "#0e3621", "#061b10"]));
+    FX.box(g, bx0, eyeTopY, bw, eyeH + 4, 3);
+    FX.ink(g, FX.fade(g, 0, eyeTopY, 0, wallTopY, bgCols), 2.2, INK);
+
+    // Side concrete retaining wing walls cleanly separating Batter's Eye from LF & RF grandstands
+    g.fillStyle = parkId === "dome" ? "#1e1b4b" : "#1e293b";
+    g.fillRect(bx0 - 6, eyeTopY - 2, 7, eyeH + 6);
+    g.fillRect(bx1 - 1, eyeTopY - 2, 7, eyeH + 6);
+    g.strokeStyle = INK; g.lineWidth = 1.6;
+    g.strokeRect(bx0 - 6, eyeTopY - 2, 7, eyeH + 6);
+    g.strokeRect(bx1 - 1, eyeTopY - 2, 7, eyeH + 6);
+
+    // Upper dark tinted architectural glass / louvered acoustic slat tier
+    g.fillStyle = "rgba(4, 9, 18, 0.42)";
+    g.fillRect(bx0 + 6, eyeTopY + 6, bw - 12, 22);
+    g.strokeStyle = "rgba(255, 255, 255, 0.08)";
+    g.lineWidth = 1.1;
+    for (let sx = bx0 + 18; sx < bx1 - 10; sx += 16) {
+      g.beginPath(); g.moveTo(sx, eyeTopY + 6); g.lineTo(sx, eyeTopY + 28); g.stroke();
+    }
+    // Concrete mid-tier coping rail across Batter's Eye
+    g.fillStyle = parkId === "dome" ? "#312e81" : "#334155";
+    g.fillRect(bx0 + 1, eyeTopY + 28, bw - 2, 4);
+    g.fillStyle = "rgba(255, 251, 235, 0.14)";
+    g.fillRect(bx0 + 1, eyeTopY + 28, bw - 2, 1.2);
+
+    // Lower sculpted dark evergreen hedge / matte foliage terrace (classic Camden/Coors/MLB Batter's Eye!)
+    if (parkId !== "dome") {
+      const hedgeColA = parkId === "harbor" ? "#0a2e2a" : "#0b3820";
+      const hedgeColB = parkId === "harbor" ? "#0f3f38" : "#124c2b";
+      for (let i = 0; i < 15; i++) {
+        const hx = bx0 + 10 + i * 12.2;
+        const hr = 9.5 + (i % 3) * 1.4;
+        FX.disc(g, hx, wallTopY - 9, hr, hr * 0.78);
+        g.fillStyle = i % 2 === 0 ? hedgeColA : hedgeColB;
+        g.fill();
+        g.strokeStyle = "rgba(4, 14, 8, 0.55)";
+        g.lineWidth = 1;
+        g.stroke();
+      }
+      g.fillStyle = "rgba(4, 12, 8, 0.45)";
+      g.fillRect(bx0 + 2, wallTopY - 6, bw - 4, 6);
+    } else {
+      // Modern dark acoustic matte panels + subtle cyber pinstripe trim for Dome Batter's Eye
+      g.strokeStyle = "rgba(0, 229, 255, 0.16)";
+      g.lineWidth = 1;
+      for (let py = eyeTopY + 36; py < wallTopY - 2; py += 6) {
+        g.beginPath(); g.moveTo(bx0 + 6, py); g.lineTo(bx1 - 6, py); g.stroke();
+      }
+    }
+
+    // Crisp architectural top coping cap beneath the Jumbotron deck
+    g.fillStyle = parkId === "dome" ? "#2e1065" : "#475569";
+    g.fillRect(bx0 - 4, eyeTopY - 3, bw + 8, 5);
+    g.strokeStyle = INK; g.lineWidth = 1.5;
+    g.strokeRect(bx0 - 4, eyeTopY - 3, bw + 8, 5);
+    g.restore();
+  }
+
+  /** Paints Camden Yards–inspired deep-red brick Right-Field Warehouse rising behind RF stands in Slug City Park. */
+  function paintCamdenWarehouse(g) {
+    const wx0 = 642, wx1 = 1090, ww = wx1 - wx0;
+    const baseY = 160;
+    const topY = 18;
+    const wh = baseY - topY;
+
+    g.save();
+    // Main historic red-brick warehouse silhouette
+    g.fillStyle = FX.fade(g, 0, topY, 0, baseY, ["#862a20", "#6c2019", "#4e1612"]);
+    g.fillRect(wx0, topY, ww, wh);
+    g.strokeStyle = INK; g.lineWidth = 2.2;
+    g.strokeRect(wx0, topY, ww, wh);
+
+    // Warm sunset brick mortar courses & subtle sunlit west edge
+    g.strokeStyle = "rgba(255, 215, 175, 0.10)";
+    g.lineWidth = 1;
+    for (let by = topY + 8; by < baseY; by += 8) {
+      g.beginPath(); g.moveTo(wx0 + 2, by); g.lineTo(wx1 - 2, by); g.stroke();
+    }
+    g.fillStyle = "rgba(251, 146, 60, 0.22)";
+    g.fillRect(wx0 + 2, topY + 2, 5, wh - 4);
+
+    // Raised stepped brick roof parapet & stone cornice band
+    g.fillStyle = "#3f1410";
+    g.fillRect(wx0 - 4, topY - 8, ww + 8, 9);
+    g.strokeStyle = INK; g.lineWidth = 1.8;
+    g.strokeRect(wx0 - 4, topY - 8, ww + 8, 9);
+    g.fillStyle = "#d6b48c";
+    g.fillRect(wx0 - 2, topY + 1, ww + 4, 3.5);
+
+    // Vertical brick pilaster columns dividing warehouse bays
+    for (let bx = wx0; bx <= wx1; bx += 44) {
+      g.fillStyle = "#5c1a14";
+      g.fillRect(bx - 3, topY + 4, 6, wh - 4);
+      g.strokeStyle = "rgba(8, 13, 26, 0.45)"; g.lineWidth = 1;
+      g.strokeRect(bx - 3, topY + 4, 6, wh - 4);
+    }
+
+    // 4 crisp stories of warm-lit arched MLB warehouse windows!
+    for (let row = 0; row < 4; row++) {
+      const wy = topY + 14 + row * 28;
+      for (let col = 0; col < 10; col++) {
+        const cx = wx0 + 22 + col * 44;
+        const lit = FX.rnd(row * 19.3 + col * 31.7) > 0.28;
+        // Arched brick window frame
+        g.beginPath();
+        g.arc(cx, wy + 5, 7, Math.PI, 0);
+        g.lineTo(cx + 7, wy + 18);
+        g.lineTo(cx - 7, wy + 18);
+        g.closePath();
+        g.fillStyle = lit
+          ? (row % 2 === 0 ? "rgba(254, 240, 138, 0.78)" : "rgba(253, 186, 116, 0.72)")
+          : "#1d1016";
+        g.fill();
+        g.strokeStyle = INK; g.lineWidth = 1.3; g.stroke();
+        // Window mullion crossbars
+        g.strokeStyle = "rgba(42, 18, 14, 0.65)"; g.lineWidth = 1;
+        g.beginPath();
+        g.moveTo(cx, wy); g.lineTo(cx, wy + 18);
+        g.moveTo(cx - 7, wy + 10); g.lineTo(cx + 7, wy + 10);
+        g.stroke();
+        // Stone window sill
+        g.fillStyle = "#c7a987";
+        g.fillRect(cx - 8.5, wy + 18, 17, 2.2);
+      }
+    }
+
+    // Vintage illuminated rooftop warehouse sign ("SLUG CITY WAREHOUSE")
+    chamferBox(g, wx0 + 36, topY - 26, 188, 18, 4);
+    FX.ink(g, "#101c38", 1.8, INK);
+    g.strokeStyle = PAL.goldBright; g.lineWidth = 1.1; g.stroke();
+    FX.text(g, "SLUG CITY WAREHOUSE", wx0 + 130, topY - 16.5, {
+      size: 9.5, weight: 900, font: FONT, color: PAL.goldCream, fit: 172
+    });
+    g.restore();
+  }
+
+  /** Paints Fenway-inspired Tall Left-Field Monster Wall (x = 20..265, +26px taller!) with manual scoreboard slats! */
+  function paintLeftFieldMonster(g, lfDist) {
+    const x0 = 20, x1 = 265;
+    const extraH = 26; // Extra +26px wall height over standard 34px wall -> 60px towering Green Monster!
+    g.save();
+    traceWallBand(g, x0, x1, 20, -(34 + extraH), 0);
+    FX.ink(g, FX.fade(g, 0, 120, 0, 215, ["#1e6b40", "#14532d", "#0c381e"]), 2.4, INK);
+    g.save();
+    traceWallBand(g, x0, x1, 20, -(34 + extraH), 0);
+    g.clip();
+
+    // Vertical corrugated Fenway steel panels
+    g.strokeStyle = "rgba(6, 20, 12, 0.34)";
+    g.lineWidth = 1.3;
+    for (let sx = x0; sx <= x1; sx += 22) {
+      const wy = wallYAt(sx);
+      g.beginPath(); g.moveTo(sx, wy - 60); g.lineTo(sx, wy); g.stroke();
+    }
+    // Lower shaded 2-tone cel strip
+    traceWallBand(g, x0, x1, 20, -14, 0);
+    g.fillStyle = "rgba(4, 12, 8, 0.24)"; g.fill();
+
+    // Authentic Fenway Manual Scoreboard Slats recessed into the Monster (x = 84..234)!
+    const sbCx = 160;
+    const sbCy = wallYAt(sbCx) - 25;
+    const sbAng = wallAngleAt(sbCx);
+    g.save();
+    g.translate(sbCx, sbCy);
+    g.rotate(sbAng);
+    FX.box(g, -68, -17, 136, 34, 2);
+    FX.ink(g, "#0b2416", 1.8, INK);
+    // Scoreboard header row & manual white/amber number slats
+    g.fillStyle = "#163d26";
+    g.fillRect(-65, -14, 130, 7);
+    FX.text(g, "1  2  3  4  5   R  H  E", 0, -10.2, { size: 6.8, weight: 900, font: FONT, color: "#fde047" });
+    // Visiting & Home manual metal number tiles
+    const rowCols = [-56, -42, -28, -14, 0, 20, 36, 52];
+    for (let r = 0; r < 2; r++) {
+      const ry = -3 + r * 11;
+      for (let c = 0; c < rowCols.length; c++) {
+        g.fillStyle = "#08140d";
+        g.fillRect(rowCols[c] - 5, ry, 10, 8.5);
+        g.strokeStyle = "rgba(255,255,255,0.22)"; g.lineWidth = 0.8;
+        g.strokeRect(rowCols[c] - 5, ry, 10, 8.5);
+        const val = c < 5 ? String((r + c) % 3 === 0 ? 1 : 0) : (c === 5 ? String(2 + r) : String(4 + r * 2));
+        FX.text(g, val, rowCols[c], ry + 4.5, { size: 6.6, weight: 900, font: FONT, color: "#f8fafc" });
+      }
+    }
+    // B / S / O light dots on bottom-left corner of manual board
+    for (let d = 0; d < 3; d++) {
+      FX.disc(g, -54 + d * 8, 15, 1.8);
+      g.fillStyle = d === 0 ? "#4ade80" : (d === 1 ? "#fde047" : "#f87171"); g.fill();
+    }
+    g.restore();
+
+    // Classic Monster steel access ladder on left side (x = 58)
+    const ladX = 58, ladBase = wallYAt(ladX);
+    g.strokeStyle = "#cbd5e1"; g.lineWidth = 1.4;
+    g.beginPath();
+    g.moveTo(ladX - 4, ladBase - 54); g.lineTo(ladX - 4, ladBase - 4);
+    g.moveTo(ladX + 4, ladBase - 54); g.lineTo(ladX + 4, ladBase - 4);
+    for (let ly = ladBase - 50; ly <= ladBase - 8; ly += 7) {
+      g.moveTo(ladX - 4, ly); g.lineTo(ladX + 4, ly);
+    }
+    g.stroke();
+
+    // Crisp Fenway white-on-green distance plaque (`312`)
+    const dmx = 42, dmy = wallYAt(dmx) - 42;
+    g.save();
+    g.translate(dmx, dmy);
+    g.rotate(wallAngleAt(dmx));
+    FX.text(g, String(lfDist || 312), 0, 0, { size: 12, weight: 900, font: FONT, color: "#fffbeb", line: INK, width: 2.2 });
+    g.restore();
+
+    // Warm brick corner buttress at right edge of Monster (x = 250..265)
+    g.fillStyle = "#7c2d12";
+    g.fillRect(252, wallYAt(252) - 60, 14, 60);
+    g.restore();
+
+    // Bold yellow Home-Run line capping the top of the Monster!
+    traceWallBand(g, x0, x1, 20, -(36 + extraH), -(31 + extraH));
+    FX.ink(g, FX.fade(g, 0, 115, 0, 165, [PAL.goldBright, PAL.goldMid]), 1.6, INK);
+    // Monster top mesh protective screen above the seats
+    g.strokeStyle = "rgba(255, 251, 235, 0.25)"; g.lineWidth = 1.1;
+    for (let mx = x0 + 6; mx < x1; mx += 18) {
+      const wy = wallYAt(mx);
+      g.beginPath(); g.moveTo(mx, wy - 72); g.lineTo(mx, wy - 60); g.stroke();
+    }
+    traceWallLine(g, x0, x1, -72);
+    g.strokeStyle = "rgba(255, 251, 235, 0.45)"; g.lineWidth = 1.5; g.stroke();
+    g.restore();
+  }
+
+  /** Paints Oracle Park–inspired Right-Field Brick Bay Arcade (x = 640..950) with open arches overlooking the bay! */
+  function paintOracleBrickArcade(g) {
+    const x0 = 640, x1 = 950;
+    const archTopOff = -72, archBotOff = -34;
+    g.save();
+    // Solid warm Oracle terracotta brick arcade wall face
+    traceWallBand(g, x0, x1, 20, archTopOff, archBotOff);
+    FX.ink(g, FX.fade(g, 0, 115, 0, 180, ["#9b3b26", "#7e2d1d", "#5c1f14"]), 2.0, INK);
+
+    // Brick horizontal masonry lines
+    g.save();
+    traceWallBand(g, x0, x1, 20, archTopOff, archBotOff);
+    g.clip();
+    g.strokeStyle = "rgba(255, 224, 188, 0.16)"; g.lineWidth = 1;
+    for (let off = archTopOff + 6; off < archBotOff; off += 6) {
+      traceWallLine(g, x0, x1, off); g.stroke();
+    }
+    g.restore();
+
+    // 7 iconic open semicircular bay-view arches punched along the RF brick arcade!
+    const archCount = 7;
+    const span = (x1 - x0 - 20) / archCount;
+    for (let i = 0; i < archCount; i++) {
+      const cx = x0 + 10 + (i + 0.5) * span;
+      const wy = wallYAt(cx);
+      const ang = wallAngleAt(cx);
+      g.save();
+      g.translate(cx, wy - 48);
+      g.rotate(ang);
+      // Open bay water & sky glimpse through the brick archway
+      g.beginPath();
+      g.arc(0, -3, 12.5, Math.PI, 0);
+      g.lineTo(12.5, 13);
+      g.lineTo(-12.5, 13);
+      g.closePath();
+      g.fillStyle = FX.fade(g, 0, -16, 0, 14, ["#0f4c75", "#093456", "#07253e"]);
+      g.fill();
+      g.strokeStyle = INK; g.lineWidth = 1.6; g.stroke();
+      // Shimmering water highlight inside arch + steel safety railing bars
+      g.fillStyle = "rgba(125, 211, 252, 0.34)";
+      g.fillRect(-9, 3, 18, 1.8);
+      g.fillRect(-6, 7, 12, 1.5);
+      g.strokeStyle = "rgba(226, 232, 240, 0.52)"; g.lineWidth = 1.0;
+      g.beginPath();
+      g.moveTo(-12, 6); g.lineTo(12, 6);
+      for (let rx = -8; rx <= 8; rx += 4) { g.moveTo(rx, 6); g.lineTo(rx, 13); }
+      g.stroke();
+      // Stone keystone accent at top of brick arch
+      g.fillStyle = "#e2ccb0";
+      g.fillRect(-2.5, -17, 5, 4);
+      g.restore();
+    }
+
+    // Crisp stone coping cornice along top of RF Brick Arcade
+    traceWallBand(g, x0, x1, 20, archTopOff - 4, archTopOff + 1);
+    FX.ink(g, "#d8c3a5", 1.6, INK);
     g.restore();
   }
 
@@ -1437,9 +1803,9 @@
     const ox = 320, oy = 150; // 1600 x 900 offscreen layer, 960 x 600 stage centered
     g.translate(ox, oy);
 
-    // ---- A. RETRO-MODERN DUSK SKY, HALFTONE HORIZON, SKYLINE & 2-DECK CURVED BOWL ----
+    // ---- A. RETRO-MODERN MLB SKY, ASYMMETRIC LANDMARKS & STRAIGHT-FACETED MULTI-TIER GRANDSTANDS ----
     if (parkId === "sandlot") {
-      // Warm amber/crimson golden-hour dusk sky with subtle retro sunset bands
+      // Warm amber/crimson golden-hour dusk sky
       g.fillStyle = FX.fade(g, 0, -oy, 0, 240, [
         [0.00, "#1c0d28"],
         [0.32, "#5e2744"],
@@ -1449,32 +1815,30 @@
       ]);
       g.fillRect(-ox, -oy, 1600, 460);
 
-      // Subtle retro horizontal dusk bands
       g.fillStyle = "rgba(255, 224, 150, 0.08)";
       g.fillRect(-ox, 16, 1600, 14);
       g.fillRect(-ox, 44, 1600, 10);
-      g.fillRect(-ox, 68, 1600, 8);
 
       // Radiant setting sun disc + Ben-Day halftone golden halo behind left-center
-      const sunGrad = g.createRadialGradient(270, 96, 14, 270, 96, 420);
+      const sunGrad = g.createRadialGradient(268, 94, 14, 268, 94, 420);
       sunGrad.addColorStop(0, "rgba(255, 242, 190, 0.78)");
       sunGrad.addColorStop(0.24, "rgba(245, 161, 66, 0.44)");
       sunGrad.addColorStop(0.58, "rgba(200, 90, 56, 0.16)");
       sunGrad.addColorStop(1, "rgba(0,0,0,0)");
       g.fillStyle = sunGrad;
       g.fillRect(-ox, -80, 1600, 320);
-      if (FX.halftone) FX.halftone(g, 270, 92, 180, "#fde047", 0.24, 10);
+      if (FX.halftone) FX.halftone(g, 268, 90, 175, "#fde047", 0.24, 10);
       g.fillStyle = "rgba(255, 245, 200, 0.90)";
-      FX.disc(g, 270, 88, 42); g.fill();
+      FX.disc(g, 268, 86, 40); g.fill();
 
-      // Neighborhood rooftops, leafy oaks & vintage water tower hugging the curved bowl rim!
+      // Classic neighborhood brick townhouses, oaks & wooden water tower behind park perimeter
       g.fillStyle = "#240f22";
       for (let i = 0; i < 34; i++) {
         const hx = -ox + i * 48 + FX.rnd(i * 19) * 14;
-        if (hx > 332 && hx < 610) continue;
+        if (hx > 348 && hx < 612) continue;
         const hw = 30 + FX.rnd(i * 31) * 26;
         const hh = 24 + FX.rnd(i * 43) * 28;
-        const baseY = wallYAt(hx + hw * 0.5) - 72;
+        const baseY = wallYAt(hx + hw * 0.5) - 76;
         if (i % 4 === 0) {
           FX.disc(g, hx + hw * 0.5, baseY - hh * 0.72, hw * 0.52, hh * 0.56);
           g.fill();
@@ -1490,7 +1854,7 @@
         }
       }
       // Wooden water tower silhouette above right-center ridge
-      const wtX = 786, wtBase = wallYAt(wtX) - 76;
+      const wtX = 786, wtBase = wallYAt(wtX) - 82;
       g.strokeStyle = "#2c1124"; g.lineWidth = 2.6;
       g.beginPath();
       g.moveTo(wtX - 18, wtBase); g.lineTo(wtX - 10, wtBase - 46);
@@ -1500,7 +1864,18 @@
       FX.box(g, wtX - 20, wtBase - 72, 40, 28, 3); FX.ink(g, "#341428", 1.5, INK);
       FX.poly(g, [wtX - 24, wtBase - 72, wtX, wtBase - 88, wtX + 24, wtBase - 72]); FX.ink(g, "#260f1e", 1.5, INK);
 
-      // Draped string-light cables curving along rustic wooden sandlot poles
+      // Warm golden-hour timber/brick straight-faceted MLB grandstands (LF & RF flanks)
+      for (const [gx0, gx1] of [[-ox, 384], [576, 1280]]) {
+        traceWallBand(g, gx0, gx1, 28, -106, -72);
+        FX.ink(g, FX.fade(g, 0, 50, 0, 150, ["#2e1518", "#482220"]), 2, INK);
+        traceWallBand(g, gx0, gx1, 28, -72, -32);
+        FX.ink(g, FX.fade(g, 0, 86, 0, 220, ["#40201c", "#633024"]), 2, INK);
+        traceWallBand(g, gx0, gx1, 28, -77, -67);
+        FX.ink(g, "#2a1216", 1.6, INK);
+        traceWallBand(g, gx0, gx1, 28, -76, -74.5);
+        g.fillStyle = PAL.flameHot; g.fill();
+      }
+      // Draped golden string-light cables along right-field timber poles
       g.strokeStyle = "rgba(38, 15, 26, 0.78)";
       g.lineWidth = 1.6;
       const poles = [-200, 45, 290, 670, 915, 1160];
@@ -1508,17 +1883,14 @@
         if (poles[i] === 290 && poles[i + 1] === 670) continue;
         const p1 = poles[i], p2 = poles[i + 1];
         const y1 = wallYAt(p1) - 104, y2 = wallYAt(p2) - 104;
-        const my = (y1 + y2) * 0.5 + 22;
-        g.beginPath();
-        g.moveTo(p1, y1);
-        g.quadraticCurveTo((p1 + p2) * 0.5, my, p2, y2);
-        g.stroke();
+        const my = (y1 + y2) * 0.5 + 18;
+        g.beginPath(); g.moveTo(p1, y1); g.quadraticCurveTo((p1 + p2) * 0.5, my, p2, y2); g.stroke();
         for (let b = 1; b <= 9; b++) {
           const u = b / 10;
           const bx = FX.lerp(p1, p2, u);
-          const by = FX.lerp(y1, y2, u) + Math.sin(u * Math.PI) * 11;
+          const by = FX.lerp(y1, y2, u) + Math.sin(u * Math.PI) * 9;
           g.fillStyle = "#fffbeb";
-          FX.disc(g, bx, by, 2.6); g.fill();
+          FX.disc(g, bx, by, 2.5); g.fill();
         }
       }
       for (const px of poles) {
@@ -1526,17 +1898,7 @@
         g.fillStyle = "#4a2518";
         g.fillRect(px - 3, py - 112, 6, 82);
       }
-
-      // 2-tier cozy curved wooden sandlot bleachers + amber marquee fascia!
-      traceWallBand(g, -ox, 1280, 32, -104, -72);
-      FX.ink(g, FX.fade(g, 0, 50, 0, 150, ["#2e1518", "#432020"]), 2, INK);
-      traceWallBand(g, -ox, 1280, 32, -72, -32);
-      FX.ink(g, FX.fade(g, 0, 86, 0, 220, ["#3d1e1c", "#582c25"]), 2, INK);
-      traceWallBand(g, -ox, 1280, 32, -77, -67);
-      FX.ink(g, "#2a1216", 1.5, INK);
-      traceWallBand(g, -ox, 1280, 32, -76, -74.5);
-      g.fillStyle = PAL.flameHot; g.fill();
-      paintCurvedFasciaText(g, ["SUNSET SANDLOT", "SHORT PORCH", "PLAY BALL", "SLUG CITY"], -71.5, "#fde047");
+      paintCurvedFasciaText(g, ["SUNSET SANDLOT", "MONSTER WALL", "PLAY BALL", "SLUG CITY"], -71.5, "#fde047");
 
     } else if (parkId === "harbor") {
       // Deep maritime twilight navy-to-cyan dusk sky
@@ -1549,7 +1911,6 @@
       ]);
       g.fillRect(-ox, -oy, 1600, 450);
 
-      // Moonlit coastal horizon + subtle Ben-Day halftone glow
       const seaGlow = g.createRadialGradient(780, 118, 12, 780, 118, 460);
       seaGlow.addColorStop(0, "rgba(125, 211, 252, 0.36)");
       seaGlow.addColorStop(0.55, "rgba(14, 116, 144, 0.16)");
@@ -1558,11 +1919,10 @@
       g.fillRect(-ox, -60, 1600, 280);
       if (FX.halftone) FX.halftone(g, 760, 108, 170, "#38bdf8", 0.20, 10);
 
-      // Distant coastal headland + harbor shipping cranes on LF!
+      // Distant coastal headland + harbor shipping cranes behind LF
       g.fillStyle = "#081c34";
       FX.poly(g, [-ox, 190, -140, 108, 70, 98, 250, 74, 390, 96, 390, 220, -ox, 220]);
       g.fill();
-      // Harbor container cranes silhouetted on LF horizon
       g.strokeStyle = "#102e52"; g.lineWidth = 2.4;
       for (const cx of [-80, 46, 210]) {
         const cy = wallYAt(cx) - 118;
@@ -1574,64 +1934,47 @@
         g.fillStyle = "#fde047"; FX.disc(g, cx + 34, cy - 26, 2.0); g.fill();
       }
 
-      // Shimmering open Bay Water beyond right-center & right-field curved wall!
+      // Shimmering open Bay Water beyond right-center & right-field!
       g.save();
       g.beginPath();
-      g.moveTo(380, 82);
+      g.moveTo(570, 82);
       g.lineTo(1280, 82);
-      for (let x = 1280; x >= 380; x -= 32) g.lineTo(x, wallYAt(x) - 28);
+      const bayXs = wallVertices(570, 1280);
+      for (let i = bayXs.length - 1; i >= 0; i--) g.lineTo(bayXs[i], wallYAt(bayXs[i]) - 28);
       g.closePath();
-      g.fillStyle = FX.fade(g, 0, 82, 0, 260, ["#0b3c60", "#082f4e", "#07253e"]);
+      g.fillStyle = FX.fade(g, 0, 82, 0, 250, ["#0b3c60", "#082f4e", "#07253e"]);
       g.fill();
       g.clip();
-      for (let w = 0; w < 72; w++) {
-        const wx = 390 + FX.rnd(w * 23.7) * 860;
-        const wy = 92 + FX.rnd(w * 41.3) * 165;
+      for (let w = 0; w < 64; w++) {
+        const wx = 580 + FX.rnd(w * 23.7) * 680;
+        const wy = 90 + FX.rnd(w * 41.3) * 150;
         const wl = 14 + FX.rnd(w * 13.1) * 32;
         g.fillStyle = w % 3 === 0 ? "rgba(125, 211, 252, 0.34)" : "rgba(56, 189, 248, 0.18)";
         g.fillRect(wx, wy, wl, 1.8);
       }
       g.restore();
 
-      // Left-field 2-deck curved harbor stands + roof canopy (x = -ox .. 396)
-      traceWallBand(g, -ox, 396, 28, -112, -74);
+      // Left-field straight-faceted 2-deck harbor stands + steel roof canopy (x = -ox .. 384)
+      traceWallBand(g, -ox, 384, 28, -112, -74);
       FX.ink(g, FX.fade(g, 0, 42, 0, 140, ["#091c34", "#123254"]), 2, INK);
-      traceWallBand(g, -ox, 396, 28, -74, -32);
+      traceWallBand(g, -ox, 384, 28, -74, -32);
       FX.ink(g, FX.fade(g, 0, 80, 0, 220, ["#0d2846", "#184269"]), 2, INK);
-      traceWallBand(g, -ox, 396, 28, -78, -68);
+      traceWallBand(g, -ox, 384, 28, -78, -68);
       FX.ink(g, "#07182c", 1.5, INK);
-      traceWallBand(g, -ox, 396, 28, -76, -74);
+      traceWallBand(g, -ox, 384, 28, -76, -74);
       g.fillStyle = PAL.cyanNeon; g.fill();
-      paintStadiumCanopy(g, -ox, 396, PAL.cyanRim);
+      paintStadiumCanopy(g, -ox, 384, PAL.cyanRim);
       paintCurvedFasciaText(g, ["HARBOR BAY", "SPLASH HIT", "SLUG CITY"], -72, "#7dd3fc");
 
-      // Curved weathered timber Pier Pilings & Promenade deck railing along RF bay edge!
-      g.strokeStyle = "rgba(186, 230, 253, 0.45)";
-      g.lineWidth = 2;
-      g.beginPath();
-      for (let px = 560; px <= 1240; px += 24) {
-        const py = wallYAt(px) - 52;
-        if (px === 560) g.moveTo(px, py); else g.lineTo(px, py);
-      }
-      g.stroke();
-      for (let px = 580; px <= 1220; px += 44) {
-        const py = wallYAt(px) - 58;
-        g.fillStyle = "#3f2e24";
-        g.fillRect(px - 4, py, 8, 28);
-        g.fillStyle = "#5c4333";
-        g.fillRect(px - 5, py - 2, 10, 4);
-      }
-
-      // Sailboat silhouettes bobbing in the harbor bay
-      for (const [bx, sc] of [[656, 0.88], [744, 0.72], [930, 0.86]]) {
-        const by = wallYAt(bx) - 72;
+      // Sailboat silhouettes bobbing in McCovey-style RF Bay + Iconic Red-and-White Striped Lighthouse!
+      for (const [bx, sc] of [[662, 0.88], [752, 0.72], [938, 0.86]]) {
+        const by = wallYAt(bx) - 82;
         FX.poly(g, [bx, by, bx, by - 26 * sc, bx + 14 * sc, by - 4 * sc]); FX.ink(g, "#f1f5f9", 1.1, INK);
         FX.poly(g, [bx - 2, by - 2, bx - 2, by - 20 * sc, bx - 10 * sc, by - 4 * sc]); FX.ink(g, "#cbd5e1", 1.0, INK);
         FX.poly(g, [bx - 12 * sc, by, bx + 15 * sc, by, bx + 10 * sc, by + 5 * sc, bx - 9 * sc, by + 5 * sc]); FX.ink(g, "#0f172a", 1.1, INK);
       }
 
-      // Iconic Red-and-White Striped Lighthouse beyond RF curved wall (x = 840)!
-      const lhx = 840, lhy = wallYAt(lhx) - 58;
+      const lhx = 840, lhy = wallYAt(lhx) - 66;
       g.fillStyle = "#1e293b";
       FX.poly(g, [lhx - 34, lhy + 2, lhx - 24, lhy - 8, lhx + 24, lhy - 8, lhx + 34, lhy + 2]);
       g.fill();
@@ -1644,79 +1987,100 @@
         FX.poly(g, [lhx - w0, lhy - 8 - y0, lhx + w0, lhy - 8 - y0, lhx + w1, lhy - 8 - y1, lhx - w1, lhy - 8 - y1]);
         FX.ink(g, col, 1.4, INK);
       }
-      g.fillStyle = "#080d1a";
-      g.fillRect(lhx - 11, lhy - 99, 22, 4);
-      g.fillStyle = "#fef08a";
-      g.fillRect(lhx - 7, lhy - 111, 14, 12);
+      g.fillStyle = "#080d1a"; g.fillRect(lhx - 11, lhy - 99, 22, 4);
+      g.fillStyle = "#fef08a"; g.fillRect(lhx - 7, lhy - 111, 14, 12);
       FX.poly(g, [lhx - 9, lhy - 111, lhx, lhy - 122, lhx + 9, lhy - 111]);
       FX.ink(g, "#dc2626", 1.4, INK);
 
+      // Oracle Park–inspired Right-Field Brick Bay Arcade with open arches overlooking the water!
+      paintOracleBrickArcade(g);
+
     } else if (parkId === "dome") {
-      // Indoor Cyber-Night Arena Dome (#08061c -> #180c3d -> #5b21b6)
+      // Indoor MLB Retractable-Roof Cyber Dome (Globe Life / Trop inspired angular steel trusses!)
       g.fillStyle = FX.fade(g, 0, -oy, 0, 240, [
         [0.00, "#08051a"],
         [0.36, "#140a34"],
         [0.72, "#21114d"],
-        [1.00, "#581c87"]
+        [1.00, "#4c1d95"]
       ]);
       g.fillRect(-ox, -oy, 1600, 460);
 
-      // Halftone neon horizon glow + glowing cyberpunk skyline spires visible through dome glass!
-      if (FX.halftone) FX.halftone(g, 480, 96, 230, "#e879f9", 0.16, 10);
-      g.fillStyle = "#110828";
-      for (let i = 0; i < 36; i++) {
-        const bx = -ox + i * 46 + FX.rnd(i * 17) * 10;
-        if (bx > 330 && bx < 610) continue;
-        const bw = 20 + FX.rnd(i * 23) * 24;
-        const bh = 32 + FX.rnd(i * 37) * 62;
-        const rimY = wallYAt(bx + bw * 0.5) - 108;
-        g.fillRect(bx, rimY - bh, bw, bh + 22);
-        g.strokeStyle = i % 2 === 0 ? "rgba(0, 229, 255, 0.45)" : "rgba(232, 121, 249, 0.45)";
-        g.lineWidth = 1.2;
-        g.strokeRect(bx + 0.5, rimY - bh + 0.5, bw - 1, bh);
-      }
+      if (FX.halftone) FX.halftone(g, 480, 96, 220, "#e879f9", 0.14, 10);
 
-      // Massive glowing curved dome ceiling steel arches arching across the arena!
+      // Angular geometric retractable-roof steel MLB box trusses spanning cleanly across the upper sky (NO curved ovals!)
       g.save();
-      for (let i = 0; i < 9; i++) {
-        g.strokeStyle = i % 2 === 0 ? "rgba(139, 92, 246, 0.58)" : "rgba(0, 229, 255, 0.38)";
-        g.lineWidth = i === 0 ? 5.2 : 2.6;
+      const trussLevels = [-118, -68, -22, 20];
+      for (let ti = 0; ti < trussLevels.length; ti++) {
+        const ty = trussLevels[ti];
+        const peakY = ty - 28;
+        const beamH = ti === 0 ? 14 : 10;
+        // Main polygonal A-frame steel roof chord (left slope -> flat center span -> right slope)
+        const topPts = [[-ox, ty + 62], [110, ty + 14], [320, peakY], [640, peakY], [850, ty + 14], [1280, ty + 62]];
+        g.strokeStyle = ti % 2 === 0 ? "rgba(0, 229, 255, 0.56)" : "rgba(192, 132, 252, 0.52)";
+        g.lineWidth = ti === 0 ? 4.2 : 2.6;
         g.beginPath();
-        g.ellipse(480, 228, 760, Math.max(80, 354 - i * 26), 0, Math.PI * 1.04, Math.PI * 1.96);
+        for (let k = 0; k < topPts.length; k++) {
+          if (k === 0) g.moveTo(topPts[k][0], topPts[k][1]); else g.lineTo(topPts[k][0], topPts[k][1]);
+        }
         g.stroke();
+        // Lower parallel steel chord + crisp diagonal Pratt truss web struts!
+        g.strokeStyle = "rgba(148, 163, 184, 0.34)";
+        g.lineWidth = 1.6;
+        g.beginPath();
+        for (let k = 0; k < topPts.length; k++) {
+          if (k === 0) g.moveTo(topPts[k][0], topPts[k][1] + beamH); else g.lineTo(topPts[k][0], topPts[k][1] + beamH);
+        }
+        g.stroke();
+        g.strokeStyle = "rgba(56, 189, 248, 0.28)";
+        g.lineWidth = 1.2;
+        for (let k = 0; k < topPts.length - 1; k++) {
+          const [xA, yA] = topPts[k], [xB, yB] = topPts[k + 1];
+          const segs = 5;
+          for (let s = 0; s < segs; s++) {
+            const u0 = s / segs, u1 = (s + 1) / segs;
+            const px0 = FX.lerp(xA, xB, u0), py0 = FX.lerp(yA, yB, u0);
+            const px1 = FX.lerp(xA, xB, u1), py1 = FX.lerp(yA, yB, u1);
+            g.beginPath();
+            g.moveTo(px0, py0); g.lineTo(px1, py1 + beamH);
+            g.moveTo(px1, py1); g.lineTo(px0, py0 + beamH);
+            g.stroke();
+          }
+        }
       }
-      for (let a = -6; a <= 6; a++) {
-        const topX = 480 + a * 68;
-        const botX = 480 + a * 124;
-        g.strokeStyle = "rgba(168, 85, 247, 0.32)";
+      // Crisp straight structural steel vertical/angled dome columns supporting the retractable roof
+      for (let colX = -220; colX <= 1180; colX += 140) {
+        if (colX > 340 && colX < 620) continue;
+        g.strokeStyle = "rgba(148, 163, 184, 0.26)";
         g.lineWidth = 3.2;
-        g.beginPath(); g.moveTo(topX, -148); g.lineTo(botX, wallYAt(botX) - 108); g.stroke();
+        g.beginPath(); g.moveTo(colX, -148); g.lineTo(colX, wallYAt(colX) - 108); g.stroke();
       }
-      // Suspended neon cyan/magenta catwalk ring lights
-      g.strokeStyle = "rgba(0, 229, 255, 0.68)";
-      g.lineWidth = 3.6;
-      g.beginPath(); g.ellipse(480, 6, 430, 56, 0, Math.PI * 1.08, Math.PI * 1.92); g.stroke();
-      g.strokeStyle = "rgba(232, 121, 249, 0.60)";
+      // Linear suspended LED catwalk light bars inside dome ceiling
+      g.strokeStyle = "rgba(0, 229, 255, 0.80)";
+      g.lineWidth = 3.4;
+      g.beginPath(); g.moveTo(140, -18); g.lineTo(820, -18); g.stroke();
+      g.strokeStyle = "rgba(232, 121, 249, 0.72)";
       g.lineWidth = 2.6;
-      g.beginPath(); g.ellipse(480, 40, 560, 74, 0, Math.PI * 1.08, Math.PI * 1.92); g.stroke();
+      g.beginPath(); g.moveTo(40, 14); g.lineTo(920, 14); g.stroke();
       g.restore();
 
-      // Curved cyber 2-deck stadium bowl + glowing magenta/cyan LED ribbon fascia + roof canopy!
-      traceWallBand(g, -ox, 1280, 32, -112, -74);
-      FX.ink(g, FX.fade(g, 0, 42, 0, 145, ["#0f0726", "#1d1046"]), 2.2, INK);
-      traceWallBand(g, -ox, 1280, 32, -74, -32);
-      FX.ink(g, FX.fade(g, 0, 84, 0, 220, ["#160c36", "#27175e"]), 2.2, INK);
-      traceWallBand(g, -ox, 1280, 32, -79, -68);
-      FX.ink(g, "#0b0520", 1.5, INK);
-      traceWallBand(g, -ox, 1280, 32, -79, -76);
-      g.fillStyle = "#e879f9"; g.fill();
-      traceWallBand(g, -ox, 1280, 32, -70, -68);
-      g.fillStyle = PAL.cyanNeon; g.fill();
-      paintStadiumCanopy(g, -ox, 1280, "#e879f9");
+      // Straight-faceted 2-deck cyber MLB stadium grandstands + electric-cyan & magenta LED ribbon fascia!
+      for (const [gx0, gx1] of [[-ox, 384], [576, 1280]]) {
+        traceWallBand(g, gx0, gx1, 28, -112, -74);
+        FX.ink(g, FX.fade(g, 0, 42, 0, 145, ["#0f0726", "#1d1046"]), 2.2, INK);
+        traceWallBand(g, gx0, gx1, 28, -74, -32);
+        FX.ink(g, FX.fade(g, 0, 84, 0, 220, ["#160c36", "#27175e"]), 2.2, INK);
+        traceWallBand(g, gx0, gx1, 28, -79, -68);
+        FX.ink(g, "#0b0520", 1.5, INK);
+        traceWallBand(g, gx0, gx1, 28, -79, -76);
+        g.fillStyle = "#e879f9"; g.fill();
+        traceWallBand(g, gx0, gx1, 28, -70, -68);
+        g.fillStyle = PAL.cyanNeon; g.fill();
+        paintStadiumCanopy(g, gx0, gx1, "#e879f9");
+      }
       paintCurvedFasciaText(g, ["NEON SKYLINE", "HYPER TURF", "BARREL ZONE", "SLUG CITY"], -73, "#00e5ff");
 
     } else {
-      // SLUG CITY PARK (Approved Hybrid Cover Art Dusk Broadcast — #091124 -> #1b2d56 -> #5e2744 -> #c85a38 -> #f5a142)
+      // SLUG CITY PARK (Camden Yards–inspired Dusk Retro-Modern MLB Ballpark!)
       g.fillStyle = FX.fade(g, 0, -oy, 0, 225, [
         [0.00, PAL.navyDark],
         [0.28, PAL.navyMid],
@@ -1727,7 +2091,6 @@
       ]);
       g.fillRect(-ox, -oy, 1600, 440);
 
-      // Subtle retro horizontal sunset bands + radiant Ben-Day halftone dusk glow behind CF!
       g.fillStyle = "rgba(245, 161, 66, 0.08)";
       g.fillRect(-ox, 18, 1600, 14);
       g.fillRect(-ox, 46, 1600, 10);
@@ -1739,28 +2102,24 @@
       g.fillRect(-ox, -60, 1600, 290);
       if (FX.halftone) FX.halftone(g, 480, 118, 250, PAL.duskGold, 0.20, 10);
 
-      // Iconic Art-Deco Slug City skyline rising behind the curved upper deck (golden & cyan lit window grids!)
-      for (let i = 0; i < 42; i++) {
-        const bx = -ox + i * 39 + FX.rnd(i * 13) * 14;
-        const bw = 20 + FX.rnd(i * 29) * 32;
-        const bh = 32 + FX.rnd(i * 47) * 74;
-        if (bx > 330 && bx < 610) continue;
+      // Iconic Dusk Art-Deco Slug City skyline rising behind LF / LCF!
+      for (let i = 0; i < 24; i++) {
+        const bx = -ox + i * 34 + FX.rnd(i * 13) * 12;
+        if (bx > 365) continue;
+        const bw = 20 + FX.rnd(i * 29) * 30;
+        const bh = 36 + FX.rnd(i * 47) * 76;
         const rimY = wallYAt(bx + bw * 0.5) - 114;
-        // Main skyscraper tower + comic dark outline + warm sunset edge rim
         g.fillStyle = i % 3 === 0 ? "#121a36" : "#172142";
         g.fillRect(bx, rimY - bh, bw, bh + 34);
         g.strokeStyle = INK; g.lineWidth = 1.4;
         g.strokeRect(bx, rimY - bh, bw, bh + 20);
-        // Art-Deco stepped crown & spire on taller towers
         if (bh > 68) {
           g.fillStyle = "#121a36";
           g.fillRect(bx + bw * 0.2, rimY - bh - 12, bw * 0.6, 12);
           g.fillRect(bx + bw * 0.46, rimY - bh - 26, 2.6, 14);
         }
-        // Warm dusk rim highlight along tower edge
         g.fillStyle = "rgba(245, 161, 66, 0.24)";
         g.fillRect(bx + 1, rimY - bh + 1, 2.5, bh - 2);
-        // Crisp golden & cyan skyscraper window grid
         for (let wy = rimY - bh + 6; wy < rimY - 6; wy += 8) {
           for (let wx = bx + 5; wx < bx + bw - 6; wx += 6.5) {
             const rv = FX.rnd(wx * 3.1 + wy * 7.7);
@@ -1772,23 +2131,34 @@
         }
       }
 
-      // True 2-deck curved stadium bowl + illuminated gold/cyan ribbon fascia + cantilevered roof canopy!
-      traceWallBand(g, -ox, 1280, 32, -112, -74);
-      FX.ink(g, FX.fade(g, 0, 44, 0, 160, ["#0e1730", "#1a284c"]), 2.2, INK);
-      traceWallBand(g, -ox, 1280, 32, -74, -32);
-      FX.ink(g, FX.fade(g, 0, 86, 0, 220, ["#14203d", "#24365e"]), 2.2, INK);
-      // Mid-deck illuminated neon/gold ribbon fascia board!
-      traceWallBand(g, -ox, 1280, 32, -79, -68);
-      FX.ink(g, "#0b1429", 1.8, INK);
-      traceWallBand(g, -ox, 1280, 32, -79, -77);
-      g.fillStyle = PAL.cyanNeon; g.fill();
-      traceWallBand(g, -ox, 1280, 32, -70, -68);
-      g.fillStyle = PAL.goldBright; g.fill();
-      paintStadiumCanopy(g, -ox, 1280, PAL.goldBright);
-      paintCurvedFasciaText(g, ["SLUG CITY", "BARREL ZONE", "PLAY BALL", "LIGHTNING CLUB"], -73, "#fffbeb");
+      // Iconic Camden Yards–inspired Deep-Red Brick Right-Field Warehouse rising behind RF!
+      paintCamdenWarehouse(g);
+
+      // Straight-faceted 2-deck MLB grandstands + concrete mezzanine fascia + steel roof canopy (LF & RF flanks)
+      for (const [gx0, gx1] of [[-ox, 384], [576, 1280]]) {
+        traceWallBand(g, gx0, gx1, 28, -112, -74);
+        FX.ink(g, FX.fade(g, 0, 44, 0, 160, ["#0e1730", "#1a284c"]), 2.2, INK);
+        traceWallBand(g, gx0, gx1, 28, -74, -32);
+        FX.ink(g, FX.fade(g, 0, 86, 0, 220, ["#14203d", "#24365e"]), 2.2, INK);
+        // Concrete mezzanine fascia band with neon-cyan & metallic-gold LED strips
+        traceWallBand(g, gx0, gx1, 28, -79, -68);
+        FX.ink(g, "#0b1429", 1.8, INK);
+        traceWallBand(g, gx0, gx1, 28, -79, -77);
+        g.fillStyle = PAL.cyanNeon; g.fill();
+        traceWallBand(g, gx0, gx1, 28, -70, -68);
+        g.fillStyle = PAL.goldBright; g.fill();
+        if (gx1 <= 400) {
+          paintStadiumCanopy(g, gx0, gx1, PAL.goldBright);
+        } else {
+          // Lower cantilevered concrete mezzanine deck overhang on RF so the Camden Warehouse towers clearly behind!
+          traceWallBand(g, gx0, gx1, 28, -116, -110);
+          FX.ink(g, "#1e293b", 1.6, INK);
+        }
+      }
+      paintCurvedFasciaText(g, ["SLUG CITY", "BARREL ZONE", "PLAY BALL", "CAMDEN DECK"], -73, "#fffbeb");
     }
 
-    // Subtle warm/park atmospheric dusk haze separating distant skyline from stadium architecture + 3D deck overhang shadows!
+    // Subtle atmospheric dusk haze + straight-faceted concrete deck risers & overhang shadows
     {
       const hazeCol = parkId === "dome" ? "rgba(168, 85, 247, 0.14)"
         : (parkId === "harbor" ? "rgba(56, 189, 248, 0.14)"
@@ -1799,10 +2169,13 @@
       hz.addColorStop(1, "rgba(0,0,0,0)");
       g.fillStyle = hz;
       g.fillRect(-ox, -10, 1600, 135);
-      paint3DDeckDepth(g, -ox, parkId === "harbor" ? 396 : 1280, parkId);
+      paint3DDeckDepth(g, -ox, 384, parkId);
+      if (parkId !== "harbor") {
+        paint3DDeckDepth(g, 576, 1280, parkId);
+      }
     }
 
-    // ---- B. RADIAL AISLE STAIRS & MULTI-TIER CURVED GRAPHIC-NOVEL CROWD ----
+    // ---- B. STRAIGHT VERTICAL MLB SECTION AISLES, YELLOW FOUL-LINE SEATS & MULTI-TIER CROWD ----
     const shirts = parkId === "dome"
       ? ["#e879f9", "#00e5ff", "#fde047", "#fffbeb", "#a855f7", "#38bdf8", "#fb7185"]
       : ["#dc2626", "#1d63dc", "#fde047", "#fffbeb", "#16a34a", "#f97316", "#0284c7", "#f59e0b", "#cbd5e1"];
@@ -1810,41 +2183,39 @@
       ? ["#00e5ff", "#e879f9", "#091124", "#fde047"]
       : ["#0e3b8c", "#8c1320", "#091124", "#d97706", "#166534"];
 
-    // Radial concrete aisle stairs fanning outward from home plate (480, 500)
-    if (parkId !== "sandlot") {
-      const maxAx = parkId === "harbor" ? 372 : 1200;
+    // Crisp vertical MLB concrete section stairways & yellow foul-line seats near LF/RF corners!
+    const standRanges = parkId === "harbor" ? [[-ox, 382]] : [[-ox, 382], [578, 1280]];
+    for (const [sx0, sx1] of standRanges) {
       g.save();
-      traceWallBand(g, -ox, maxAx + 20, 32, -110, -34);
+      traceWallBand(g, sx0, sx1, 28, -110, -34);
       g.clip();
-      for (let ax = -260; ax <= maxAx; ax += 116) {
+      // Classic MLB yellow foul-line corner seats near LF (x < 140) and RF (x > 820)
+      if (parkId !== "dome") {
+        g.fillStyle = "rgba(250, 204, 21, 0.16)";
+        if (sx0 < 140) g.fillRect(sx0, 50, 140 - sx0, 220);
+        if (sx1 > 820) g.fillRect(820, 50, sx1 - 820, 220);
+      }
+      // Straight vertical concrete section aisles with thin safety handrails
+      for (let ax = Math.ceil(sx0 / 96) * 96; ax <= sx1; ax += 96) {
+        if (ax > 362 && ax < 598) continue;
         const wy = wallYAt(ax);
-        const dx = ax - PLATE.x;
-        const dy = wy - PLATE.y;
-        const len = Math.hypot(dx, dy) || 1;
-        const ux = dx / len, uy = dy / len;
-        const px = -uy, py = ux;
-        const xBot = ax - ux * 34, yBot = wy - 34;
-        const xTop = ax + ux * 42, yTop = wy - 112;
-        FX.poly(g, [
-          xBot - px * 5, yBot, xBot + px * 5, yBot,
-          xTop + px * 7, yTop, xTop - px * 7, yTop
-        ]);
-        g.fillStyle = "rgba(226, 232, 240, 0.12)";
-        g.fill();
-        g.strokeStyle = "rgba(8, 13, 26, 0.45)";
-        g.lineWidth = 1;
-        g.stroke();
+        g.fillStyle = "rgba(226, 232, 240, 0.16)";
+        g.fillRect(ax - 4.5, wy - 110, 9, 76);
+        g.strokeStyle = "rgba(8, 13, 26, 0.48)"; g.lineWidth = 1;
+        g.strokeRect(ax - 4.5, wy - 110, 9, 76);
+        g.strokeStyle = "rgba(250, 204, 21, 0.45)"; g.lineWidth = 1.1;
+        g.beginPath(); g.moveTo(ax, wy - 108); g.lineTo(ax, wy - 36); g.stroke();
       }
       g.restore();
     }
 
-    // Upper deck curved comic crowd rows (moody twilight-indigo depth tint!)
-    const upperMaxX = parkId === "harbor" ? 386 : 1280;
+    // Upper deck comic crowd rows (strictly cleared outside dead-CF Batter's Eye x = 374..586!)
+    const upperMaxX = parkId === "harbor" ? 374 : 1280;
     for (let row = 0; row < 3; row++) {
       for (let i = 0; i < 120; i++) {
         const x = -ox + i * 13.4 + (row % 2) * 6.5 + FX.rnd(i * 11 + row) * 3;
         if (x > upperMaxX) continue;
-        if (x > 346 && x < 614) continue;
+        if (x > 372 && x < 588) continue;
         const y = wallYAt(x) - 103 + row * 8.6;
         const shirt = shirts[Math.floor(FX.rnd(i * 23 + row * 17) * shirts.length)];
         const skin = FX.rnd(i + row * 5) > 0.45 ? "#e6bea0" : "#8d5b3c";
@@ -1855,13 +2226,13 @@
     }
     g.globalAlpha = 1;
 
-    // Lower bowl curved comic crowd rows (warm golden floodlight rim-light!)
-    const maxCrowdX = parkId === "harbor" ? 390 : 1280;
+    // Lower bowl comic crowd rows (strictly cleared outside dead-CF Batter's Eye x = 374..586!)
+    const maxCrowdX = parkId === "harbor" ? 374 : 1280;
     for (let row = 0; row < 3; row++) {
       for (let i = 0; i < 128; i++) {
         const x = -ox + i * 12.6 + (row % 2) * 6.2 + FX.rnd(i * 9 + row) * 2.5;
         if (x > maxCrowdX) continue;
-        if (x > 350 && x < 610 && row === 0) continue; // clear behind Jumbotron pillars
+        if (x > 372 && x < 588) continue;
         const y = wallYAt(x) - 64 + row * 8.8;
         const shirt = shirts[Math.floor(FX.rnd(i * 31 + row * 7) * shirts.length)];
         const skin = FX.rnd(i + row * 3) > 0.42 ? "#f1c9a5" : "#8d5b3c";
@@ -1872,18 +2243,18 @@
     }
     g.globalAlpha = 1;
 
-    // Curved metallic safety railing just above the outfield wall top
+    // Iconic Dark Matte MLB Batter's Eye directly behind dead Center Field (x = 385..575)!
+    paintBattersEye(g, parkId);
+
+    // Metallic safety railing above LF & RF outfield wall tops
     g.strokeStyle = "rgba(255, 251, 235, 0.44)";
     g.lineWidth = 1.6;
-    g.beginPath();
-    const railEndX = parkId === "harbor" ? 396 : 1280;
-    for (let x = -ox; x <= railEndX; x += 24) {
-      const y = wallYAt(x) - 38;
-      if (x === -ox) g.moveTo(x, y); else g.lineTo(x, y);
+    for (const [rx0, rx1] of standRanges) {
+      traceWallLine(g, rx0, rx1, -38);
+      g.stroke();
     }
-    g.stroke();
 
-    // ---- C. DRAMATIC ANGLED STEEL LATTICE LIGHT TOWERS (matching cover.jpg!) ----
+    // ---- C. DRAMATIC ANGLED STEEL LATTICE LIGHT TOWERS ----
     if (parkId !== "dome") {
       const towers = [
         { x: -160, tilt: 0.10 },
@@ -1898,7 +2269,6 @@
         g.save();
         g.translate(lx, baseY);
         g.rotate(tw.tilt);
-        // Steel lattice truss uprights with bold comic outline
         g.strokeStyle = INK; g.lineWidth = 6.5;
         g.beginPath();
         g.moveTo(-9, 0); g.lineTo(-4, -h + 26);
@@ -1909,7 +2279,6 @@
         g.moveTo(-9, 0); g.lineTo(-4, -h + 26);
         g.moveTo(9, 0);  g.lineTo(4, -h + 26);
         g.stroke();
-        // Diagonal lattice X-bracing
         g.strokeStyle = parkId === "sandlot" ? "#7c422c" : "#3e5280"; g.lineWidth = 1.5;
         for (let ty = -h + 32; ty < -6; ty += 15) {
           const wAt = FX.lerp(4.5, 8.5, (ty + h) / h);
@@ -1918,7 +2287,6 @@
           g.moveTo(wAt, ty);  g.lineTo(-wAt, ty + 13);
           g.stroke();
         }
-        // Chamfered 3x7 LED floodlight bank housing
         chamferBox(g, -42, -h - 6, 84, 36, 5);
         FX.ink(g, parkId === "sandlot" ? "#3b1d17" : "#121c36", 2.2, INK);
         chamferBox(g, -40, -h - 4, 80, 32, 4);
@@ -1937,14 +2305,12 @@
       }
     }
 
-    // ---- D. RESTYLED RETRO-MODERN CENTER-FIELD JUMBOTRON (chamfered cyan/gold brackets + marquee bulbs!) ----
+    // ---- D. CLASSIC FRAMED MLB CENTER-FIELD JUMBOTRON MOUNTED ATOP THE BATTER'S EYE ----
     const archStroke = parkId === "dome" ? "#e879f9" : (parkId === "harbor" ? PAL.cyanRim : (parkId === "sandlot" ? PAL.flameHot : PAL.goldBright));
     const archFill = parkId === "dome" ? "#1a0e3d" : (parkId === "harbor" ? "#09233c" : (parkId === "sandlot" ? "#341616" : PAL.navyMid));
-    // Steel support pylons
     g.fillStyle = archFill;
-    g.fillRect(398, 96, 16, 34); g.strokeStyle = INK; g.lineWidth = 2; g.strokeRect(398, 96, 16, 34);
-    g.fillRect(546, 96, 16, 34); g.strokeRect(546, 96, 16, 34);
-    // Top marquee arch with warm glowing stadium bulbs
+    g.fillRect(398, 84, 16, 26); g.strokeStyle = INK; g.lineWidth = 2; g.strokeRect(398, 84, 16, 26);
+    g.fillRect(546, 84, 16, 26); g.strokeRect(546, 84, 16, 26);
     FX.poly(g, [366, 14, 404, 0, 556, 0, 594, 14]);
     FX.ink(g, archFill, 2.2, INK);
     FX.poly(g, [370, 14, 406, 2, 554, 2, 590, 14]);
@@ -1957,12 +2323,10 @@
     FX.text(g, String(pk.name || "SLUG CITY PARK").toUpperCase(), 480, 9, {
       size: 8.5, weight: 900, font: FONT, color: PAL.goldCream, line: INK, width: 2, fit: 158
     });
-    // Main chamfered scoreboard chassis with electric-cyan & metallic-gold diamond corner brackets!
     chamferBox(g, 352, 13, 256, 88, 10);
     FX.ink(g, PAL.navyDark, 2.8, INK);
     chamferBox(g, 354, 15, 252, 84, 9);
     g.strokeStyle = archStroke; g.lineWidth = 1.8; g.stroke();
-    // 4 Diamond Corner Brackets (electric-cyan + gold rivets)
     for (const [cx, cy] of [[358, 19], [602, 19], [358, 95], [602, 95]]) {
       FX.poly(g, [cx, cy - 4.5, cx + 4.5, cy, cx, cy + 4.5, cx - 4.5, cy]);
       FX.ink(g, PAL.cyanNeon, 1.2, INK);
@@ -1970,36 +2334,32 @@
     g.fillStyle = "#1d63dc"; g.fillRect(357, 23, 4, 68);
     g.fillStyle = "#d62839"; g.fillRect(599, 23, 4, 68);
 
-    // ---- E. CURVED OUTFIELD WALL (wallYAt(x) - 34 to wallYAt(x)) WITH 2-TONE CEL SHADING & HALFTONE BILLBOARDS ----
+    // ---- E. STRAIGHT-FACETED 5-SEGMENT MLB OUTFIELD WALL (wallYAt(x) - 34 to wallYAt(x)) ----
     g.save();
     traceWallBand(g, -ox, 1280, 20, -34, 0);
     if (parkId === "sandlot") {
-      g.fillStyle = FX.fade(g, 0, 124, 0, 250, ["#a43c1a", "#7c2d12", "#551c0a"]);
+      g.fillStyle = FX.fade(g, 0, 140, 0, 224, ["#a43c1a", "#7c2d12", "#551c0a"]);
     } else if (parkId === "harbor") {
-      g.fillStyle = FX.fade(g, 0, 124, 0, 250, ["#135678", "#0f3d56", "#072538"]);
+      g.fillStyle = FX.fade(g, 0, 140, 0, 224, ["#135678", "#0f3d56", "#072538"]);
     } else if (parkId === "dome") {
-      g.fillStyle = FX.fade(g, 0, 124, 0, 250, ["#2e2178", "#1e1b4b", "#100c2d"]);
+      g.fillStyle = FX.fade(g, 0, 140, 0, 224, ["#2e2178", "#1e1b4b", "#100c2d"]);
     } else {
-      g.fillStyle = FX.fade(g, 0, 124, 0, 250, ["#155d3a", "#10452b", "#0b301d"]);
+      g.fillStyle = FX.fade(g, 0, 140, 0, 224, ["#155d3a", "#10452b", "#0b301d"]);
     }
     g.fill();
     g.clip();
 
-    // 2-tone cel shading horizontal shadow band along lower wall face
+    // 2-tone cel shadow along lower padded outfield wall
     traceWallBand(g, -ox, 1280, 24, -12, 0);
     g.fillStyle = "rgba(8, 13, 26, 0.22)";
     g.fill();
 
-    // Park-specific curved wall texture inside the clipped wall band
+    // Park-specific outfield wall texture & panel joints
     if (parkId === "sandlot") {
       g.strokeStyle = "rgba(255, 224, 188, 0.24)";
       g.lineWidth = 1;
       for (let off = -28; off < 0; off += 6.5) {
-        g.beginPath();
-        for (let x = -ox; x <= 1280; x += 24) {
-          const y = wallYAt(x) + off;
-          if (x === -ox) g.moveTo(x, y); else g.lineTo(x, y);
-        }
+        traceWallLine(g, -ox, 1280, off);
         g.stroke();
       }
       for (let row = 0; row < 5; row++) {
@@ -2039,36 +2399,44 @@
       }
     }
 
-    // Dark Batter's Eye behind CF pitcher for crisp baseball contrast!
-    const eyeFill = parkId === "dome" ? "#0b0720" : (parkId === "harbor" ? "#061d2d" : (parkId === "sandlot" ? "#36140c" : "#082416"));
-    traceWallBand(g, 404, 556, 12, -33, 0);
-    g.fillStyle = eyeFill; g.fill();
-    g.strokeStyle = "rgba(255, 251, 235, 0.18)"; g.lineWidth = 1.3; g.stroke();
+    // Crisp vertical crease lines emphasizing MLB power-alley architectural corners (x = 225, 385, 575, 735)
+    g.strokeStyle = "rgba(255, 251, 235, 0.26)";
+    g.lineWidth = 1.8;
+    for (const cx of [225, 385, 575, 735]) {
+      const wy = wallYAt(cx);
+      g.beginPath(); g.moveTo(cx, wy - 34); g.lineTo(cx, wy); g.stroke();
+    }
 
-    // Tangent-aligned Retro-Modern Halftone Outfield Sponsor Billboards!
+    // Dark matte Batter's Eye lower wall band behind dead CF (x = 385..575)
+    const eyeFill = parkId === "dome" ? "#0b0720" : (parkId === "harbor" ? "#061d2d" : (parkId === "sandlot" ? "#0a2a19" : "#072214"));
+    traceWallBand(g, 385, 575, 12, -34, 0);
+    g.fillStyle = eyeFill; g.fill();
+    g.strokeStyle = "rgba(255, 251, 235, 0.16)"; g.lineWidth = 1.3; g.stroke();
+
+    // Facet-aligned Retro-Modern Halftone Outfield Sponsor Billboards (skipping LF Monster on Sandlot!)
     const adSlotsByPark = {
       sandlot: [
         [-210, "#f97316", "SANDLOT BBQ", INK], [-86, "#fde047", "ROOT BEER", INK],
-        [152, "#dc2626", "SHORT PORCH", "#fffbeb"], [328, "#f59e0b", "BARREL CO.", INK],
-        [632, "#fb923c", "GOLDEN HOUR", INK], [808, "#b91c1c", "BRICKYARD", "#fffbeb"],
+        [324, "#f59e0b", "BARREL CO.", INK],
+        [638, "#fb923c", "GOLDEN HOUR", INK], [812, "#b91c1c", "BRICKYARD", "#fffbeb"],
         [1046, "#fde047", "DIAMOND CLUB", INK], [1170, "#dc2626", "SLUG CITY", "#fffbeb"]
       ],
       harbor: [
         [-210, "#38bdf8", "HARBOR BAY", INK], [-86, "#0284c7", "PIER 42", "#fffbeb"],
-        [152, "#fde047", "LIGHTNING BREW", INK], [328, "#0ea5e9", "BAY BREEZE", "#fffbeb"],
-        [632, "#00e5ff", "SPLASH HIT", INK], [808, "#f97316", "LIGHTHOUSE", "#fffbeb"],
+        [142, "#fde047", "LIGHTNING BREW", INK], [320, "#0ea5e9", "BAY BREEZE", "#fffbeb"],
+        [642, "#00e5ff", "SPLASH HIT", INK], [816, "#f97316", "BAY ARCADE", "#fffbeb"],
         [1046, "#38bdf8", "BARREL CO.", INK], [1170, "#0284c7", "SLUG CITY", "#fffbeb"]
       ],
       dome: [
         [-210, "#e879f9", "CYBER DOME", INK], [-86, "#00e5ff", "HYPER TURF", INK],
-        [152, "#a855f7", "NEON NIGHTS", "#fffbeb"], [328, "#06b6d4", "BARREL CO.", "#fffbeb"],
-        [632, "#f43f5e", "SYNTH SLUG", "#fffbeb"], [808, "#fde047", "LIGHTNING BREW", INK],
+        [142, "#a855f7", "NEON NIGHTS", "#fffbeb"], [320, "#06b6d4", "BARREL CO.", "#fffbeb"],
+        [642, "#f43f5e", "SYNTH SLUG", "#fffbeb"], [816, "#fde047", "LIGHTNING BREW", INK],
         [1046, "#00e5ff", "DIAMOND CLUB", INK], [1170, "#a855f7", "SLUG CITY", "#fffbeb"]
       ],
       slug_city: [
         [-210, "#fde047", "SLUG CITY", INK], [-86, "#dc2626", "BARREL CO.", "#fffbeb"],
-        [152, "#38bdf8", "LIGHTNING BREW", INK], [328, "#1b2d56", "DIAMOND CLUB", "#fde047"],
-        [632, "#00e5ff", "BIG FLY", INK], [808, "#f59e0b", "SLUG CITY", INK],
+        [142, "#38bdf8", "LIGHTNING BREW", INK], [320, "#1b2d56", "DIAMOND CLUB", "#fde047"],
+        [642, "#00e5ff", "BIG FLY", INK], [816, "#f59e0b", "CAMDEN YARD", INK],
         [1046, "#dc2626", "BARREL CO.", "#fffbeb"], [1170, "#38bdf8", "LIGHTNING BREW", INK]
       ]
     };
@@ -2080,24 +2448,24 @@
       g.save();
       g.translate(cx, cy);
       g.rotate(ang);
-      chamferBox(g, -48, -10.5, 96, 21, 3.5);
+      chamferBox(g, -46, -10.5, 92, 21, 3.5);
       FX.ink(g, bg, 1.7, INK);
-      // Subtle halftone corner accent inside billboard
       g.save();
-      chamferBox(g, -47, -9.5, 94, 19, 3);
+      chamferBox(g, -45, -9.5, 90, 19, 3);
       g.clip();
-      if (FX.halftone) FX.halftone(g, 36, 0, 26, fg === INK ? "#fffbeb" : PAL.goldBright, 0.22, 5);
+      if (FX.halftone) FX.halftone(g, 34, 0, 26, fg === INK ? "#fffbeb" : PAL.goldBright, 0.22, 5);
       g.fillStyle = "rgba(255,255,255,0.16)";
-      g.fillRect(-48, -10.5, 96, 7);
+      g.fillRect(-46, -10.5, 92, 7);
       g.restore();
-      FX.text(g, label, 0, 0.8, { size: 10, weight: 900, font: FONT, color: fg, fit: 84 });
+      FX.text(g, label, 0, 0.8, { size: 9.8, weight: 900, font: FONT, color: fg, fit: 80 });
       g.restore();
     }
 
-    // Gold-trimmed chamfered Distance Shields rotated along the wall tangent!
-    const markers = [[58, String(lfDist)], [244, String(lcDist)], [480, String(cfDist)], [716, String(rcDist)], [902, String(rfDist)]];
+    // Gold-trimmed chamfered MLB Distance Plaques aligned cleanly to each wall facet!
+    const markers = [[62, String(lfDist)], [244, String(lcDist)], [480, String(cfDist)], [716, String(rcDist)], [898, String(rfDist)]];
     const markerAccent = pk.accent || PAL.goldBright;
     for (const [mx, label] of markers) {
+      if (parkId === "sandlot" && mx < 260) continue; // Fenway Monster has its own crisp white plaque!
       const my = wallYAt(mx) - 17;
       g.save();
       g.translate(mx, my);
@@ -2111,21 +2479,20 @@
     }
     g.restore();
 
-    // Bold comic-ink outline around curved outfield wall
+    // Bold comic-ink outline around straight-faceted outfield wall
     traceWallBand(g, -ox, 1280, 20, -34, 0);
     g.strokeStyle = INK;
     g.lineWidth = 2.4;
     g.stroke();
 
-    // 3D Extruded Curved Outfield Wall Top Cap Ledge (warm sunlit horizontal wall thickness above vertical face!)
+    // 3D Extruded Faceted Outfield Wall Top Cap Ledge
     traceWallBand(g, -ox, 1280, 20, -40.8, -34.2);
     const capGrad = parkId === "dome"
-      ? FX.fade(g, 0, 118, 0, 210, ["#4c1d95", "#2e1065"])
-      : (parkId === "sandlot" ? FX.fade(g, 0, 118, 0, 210, ["#fed7aa", "#d97706"])
-      : (parkId === "harbor" ? FX.fade(g, 0, 118, 0, 210, ["#bae6fd", "#0284c7"])
-      : FX.fade(g, 0, 118, 0, 210, ["#fef3c7", "#d97706"])));
+      ? FX.fade(g, 0, 132, 0, 190, ["#4c1d95", "#2e1065"])
+      : (parkId === "sandlot" ? FX.fade(g, 0, 132, 0, 190, ["#fed7aa", "#d97706"])
+      : (parkId === "harbor" ? FX.fade(g, 0, 132, 0, 190, ["#bae6fd", "#0284c7"])
+      : FX.fade(g, 0, 132, 0, 190, ["#fef3c7", "#d97706"])));
     FX.ink(g, capGrad, 1.8, INK);
-    // Subtle 3D panel expansion joints across the horizontal wall cap ledge
     g.strokeStyle = "rgba(8, 13, 26, 0.28)";
     g.lineWidth = 1.1;
     for (let sx = -ox; sx <= 1280; sx += 56) {
@@ -2133,59 +2500,66 @@
       g.beginPath(); g.moveTo(sx, wy - 40.5); g.lineTo(sx, wy - 34.4); g.stroke();
     }
 
-    // Metallic Gold / Neon Front Home-Run Padding Rail with bright white specular sheen!
+    // Bold Yellow / Neon Home-Run Top Rail
     traceWallBand(g, -ox, 1280, 20, -35.8, -31.2);
-    FX.ink(g, parkId === "dome" ? "#e879f9" : FX.fade(g, 0, 120, 0, 215, [PAL.goldBright, PAL.goldMid]), 1.7, INK);
+    FX.ink(g, parkId === "dome" ? "#e879f9" : FX.fade(g, 0, 136, 0, 195, [PAL.goldBright, PAL.goldMid]), 1.7, INK);
     g.strokeStyle = "rgba(255, 254, 240, 0.80)";
     g.lineWidth = 1.3;
-    g.beginPath();
-    for (let x = -ox; x <= 1280; x += 24) {
-      const y = wallYAt(x) - 34.8;
-      if (x === -ox) g.moveTo(x, y); else g.lineTo(x, y);
-    }
+    traceWallLine(g, -ox, 1280, -34.8);
     g.stroke();
 
-    // Tall glowing gold foul poles anchored right on the curved LF/RF corners (x=4 & x=956)!
-    const poleCol = parkId === "dome" ? PAL.cyanNeon : PAL.goldBright;
-    for (const [px, dir] of [[4, 1], [956, -1]]) {
-      const baseY = wallYAt(px) - 34;
-      const topY = baseY - 176;
-      g.fillStyle = parkId === "dome" ? "rgba(0, 229, 255, 0.20)" : "rgba(253, 224, 71, 0.22)";
-      g.fillRect(dir > 0 ? px : px - 13, topY + 4, 13, baseY - topY - 4);
-      g.strokeStyle = parkId === "dome" ? "rgba(0, 229, 255, 0.50)" : "rgba(253, 224, 71, 0.52)";
-      g.lineWidth = 1;
-      for (let fy = topY + 12; fy < baseY - 2; fy += 10) {
-        g.beginPath(); g.moveTo(px, fy); g.lineTo(px + dir * 13, fy); g.stroke();
-      }
-      g.fillStyle = poleCol;
-      g.fillRect(px - 3, topY, 6, baseY - topY + 3);
-      g.strokeStyle = INK;
-      g.lineWidth = 1.6;
-      g.strokeRect(px - 3, topY, 6, baseY - topY + 3);
+    // Fenway-inspired Tall Left-Field Green/Brick Monster Wall (extra +26px height on Sunset Sandlot!)
+    if (parkId === "sandlot") {
+      paintLeftFieldMonster(g, lfDist);
     }
 
-    // ---- F. LUSH GRAPHIC-NOVEL OUTFIELD TURF (SUNBURST WEDGES) & STIPPLED CURVED WARNING TRACK ----
+    // Tall Yellow MLB Foul Poles with wire-mesh fair-side screens anchored cleanly at x = 34 & x = 926!
+    const poleCol = parkId === "dome" ? PAL.cyanNeon : PAL.goldBright;
+    for (const [px, dir] of [[34, 1], [926, -1]]) {
+      const baseY = wallYAt(px) - (parkId === "sandlot" && px === 34 ? 60 : 34);
+      const topY = baseY - 178;
+      // Fair-side wire mesh screen panel
+      g.fillStyle = parkId === "dome" ? "rgba(0, 229, 255, 0.22)" : "rgba(253, 224, 71, 0.24)";
+      g.fillRect(dir > 0 ? px : px - 14, topY + 6, 14, baseY - topY - 10);
+      g.strokeStyle = parkId === "dome" ? "rgba(0, 229, 255, 0.56)" : "rgba(253, 224, 71, 0.58)";
+      g.lineWidth = 1;
+      for (let fy = topY + 12; fy < baseY - 4; fy += 9) {
+        g.beginPath(); g.moveTo(px, fy); g.lineTo(px + dir * 14, fy); g.stroke();
+      }
+      for (let fx = 4; fx <= 12; fx += 4) {
+        g.beginPath(); g.moveTo(px + dir * fx, topY + 6); g.lineTo(px + dir * fx, baseY - 4); g.stroke();
+      }
+      // Solid cylindrical MLB foul pole shaft
+      g.fillStyle = poleCol;
+      g.fillRect(px - 3.2, topY, 6.4, baseY - topY + 4);
+      g.strokeStyle = INK;
+      g.lineWidth = 1.6;
+      g.strokeRect(px - 3.2, topY, 6.4, baseY - topY + 4);
+    }
+
+    // ---- F. LUSH MLB CHECKERBOARD + RADIAL OUTFIELD TURF & STIPPLED FACETED WARNING TRACK ----
     g.save();
+    const fieldXs = wallVertices(-ox, 1280);
     g.beginPath();
-    for (let x = -ox; x <= 1280; x += 20) {
+    for (let i = 0; i < fieldXs.length; i++) {
+      const x = fieldXs[i];
       const y = wallYAt(x);
-      if (x === -ox) g.moveTo(x, y); else g.lineTo(x, y);
+      if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
     }
     g.lineTo(1280, SH + oy);
     g.lineTo(-ox, SH + oy);
     g.closePath();
 
-    // Base rich deep-emerald & warm-olive lush turf
     const turfCols = parkId === "dome"
       ? ["#0fa968", "#1fc25a", "#149043"]
       : (parkId === "sandlot" ? ["#3b7b2b", "#579b3b", "#3a7828"]
       : (parkId === "harbor" ? ["#18643c", "#298a54", "#1b693e"]
       : ["#216c30", "#38943f", "#277331"]));
-    g.fillStyle = FX.fade(g, 0, 158, 0, SH + oy, turfCols);
+    g.fillStyle = FX.fade(g, 0, 174, 0, SH + oy, turfCols);
     g.fill();
     g.clip();
 
-    // Radial Sunburst Outfield Grass Mowing Wedges fanning from home plate!
+    // Radial Outfield Mowing Wedges fanning from home plate + crisp horizontal checkerboard mow bands!
     const stripeAlphaA = parkId === "dome" ? "rgba(255,255,255,0.10)" : "rgba(255,248,210,0.075)";
     const stripeAlphaB = parkId === "dome" ? "rgba(0,0,0,0.09)" : "rgba(8,22,16,0.065)";
     const wedgeCount = 26;
@@ -2201,45 +2575,38 @@
       g.closePath();
       g.fill();
     }
-    // Subtle concentric outfield mowing arcs
-    g.strokeStyle = parkId === "dome" ? "rgba(0,229,255,0.055)" : "rgba(255,251,235,0.045)";
-    g.lineWidth = 14;
-    for (let r = 215; r <= 435; r += 44) {
-      g.beginPath();
-      g.ellipse(PLATE.x, PLATE.y, r * 1.48, r * 0.72, 0, Math.PI * 1.04, Math.PI * 1.96);
-      g.stroke();
+    // Crisp MLB horizontal cross-cut checkerboard mow stripes
+    for (let bandY = 176, bi = 0; bandY < SH + oy; bandY += 28, bi++) {
+      g.fillStyle = bi % 2 === 0
+        ? (parkId === "dome" ? "rgba(0,229,255,0.045)" : "rgba(255,251,235,0.048)")
+        : "rgba(6, 20, 12, 0.042)";
+      g.fillRect(-ox, bandY, 1600, 28);
     }
 
-    // Curved Terracotta Warning Track with subtle stippled dirt grain!
+    // Faceted Terracotta Warning Track with stippled dirt grain & wall drop shadow
     const trackCols = parkId === "dome"
       ? ["#312e81", "#3730a3", "#2e1065"]
       : (parkId === "harbor" ? ["#9a7b56", "#b8966c", "#9c7c57"] : ["#955a33", "#b57242", "#9e5f36"]);
     traceWallBand(g, -ox, 1280, 20, 0, 18);
-    g.fillStyle = FX.fade(g, 0, 158, 0, 254, trackCols);
+    g.fillStyle = FX.fade(g, 0, 174, 0, 232, trackCols);
     g.fill();
-    // Stippled dirt texture dots along curved warning track
     g.fillStyle = "rgba(56, 26, 10, 0.24)";
     for (let d = 0; d < 140; d++) {
       const dx = -ox + FX.rnd(d * 31.7) * 1600;
       const dy = wallYAt(dx) + 3 + FX.rnd(d * 53.3) * 13;
       g.fillRect(dx, dy, 2.2, 1.5);
     }
-    // 3D Soft Cast Wall Shadow Band falling forward onto the curved terracotta warning track!
     traceWallBand(g, -ox, 1280, 20, 0, 6.5);
     g.fillStyle = "rgba(6, 10, 22, 0.36)"; g.fill();
     traceWallBand(g, -ox, 1280, 20, 6.5, 13.5);
     g.fillStyle = "rgba(6, 10, 22, 0.16)"; g.fill();
     g.strokeStyle = "rgba(56, 28, 12, 0.44)";
     g.lineWidth = 1.8;
-    g.beginPath();
-    for (let x = -ox; x <= 1280; x += 20) {
-      const y = wallYAt(x) + 18;
-      if (x === -ox) g.moveTo(x, y); else g.lineTo(x, y);
-    }
+    traceWallLine(g, -ox, 1280, 18);
     g.stroke();
     g.restore();
 
-    // ---- G. SCULPTED INFIELD CLAY APRON (RAKE ARCS), MOWED DIAMOND, BASES, MOUND, PLATE & SC STENCIL ----
+    // ---- G. SCULPTED INFIELD CLAY APRON, BASEPATHS, MOWED DIAMOND, BASES, MOUND, PLATE & CHALK FOUL LINES ----
     const dirtCols = parkId === "sandlot"
       ? ["#ba6c39", "#d2824b", "#ac6031"]
       : (parkId === "dome" ? ["#b88456", "#cc9b6c", "#ad7a4e"] : ["#b87a46", "#ce9058", "#b07240"]);
@@ -2252,7 +2619,6 @@
     g.closePath();
     g.fillStyle = FX.fade(g, 0, 272, 0, 548, dirtCols);
     g.fill();
-    // Clipped subtle radial infield rake lines & clay texture!
     g.save();
     g.clip();
     g.strokeStyle = "rgba(255, 232, 195, 0.10)";
@@ -2268,7 +2634,7 @@
     g.stroke();
     g.restore();
 
-    // Crisp perspective-foreshortened mowed infield grass diamond (stripes converge naturally toward home plate!)
+    // Crisp perspective-foreshortened mowed infield grass diamond
     const infieldCols = parkId === "dome"
       ? ["#16a34a", "#22c55e", "#15803d"]
       : (parkId === "harbor" ? ["#247b4c", "#329c62", "#207246"] : ["#34943c", "#46ae4b", "#318a37"]);
@@ -2282,7 +2648,6 @@
     g.fill();
     g.save();
     g.clip();
-    // Perspective-converging grass mowing stripes fanning toward home plate vanishing point
     const vpX = PLATE.x, vpY = PLATE.y + 390;
     for (let i = -8; i <= 8; i++) {
       g.fillStyle = (i & 1) ? stripeAlphaA : stripeAlphaB;
@@ -2294,7 +2659,6 @@
       g.fill();
     }
     g.restore();
-    // Crisp dark edge along infield grass cut
     FX.poly(g, [
       PLATE.x, PLATE.y - 26,
       BASES[0][0] - 36, BASES[0][1] - 1,
@@ -2312,36 +2676,30 @@
       g.fill();
     }
 
-    // Crisp white chalk foul lines running straight through 1B/3B to curved LF/RF foul poles!
-    g.strokeStyle = "rgba(255, 254, 248, 0.92)";
+    // Crisp white chalk foul lines running straight from Home Plate to the MLB Foul Poles at x = 34 & x = 926!
+    g.strokeStyle = "rgba(255, 254, 248, 0.94)";
     g.lineWidth = 2.6;
     g.beginPath();
-    g.moveTo(PLATE.x, PLATE.y); g.lineTo(956, wallYAt(956));
-    g.moveTo(PLATE.x, PLATE.y); g.lineTo(4, wallYAt(4));
+    g.moveTo(PLATE.x, PLATE.y); g.lineTo(926, wallYAt(926));
+    g.moveTo(PLATE.x, PLATE.y); g.lineTo(34, wallYAt(34));
     g.stroke();
 
-    // 3D Extruded White/Slate Base Bags (1B, 2B, 3B) with directional stadium-light ground shadows!
+    // 3D Extruded White/Slate Base Bags (1B, 2B, 3B)
     for (const [bx, by] of BASES) {
-      // Directional stadium-light ground shadow
       FX.shadow(g, bx + 2.2, by + 5.0, 14.5, 5.2, 0.36);
-      // 3D extruded slate-grey vertical side bevel faces
       FX.poly(g, [bx - 12.5, by, bx, by + 5.8, bx + 12.5, by, bx + 12.5, by + 3.0, bx, by + 8.6, bx - 12.5, by + 3.0]);
       FX.ink(g, "#cbd5e1", 1.5, INK);
-      // Shaded right-front bevel face for crisp 3D light direction
       FX.poly(g, [bx, by + 5.8, bx + 12.5, by, bx + 12.5, by + 3.0, bx, by + 8.6]);
       g.fillStyle = "rgba(15, 23, 42, 0.24)"; g.fill();
-      // Crisp beveled white canvas top diamond face
       FX.poly(g, [bx, by - 5.8, bx + 12.5, by, bx, by + 5.8, bx - 12.5, by]);
       FX.ink(g, "#fffef8", 1.7, INK);
       FX.poly(g, [bx, by - 4.4, bx + 9.2, by - 0.5, bx, by + 0.8, bx - 9.2, by - 0.5]);
       g.fillStyle = "rgba(255,255,255,0.75)"; g.fill();
     }
 
-    // Genuinely Sculpted 3D Conical Raised Pitcher's Mound (MOUND = 480, 368)!
-    // 1. Directional outer base drop shadow (lower-right from overhead floodlights)
+    // Sculpted 3D Conical Raised Pitcher's Mound (MOUND = 480, 368) with White Pitching Rubber!
     g.fillStyle = "rgba(28, 14, 6, 0.36)";
     g.beginPath(); g.ellipse(MOUND.x + 5, MOUND.y + 5.5, 48, 16.5, 0.04, 0, FX.TAU); g.fill();
-    // 2. Sculpted 3D conical clay dome with off-center radial highlight crest
     FX.disc(g, MOUND.x, MOUND.y, 43.5, 14.8);
     const moundRad = g.createRadialGradient(MOUND.x - 11, MOUND.y - 6.5, 3, MOUND.x + 3, MOUND.y + 2, 46);
     moundRad.addColorStop(0.00, "#efbe88");
@@ -2351,7 +2709,6 @@
     g.fillStyle = moundRad;
     g.fill();
     g.strokeStyle = "rgba(48, 22, 10, 0.42)"; g.lineWidth = 1.5; g.stroke();
-    // 3. Curved slope shadow crescent along lower-right mound rim + sunlit upper-left crest highlight
     g.save();
     FX.disc(g, MOUND.x, MOUND.y, 42.5, 14.2);
     g.clip();
@@ -2361,12 +2718,10 @@
     g.fillStyle = "rgba(255, 244, 210, 0.22)";
     FX.disc(g, MOUND.x - 9, MOUND.y - 5.2, 22, 5.5); g.fill();
     g.restore();
-    // 4. Dark worn cleats landing trench carved down the front slope toward home plate
     FX.disc(g, MOUND.x, MOUND.y + 7.2, 12.5, 3.4);
     g.fillStyle = "rgba(52, 24, 9, 0.42)"; g.fill();
     FX.disc(g, MOUND.x + 1.5, MOUND.y + 9.2, 6.5, 1.8);
     g.fillStyle = "rgba(42, 18, 6, 0.32)"; g.fill();
-    // 5. Crisp 3D White Pitching Rubber with slate side edge & cast shadow
     FX.shadow(g, MOUND.x + 1, MOUND.y + 2.4, 12.5, 2.6, 0.35);
     g.fillStyle = "#94a3b8";
     g.fillRect(MOUND.x - 10.5, MOUND.y + 0.5, 21, 3.0);
@@ -2374,18 +2729,17 @@
     FX.box(g, MOUND.x - 10.5, MOUND.y - 2.6, 21, 3.8, 0.8);
     FX.ink(g, "#ffffff", 1.3, INK);
 
-    // Home plate dirt circle & batter's / catcher's boxes (PLATE = 480, 500)
+    // Home plate dirt circle, batter's boxes & catcher's box (PLATE = 480, 500)
     FX.disc(g, PLATE.x, PLATE.y + 8, 94, 34);
     g.fillStyle = FX.fade(g, PLATE.x, PLATE.y - 24, PLATE.x, PLATE.y + 42, [dirtCols[1], dirtCols[0]]);
     g.fill();
     g.strokeStyle = "rgba(56, 28, 12, 0.38)"; g.lineWidth = 1.8; g.stroke();
 
-    // Subtle worn dark cleat scuffs inside left & right batter's boxes
     g.fillStyle = "rgba(52, 24, 10, 0.24)";
     FX.disc(g, PLATE.x - 46, PLATE.y + 10, 11, 4.2); g.fill();
     FX.disc(g, PLATE.x + 46, PLATE.y + 10, 11, 4.2); g.fill();
 
-    // Subtle translucent pro-ballpark `SC` Diamond Crest field stencil watermark on the apron behind Home Plate!
+    // Subtle translucent pro-ballpark SC Diamond Crest stencil watermark behind Home Plate
     g.save();
     g.translate(PLATE.x, PLATE.y + 52);
     g.scale(1.65, 0.62);
@@ -2409,7 +2763,7 @@
     g.lineWidth = 1.6;
     g.strokeRect(PLATE.x - 24, PLATE.y + 24, 48, 32);
 
-    // 3D Extruded Home Plate with slate rubber edge & ground shadow
+    // 3D Extruded Home Plate
     FX.shadow(g, PLATE.x + 1.5, PLATE.y + 7.5, 16, 6.2, 0.34);
     FX.poly(g, [
       PLATE.x - 13, PLATE.y + 4,
@@ -2429,42 +2783,33 @@
     ]);
     FX.ink(g, "#ffffff", 2.0, INK);
 
-    // ---- H. CLEAN OPEN 3D FOUL TERRITORY: ON-DECK BATTING CIRCLES & LOW PADDED BASELINE RAILS (NO DUGOUTS!) ----
-    // 1. Foreshortened 3D On-Deck Batting Circles on both left (3B) & right (1B) foul turf
+    // ---- H. CLEAN OPEN FOUL TERRITORY: ON-DECK CIRCLES & LOW PADDED BASELINE RAILS ----
     for (const [oxc, oyc] of [[186, 492], [774, 492]]) {
-      // Subtle clay/turf wear ring
       FX.disc(g, oxc, oyc + 1.5, 41, 15.2);
       g.fillStyle = "rgba(18, 52, 22, 0.24)"; g.fill();
-      // Crisp outer chalk circle
       g.strokeStyle = "rgba(255, 254, 248, 0.78)";
       g.lineWidth = 2.0;
       FX.disc(g, oxc, oyc, 35, 12.8);
       g.stroke();
-      // Dark 3D beveled rubber on-deck batting mat
       FX.disc(g, oxc, oyc + 1.4, 22, 8.2);
       g.fillStyle = "rgba(6, 10, 22, 0.42)"; g.fill();
       FX.disc(g, oxc, oyc, 21.5, 7.8);
       FX.ink(g, "#162038", 1.6, INK);
-      // Inner concentric gold/cyan pro-ballpark target ring
       g.strokeStyle = parkId === "dome" ? "rgba(0, 229, 255, 0.55)" : "rgba(253, 224, 71, 0.52)";
       g.lineWidth = 1.2;
       FX.disc(g, oxc, oyc, 14.5, 5.2);
       g.stroke();
     }
 
-    // 2. Sleek Low 3D Dark-Navy Padded Baseline Fence / Tarp Line along outer foreground edges (opens up the field!)
     for (const side of [-1, 1]) {
       const xOuter = side < 0 ? -310 : 1270;
       const xInner = side < 0 ? 46 : 914;
       const yOuter = 456;
       const yInner = 648;
-      // Soft cast turf shadow inside baseline rail
       FX.poly(g, [xOuter, yOuter + 14, xInner + side * -12, yInner + 6, xInner, yInner + 16, xOuter, yOuter + 24]);
       g.fillStyle = "rgba(4, 8, 18, 0.34)"; g.fill();
-      // Low dark-navy padded cushion wall
       FX.poly(g, [xOuter, yOuter, xInner, yInner - 18, xInner, yInner + 4, xOuter, yOuter + 22]);
       FX.ink(g, FX.fade(g, 0, yOuter, 0, yInner, ["#122142", "#091124"]), 2.0, INK);
-      // Sunlit 3D top padding cap rail + sleek metallic trim stripe
       FX.poly(g, [xOuter, yOuter - 5, xInner, yInner - 23, xInner, yInner - 17, xOuter, yOuter + 1]);
       FX.ink(g, "#1e325c", 1.5, INK);
       g.strokeStyle = parkId === "dome" ? PAL.cyanNeon : PAL.goldBright;
@@ -2631,13 +2976,16 @@
     const cheerAmp = calm ? 0 : (isHype ? 6.8 : 1.2);
     const shirts = [oppColors[0], youColors[0], "#fde047", "#fffbeb", "#16a34a", "#f97316", "#0284c7", "#a855f7"];
     const caps = [youColors[2], oppColors[2], "#091124", "#fde047"];
-    const crowdLimitX = parkId === "harbor" ? 388 : 1260;
+    const crowdLimitX = parkId === "harbor" ? 374 : 1260;
     ctx.save();
     for (let row = 0; row < 2; row++) {
       const yOff = -49 + row * 10;
       for (let i = 0; i < 64; i++) {
         const x = -180 + i * 21.5 + row * 10.5;
         if (x > crowdLimitX) continue;
+        // Never seat bright cheering fans inside dead-CF Batter's Eye (x = 374..586) or behind Fenway Monster!
+        if (x > 372 && x < 588) continue;
+        if (parkId === "sandlot" && x >= 16 && x <= 268) continue;
         const wave = calm ? 0 : Math.sin(t * (isHype ? 11.5 : 2.3) - x * 0.015 + row * 1.4);
         const hop = isHype ? Math.abs(wave) * cheerAmp : Math.max(0, wave) * cheerAmp;
         const fy = wallYAt(x) + yOff - hop;
@@ -2655,14 +3003,14 @@
       }
     }
 
-    // Twinkling Stadium Camera Flash Sparkles across the curved bowl!
+    // Twinkling Stadium Camera Flash Sparkles across the MLB grandstands (strictly clear of Batter's Eye!)
     if (!calm && FX.comicStar) {
       const flashSlots = isHype ? 16 : 6;
       const flashTick = Math.floor(t * (isHype ? 9 : 4));
       for (let f = 0; f < flashSlots; f++) {
         const seed = flashTick * 17.3 + f * 41.9;
-        const fx = -120 + FX.rnd(seed) * (parkId === "harbor" ? 490 : 1200);
-        if (fx > 346 && fx < 614) continue;
+        const fx = -120 + FX.rnd(seed) * (parkId === "harbor" ? 480 : 1200);
+        if (fx > 368 && fx < 592) continue;
         const fy = wallYAt(fx) - 44 - FX.rnd(seed + 7.1) * 62;
         const phase = (t * (isHype ? 9 : 4) + FX.rnd(seed + 3.3)) % 1;
         if (phase < 0.28) {
@@ -3035,13 +3383,51 @@
     const scoop = opt.scoop || 0; // 0..1 glove-down grounder scoop crouch
     const creep = opt.creep || 0; // 0..1 pre-pitch MLB ready creep-step bounce
     const crowHop = throwPose === "cocked" ? 1 : 0;
+    const running = stridePhase !== undefined && stridePhase !== null;
+
+    // Nano Banana transparent human fielder sprite (0=ready, 1=sprint, 2=dive 300x183, 3=throw)
+    const side = isCpuTeam(colors, opt.side) ? "cpu" : "you";
+    const isDive = opt.pose === "dive" || Boolean(opt.diving);
+    const isThrow = opt.pose === "throw" || Boolean(throwPose);
+    const isSprint = opt.pose === "sprint" || running;
+    const isScoop = opt.pose === "scoop" || scoop > 0.25;
+    const frame = isDive ? 2 : (isThrow ? 3 : (isSprint ? 1 : 0));
+    const facing = opt.facing !== undefined ? opt.facing : (sprintDir || 1);
+    const sp = getSprite("fielder_" + side + "_" + frame);
+    if (sp) {
+      ctx.save();
+      ctx.translate(x + (shiftX || 0), y);
+      ctx.scale(sc, sc);
+      if (frame === 2) {
+        // Full-extension horizontal diving catch (300x183 wide horizontal aspect!)
+        drawPlayerShadow(ctx, 0, 5, 34, 7.2, 0.40);
+        if (facing < 0) ctx.scale(-1, 1);
+        const dw = 96;
+        const dh = dw * (sp.naturalHeight / Math.max(1, sp.naturalWidth));
+        FX.glow(ctx, dw * 0.36, -12, 18, "#00e5ff", 0.30);
+        ctx.drawImage(sp, -dw * 0.5, -10 - dh * 0.55, dw, dh);
+      } else {
+        const hop = isSprint
+          ? Math.abs(Math.cos(stridePhase !== null && stridePhase !== undefined ? stridePhase : FX.view.t * 16)) * 3.8
+          : (creep * 3.2 + crowHop * 3.6);
+        const crouchDy = isScoop ? 4.2 : 0;
+        drawPlayerShadow(ctx, 0, 2, frame === 3 ? 17 : 15, 4.6, 0.40);
+        ctx.translate(0, (bob || 0) - hop + crouchDy);
+        if (facing < 0 && (frame === 1 || frame === 3)) ctx.scale(-1, 1);
+        if (frame === 1) ctx.rotate(0.06);
+        else if (isScoop) ctx.rotate(0.05);
+        const targetH = frame === 3 ? 74 : (frame === 1 ? 71 : (isScoop ? 61 : 67));
+        drawSpriteAnchored(ctx, sp, targetH, 0.5, 0.985);
+      }
+      ctx.restore();
+      return;
+    }
 
     ctx.save();
     ctx.translate(x + shiftX, y);
     ctx.scale(sc, sc);
     drawPlayerShadow(ctx, 0, 2, 14, 4.4, 0.36);
 
-    const running = stridePhase !== undefined && stridePhase !== null;
     const legSwing = running ? Math.sin(stridePhase) * 8.2 : 0;
     const hop = running ? Math.abs(Math.cos(stridePhase)) * 3.6 : (creep * 3.2 + crowHop * 3.5);
     const crouchY = scoop * 6.5 + (creep > 0 ? (1 - creep) * 2.2 : 0);
@@ -3183,6 +3569,25 @@
     const app = extra && extra.appearance ? extra.appearance : null;
     const skinCol = app ? getSkinColor(app.skin) : "#e2b591";
 
+    // Nano Banana full-extension horizontal diving catch sprite (300x183)
+    const side = isCpuTeam(colors, extra && extra.side) ? "cpu" : "you";
+    const diveSp = getSprite("fielder_" + side + "_2");
+    if (diveSp) {
+      const facingLeft = (dx || 1) < 0;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(sc, sc);
+      drawPlayerShadow(ctx, 0, 5, 34, 7.2, 0.40);
+      ctx.translate(0, -10 - airZ * 0.55);
+      if (facingLeft) ctx.scale(-1, 1);
+      const dw = 96;
+      const dh = dw * (diveSp.naturalHeight / Math.max(1, diveSp.naturalWidth));
+      FX.glow(ctx, dw * 0.36, -2, 18, "#00e5ff", 0.36);
+      ctx.drawImage(diveSp, -dw * 0.5, -dh * 0.55, dw, dh);
+      ctx.restore();
+      return;
+    }
+
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(sc, sc);
@@ -3237,6 +3642,7 @@
     const youColors = getTeamColors(s, ui);
     const oppColors = getOpponentColors(s, ui);
     const defIsYou = s.half !== "top" && s.mode !== "bp" && s.mode !== "derby";
+    const defSide = defIsYou ? "you" : "cpu";
     const defColors = defIsYou ? youColors : oppColors;
     const roster = getRoster(s, ui);
     const lineup = roster && Array.isArray(roster.lineup) ? roster.lineup : null;
@@ -3244,6 +3650,7 @@
     const hbLive = (s.hitBall && !s.hitBall.landed) ? evalHitBall3D(s.hitBall) : null;
     const isFieldPlay = s.phase === "fieldPlay" && Boolean(s.fieldPlay);
     const fp = isFieldPlay ? s.fieldPlay : null;
+    const dp = (!isFieldPlay && s.defPlay) ? s.defPlay : null;
     const isFieldingSwing = s.phase === "fieldSwing";
     const fieldQ = isFieldingSwing ? FX.clamp((s.fieldT || 0) / (s.fieldDur || 1.5), 0, 1) : 0;
 
@@ -3314,10 +3721,9 @@
           look.diveKey = dKey;
           FX.diveSpray(fx, fy + 2, dvx, dvy);
         }
-        drawDivingFielder(ctx, fx, fy, sc, defColors, dvx, dvy, fp.diveT, fp.diveDur, { appearance: fApp });
+        drawDivingFielder(ctx, fx, fy, sc, defColors, dvx, dvy, fp.diveT, fp.diveDur, { appearance: fApp, side: defSide });
       } else {
         const vx = fp.vx || ((fp.landX || fx) - fx);
-        const vy = fp.vy || ((fp.landY || fy) - fy);
         const moving = fp.stage === "chase" && (
           Math.hypot(fp.vx || 0, fp.vy || 0) > 12 ||
           Math.hypot((fp.landX || fx) - fx, (fp.landY || fy) - fy) > 10
@@ -3327,7 +3733,6 @@
         const reach = fp.stage === "chase" ? FX.clamp(1 - ballDist / 70, 0, 1) : 0.2;
         const isGrounder = fp.contactKind === "grounder" || fp.isGrounder || (fp.bz !== undefined && fp.bz < 12);
         const scoop = (fp.stage === "chase" && isGrounder && ballDist < 48) ? FX.clamp(1 - ballDist / 48, 0, 1) : 0;
-        // Subtle cleat turf dust kicks when sprinting hard
         if (moving && !calm && Math.random() < 0.24) {
           FX.emit({
             x: fx + (Math.random() - 0.5) * 6, y: fy + 2,
@@ -3337,13 +3742,26 @@
         }
         drawFielder(ctx, fx, fy, sc, defColors, reach, 0, bob, moving ? t * 18 : null, throwPose, {
           appearance: fApp,
+          side: defSide,
           dir: vx >= 0 ? 1 : -1,
+          facing: vx >= 0 ? 1 : -1,
           scoop
         });
       }
     }
 
-    // Pick closest fielder
+    // Build lookup map of animated s.defPlay actors (primary, secondary, tertiary) by fielder index
+    const defActorByIdx = Object.create(null);
+    if (dp) {
+      for (const act of [dp.primary, dp.secondary, dp.tertiary]) {
+        if (!act) continue;
+        let idx = typeof act.idx === "number" ? act.idx : -1;
+        if (idx < 0 && act.role) idx = FIELDERS.findIndex(ff => ff.role === act.role);
+        if (idx >= 0 && idx < FIELDERS.length) defActorByIdx[idx] = act;
+      }
+    }
+
+    // Pick closest fielder (used when neither fieldPlay nor defPlay overrides movement)
     let closestIdx = -1, bestDist = 1e9;
     const pitcherIsActive = isFieldPlay && fp.role === "P";
     if (isFieldPlay && fp.role && !pitcherIsActive) {
@@ -3369,6 +3787,55 @@
         continue;
       }
 
+      // Live Animated s.defPlay Actor (primary / secondary / tertiary chasing, diving, scooping & throwing!)
+      const dpAct = defActorByIdx[i];
+      if (dpAct) {
+        const ax = dpAct.x !== undefined ? dpAct.x : f.x;
+        const ay = dpAct.y !== undefined ? dpAct.y : f.y;
+        const sc = FX.clamp(0.58 + ((ay - 175) / 315) * 0.36, 0.58, 0.96);
+        const pose = dpAct.pose || "ready";
+        const facing = dpAct.facing !== undefined ? dpAct.facing : 1;
+
+        if (pose === "dive") {
+          const dk = `defdive_${s.inning}_${s.pitchCount || 0}_${i}_${Math.round(dp.landX || 0)}`;
+          if (look.defDiveKey !== dk && !calm) {
+            look.defDiveKey = dk;
+            if (FX.diveSpray) FX.diveSpray(ax, ay + 2, facing * 90, 0);
+            FX.burst(12, 130, { x: ax, y: ay + 2, color: "#d7b48a", life: 0.38, kind: "smoke", size: 4.8 });
+          } else if (!calm && Math.random() < 0.30) {
+            FX.emit({
+              x: ax - facing * 8 + (Math.random() - 0.5) * 8, y: ay + 3,
+              vx: -facing * (18 + Math.random() * 24), vy: -10 - Math.random() * 14,
+              grow: 12, size: 3.8, alpha: 0.30, life: 0.28, color: "#d2b48c", kind: "smoke"
+            });
+          }
+          drawFielder(ctx, ax, ay, sc, defColors, 1, 0, 0, null, null, {
+            appearance: fApp, side: defSide, pose: "dive", diving: true, facing, dir: facing
+          });
+        } else {
+          if (pose === "sprint" && !calm && Math.random() < 0.22) {
+            FX.emit({
+              x: ax + (Math.random() - 0.5) * 6, y: ay + 2,
+              vx: -facing * (12 + Math.random() * 16), vy: -7 - Math.random() * 10,
+              grow: 8, size: 3.0, alpha: 0.24, life: 0.24, color: "#c9a67a", kind: "smoke"
+            });
+          }
+          drawFielder(ctx, ax, ay, sc, defColors, pose === "scoop" ? 0.85 : 0.2, 0, bob,
+            pose === "sprint" ? t * 18 + i : null,
+            pose === "throw" ? "cocked" : null,
+            {
+              appearance: fApp,
+              side: defSide,
+              pose,
+              facing,
+              dir: facing,
+              scoop: pose === "scoop" ? 0.9 : 0
+            }
+          );
+        }
+        continue;
+      }
+
       // Dramatic MLB reaction: infielders/outfielders dive or lunge in vain as a BARRELED! laser rockets past!
       if (hbLive && s.hitBall && s.hitBall.barreled && !calm) {
         const dxB = hbLive.gx - f.x;
@@ -3376,23 +3843,21 @@
         const distB = Math.hypot(dxB, dyB);
         const isInfielder = i < 4;
         if (isInfielder && distB < 92 && hbLive.u > 0.10 && hbLive.u < 0.65 && hbLive.z < 64) {
-          // Vain diving lunge toward the screaming infield laser!
           const diveFrac = FX.clamp((hbLive.u - 0.10) / 0.38, 0, 1);
-          drawDivingFielder(ctx, f.x + Math.sign(dxB || 1) * diveFrac * 18, f.y + dyB * 0.10, f.s, defColors, dxB || 1, dyB * 0.3, (1 - diveFrac) * 0.42, 0.42, { appearance: fApp });
+          drawDivingFielder(ctx, f.x + Math.sign(dxB || 1) * diveFrac * 18, f.y + dyB * 0.10, f.s, defColors, dxB || 1, dyB * 0.3, (1 - diveFrac) * 0.42, 0.42, { appearance: fApp, side: defSide });
           continue;
         } else if (!isInfielder && distB < 165 && hbLive.u > 0.25) {
-          // Outfielder sprinting helplessly toward the gap / watching moonshot sail overhead
           const sprintDir = dxB >= 0 ? 1 : -1;
           const shift = FX.clamp(dxB * 0.26 * hbLive.u, -36, 36);
           drawFielder(ctx, f.x, f.y, f.s, defColors, FX.clamp(hbLive.u * 1.1, 0, 1), shift, bob, t * 17 + i, null, {
-            appearance: fApp, dir: sprintDir
+            appearance: fApp, side: defSide, dir: sprintDir, facing: sprintDir
           });
           continue;
         }
       }
 
       let reach = 0, shiftX = 0, runPhase = null, dir = 0;
-      if (i === closestIdx) {
+      if (i === closestIdx && !dp) {
         if (isFieldingSwing) {
           reach = FX.clamp(fieldQ * 1.25, 0, 1);
           shiftX = FX.lerp(0, (GLOVE.x - f.x) * 0.55, fieldQ);
@@ -3406,12 +3871,62 @@
         }
       }
       drawFielder(ctx, f.x, f.y, f.s, defColors, reach, shiftX, bob, runPhase, null, {
-        appearance: fApp, dir, creep: runPhase === null ? pitchCreep : 0
+        appearance: fApp, side: defSide, dir, facing: dir || 1, creep: runPhase === null ? pitchCreep : 0
       });
     }
 
     if (pitcherIsActive) {
       drawActiveFielder(fp.fx !== undefined ? fp.fx : MOUND.x, fp.fy !== undefined ? fp.fy : MOUND.y, 0, "P");
+    }
+
+    // Render ALL active throws in s.defPlay.throws (crisp baseball, glowing comic trail, ground shadow & animated base target ring!)
+    if (dp && Array.isArray(dp.throws) && dp.throws.length > 0) {
+      const baseLabels = { first: "1B", second: "2B", third: "3B", home: "HOME" };
+      for (let ti = 0; ti < dp.throws.length; ti++) {
+        const th = dp.throws[ti];
+        if (!th || th.done) continue;
+        const startT = th.startT !== undefined ? th.startT : 0;
+        const dur = Math.max(0.05, th.dur || 0.48);
+        const u = (dp.t - startT) / dur;
+        if (!th.active && (u < 0 || u > 1)) continue;
+        const cu = FX.clamp(u, 0, 1);
+        const bx = th.x !== undefined ? th.x : FX.lerp(th.fromX, th.toX, cu);
+        const by = th.y !== undefined ? th.y : FX.lerp(th.fromY, th.toY, cu);
+        const bz = th.z !== undefined ? th.z : Math.sin(cu * Math.PI) * 34;
+
+        // 1. Animated target ring pulsing at receiving base (1B / 2B / 3B / HOME)
+        const pulse = calm ? 0.85 : (0.72 + 0.28 * Math.sin(t * 16));
+        ctx.save();
+        FX.glow(ctx, th.toX, th.toY, 24, "#00e5ff", 0.34 * pulse);
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = 2.4;
+        FX.disc(ctx, th.toX, th.toY, (16 + (1 - cu) * 8) * pulse, (6.5 + (1 - cu) * 3.2) * pulse);
+        ctx.stroke();
+        ctx.strokeStyle = "#00e5ff";
+        ctx.lineWidth = 1.4;
+        FX.disc(ctx, th.toX, th.toY, 12, 4.8);
+        ctx.stroke();
+        const bLbl = baseLabels[th.toBase] || String(th.toRole || "1B").toUpperCase();
+        FX.text(ctx, bLbl, th.toX, th.toY - 16, { size: 9.5, weight: 900, font: FONT, color: "#fde047", line: INK, width: 2.2 });
+        ctx.restore();
+
+        // 2. Ground shadow beneath thrown baseball (y + z * 0.6 relative to visual ball height)
+        const shadowAlpha = FX.clamp(0.38 - bz * 0.004, 0.16, 0.38);
+        const shadowR = FX.clamp(5.2 - bz * 0.04, 3.0, 5.2);
+        FX.shadow(ctx, bx, by + bz * 0.15, shadowR * 1.25, shadowR * 0.52, shadowAlpha);
+
+        // 3. Glowing comic motion-streak trail + spinning red-seam white baseball!
+        const trailPts = [];
+        const trailSteps = 5;
+        for (let k = trailSteps; k >= 0; k--) {
+          const tu = FX.clamp(cu - k * 0.065, 0, 1);
+          const tx = FX.lerp(th.fromX, th.toX, tu);
+          const ty = FX.lerp(th.fromY, th.toY, tu);
+          const tz = Math.sin(tu * Math.PI) * 34;
+          trailPts.push([tx, ty - tz]);
+        }
+        drawBaseball(ctx, bx, by - bz, 5.4, t * 28, trailPts, "#38bdf8", null);
+      }
     }
   }
 
@@ -3448,6 +3963,24 @@
     const app = opt.appearance || null;
     const skinCol = app ? getSkinColor(app.skin) : "#e2b591";
     const num = opt.num !== undefined && opt.num !== null ? String(opt.num) : "";
+
+    // Nano Banana sprinting / lead-off human baserunner sprite (zero block figures anywhere on the field!)
+    const side = isCpuTeam(colors, opt.side) ? "cpu" : "you";
+    const rSp = getSprite("fielder_" + side + "_" + (running ? 1 : 0));
+    if (rSp) {
+      const sc = FX.clamp(0.62 + ((y - 290) / 220) * 0.34, 0.62, 0.96);
+      const hop = running && !FX.view.calm ? Math.abs(Math.cos(stridePhase)) * 3.6 : 0;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(sc, sc);
+      drawPlayerShadow(ctx, 0, 2, 16, 4.6, 0.40);
+      ctx.translate(0, -hop);
+      if (dir < 0) ctx.scale(-1, 1);
+      if (running) ctx.rotate(0.08);
+      drawSpriteAnchored(ctx, rSp, running ? 70 : 64, 0.5, 0.985);
+      ctx.restore();
+      return;
+    }
 
     ctx.save();
     ctx.translate(x, y);
@@ -3639,20 +4172,65 @@
 
   function drawPitcher(ctx, frac, wf, colors, active, opts) {
     const x = MOUND.x, y = MOUND.y;
-    const windup = wf || 0.26;
+    const windup = wf || 0.40;
     const appearance = opts ? getAppearance(opts.appearance || opts) : getAppearance({ id: 0, skin: 1, hairStyle: "fade", eyewear: "none", facialHair: "goatee", jewelry: "gold_chain" });
     const skinCol = appearance ? getSkinColor(appearance.skin) : "#e2b591";
     const num = opts && opts.num !== undefined ? opts.num : null;
     const calm = FX.view.calm;
+
+    // Nano Banana transparent human pitcher sprite (0=set, 1=leg kick, 2=release whip, 3=follow-through)
+    const side = isCpuTeam(colors, opts && opts.side) ? "cpu" : "you";
+    let pFrame = 0;
+    if (active && frac >= 0.04) {
+      if (frac < windup * 0.85) pFrame = 1;
+      else if (frac < windup + 0.18) pFrame = 2;
+      else pFrame = 3;
+    }
+    const pSp = getSprite("pitcher_" + side + "_" + pFrame);
+    if (pSp) {
+      const t = FX.view.t || 0;
+      const breathe = calm ? 0 : Math.sin(t * 2.8) * 0.8;
+      const strideDy = pFrame === 0 ? 0 : (pFrame === 1 ? 1.5 : (pFrame === 2 ? 6.5 : 9.0));
+      const pHeight = pFrame === 3 ? 80 : (pFrame === 2 ? 92 : (pFrame === 1 ? 90 : 88));
+      const ax = pFrame === 1 ? 0.54 : (pFrame === 2 ? 0.55 : 0.50);
+
+      // Subtle mound dirt kick-up & whip flash during arm whip release!
+      if (pFrame === 2 && !calm && frac >= windup * 0.85 && frac < windup + 0.05 && Math.random() < 0.32) {
+        FX.emit({
+          x: x - 8 + (Math.random() - 0.5) * 6, y: y + 7,
+          vx: -18 - Math.random() * 20, vy: -14 - Math.random() * 16,
+          grow: 10, size: 3.4, alpha: 0.28, life: 0.28, color: "#c98b54", kind: "smoke"
+        });
+      }
+
+      ctx.save();
+      ctx.translate(x, y + 8 + strideDy);
+      drawPlayerShadow(ctx, 0, 1, pFrame === 3 ? 22 : 17, 5.2, 0.42);
+      if (pFrame === 2 && !calm) {
+        // Comic release whip speed lines + subtle golden release burst
+        ctx.save();
+        ctx.strokeStyle = "rgba(255, 251, 235, 0.72)";
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.arc(-14, -74, 18, -2.5, -0.7);
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(0, 229, 255, 0.52)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(-14, -74, 22, -2.3, -0.9);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.translate(0, pFrame === 0 ? breathe * 0.5 : (pFrame === 1 ? -1.5 : 0));
+      drawSpriteAnchored(ctx, pSp, pHeight, ax, 0.985);
+      ctx.restore();
+      return;
+    }
+
     ctx.save();
     ctx.translate(x, y);
 
-    // True 5-stage MLB The Show Windup & Delivery Kinematics:
-    // 1. Poised Set & Glove Tap (0..0.22w)
-    // 2. High Athletic Knee-Lift Leg Kick & Torso Coil (0.22w..0.58w)
-    // 3. Explosive Downhill Stride & Late High-3/4 Arm Lag (0.58w..0.88w)
-    // 4. High-3/4 Arm Whip Release + Comic Speed-Lines & Mound Dirt Kick-Up (0.88w..w+0.06)
-    // 5. Balanced Square Fielding Follow-Through (> w+0.06)
+    // True 5-stage MLB The Show Windup & Delivery Kinematics (vector fallback):
     let legLift = 0, stride = 0, torsoLean = 0, gloveTap = 0;
     let upperArmAng = 1.05, forearmAng = 2.05; // 2-segment throwing arm!
     let gloveTuck = 0, followKick = 0, releaseFlash = 0, releaseWhip = 0;
@@ -3847,19 +4425,91 @@
     const calm = FX.view.calm;
     const settleFrac = opts.settleFrac !== undefined ? FX.clamp(opts.settleFrac, 0, 1) : 1;
 
-    // Stance modifiers (crouched, open, closed, balanced)
+    // Smooth box step-in & cleat dirt tap when entering the box (settleFrac 0 -> 1)
+    const stepX = (1 - settleFrac) * -18;
+    const stepBob = settleFrac < 1 && !calm ? Math.abs(Math.sin(settleFrac * Math.PI * 2.5)) * 4.0 : 0;
+    const stepTap = settleFrac < 1 && !calm ? Math.max(0, Math.sin(settleFrac * Math.PI * 2)) * 5.2 * (1 - settleFrac) : 0;
+    const pimpStep = (batFlip && !calm) ? (Math.sin(t * 2.4) * 2.5 + 6) : 0;
+
+    // Nano Banana transparent human batter sprite (0=stance, 1=load coil, 2=forward mid-swing, 3=high follow-through)
+    const side = isCpuTeam(colors, opts.side) ? "cpu" : "you";
+    const isSwingingSp = swing >= 0;
+    const swSp = isSwingingSp ? FX.clamp(swing, 0, 1) : 0;
+    const loadFrac = FX.clamp(load || 0, 0, 1);
+    let bFrame = 0;
+    if (batFlip || (isSwingingSp && swSp >= 0.48)) bFrame = 3;
+    else if (isSwingingSp && swSp < 0.48) bFrame = 2;
+    else if (loadFrac > 0.35) bFrame = 1;
+    const bSp = getSprite("batter_" + side + "_" + bFrame);
+    if (bSp && !opts.useVector) {
+      const baseH = opts.spriteH || (bFrame === 2 ? 134 : (bFrame === 1 || bFrame === 3 ? 132 : 129));
+      const ax = bFrame === 2 ? 0.34 : (bFrame === 3 ? 0.57 : (bFrame === 1 ? 0.48 : 0.50));
+      const breatheSp = calm ? 0 : Math.sin(t * 3.1) * 1.1;
+      const microWaggle = (!isSwingingSp && bFrame === 0 && !calm) ? Math.sin(t * 4.4) * 0.024 : 0;
+      const swingLungeX = bFrame === 2 ? (6.5 * Math.min(1, swSp / 0.28)) : 0;
+
+      ctx.save();
+      ctx.translate(x, y + 6);
+      if (flip) ctx.scale(-1, 1);
+      ctx.translate(stepX + pimpStep + swingLungeX, -stepBob * 0.35);
+
+      // Crisp grounded 3D contact shadow ellipse under cleats
+      drawPlayerShadow(ctx, bFrame === 2 ? 8 : 2, 1, bFrame === 2 ? 36 : 29, 7.6, 0.44);
+
+      // Dynamic glowing gold/cyan comic bat-swing speed swoosh arc & barrel spark sweeping FORWARD across plate!
+      if (bFrame === 2 && !calm) {
+        const isPower = swingMode === "power";
+        const swooshAlpha = Math.sin(FX.clamp(swSp / 0.48, 0, 1) * Math.PI);
+        const arcOuter = isPower ? "rgba(249, 115, 22, 0.78)" : "rgba(0, 229, 255, 0.62)";
+        const arcCore = isPower ? "rgba(254, 240, 138, 0.96)" : "rgba(224, 247, 250, 0.95)";
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = 0.35 + 0.65 * swooshAlpha;
+        ctx.translate(22, -74);
+        ctx.strokeStyle = arcOuter;
+        ctx.lineWidth = isPower ? 18 : 13;
+        ctx.beginPath();
+        ctx.arc(0, 0, 56, -0.58, 0.72);
+        ctx.stroke();
+        ctx.strokeStyle = arcCore;
+        ctx.lineWidth = isPower ? 6.5 : 4.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 58, -0.44, 0.48);
+        ctx.stroke();
+        if (isPower && FX.lightningArc && swSp > 0.08 && swSp < 0.38) {
+          FX.lightningArc(ctx, 42, -26, 58, 12, "#00e5ff", 2.0, 4);
+        }
+        if (FX.comicStar && swSp > 0.08 && swSp < 0.40) {
+          FX.comicStar(ctx, 64, 4, (isPower ? 13 : 9.5) * (0.65 + 0.35 * swooshAlpha), isPower ? "#fde047" : "#e0f7fa");
+        }
+        ctx.restore();
+      }
+
+      // Subtle breathing, bunt lean, or bat micro-waggle around cleats
+      ctx.save();
+      if (swingMode === "bunt" && bFrame <= 1) {
+        ctx.rotate(0.09);
+        ctx.scale(1.0, 0.94);
+      } else if (bFrame === 0) {
+        ctx.rotate(microWaggle);
+        ctx.scale(1.0, 1 + breatheSp * 0.004);
+      } else if (bFrame === 1) {
+        ctx.rotate(-0.025 * loadFrac);
+      } else if (bFrame === 3) {
+        ctx.translate(0, -1.5);
+      }
+      drawSpriteAnchored(ctx, bSp, baseH, ax, 0.985);
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
+
+    // Stance modifiers (vector fallback)
     const crouchY = stance === "crouched" ? 6.5 : 0;
     const stanceLegSpread = stance === "crouched" ? 3.5 : (stance === "open" ? 2.5 : (stance === "closed" ? -2.5 : 0));
     const stanceTorsoRot = stance === "crouched" ? 0.11 : (stance === "open" ? -0.09 : (stance === "closed" ? 0.12 : 0));
     const stanceBatAngOff = stance === "open" ? -0.14 : (stance === "closed" ? 0.12 : (stance === "crouched" ? -0.06 : 0));
     const stanceHandOffY = stance === "crouched" ? 3.5 : (stance === "open" ? -2.5 : 0);
-
-    // Smooth box step-in & cleat dirt tap when entering the box (settleFrac 0 -> 1)
-    const stepX = (1 - settleFrac) * -18;
-    const stepBob = settleFrac < 1 && !calm ? Math.abs(Math.sin(settleFrac * Math.PI * 2.5)) * 4.0 : 0;
-    const stepTap = settleFrac < 1 && !calm ? Math.max(0, Math.sin(settleFrac * Math.PI * 2)) * 5.2 * (1 - settleFrac) : 0;
-    // Confident walk-and-watch pimp step on barreled HR bat flip!
-    const pimpStep = (batFlip && !calm) ? (Math.sin(t * 2.4) * 2.5 + 6) : 0;
 
     ctx.save();
     ctx.translate(x, y);
@@ -4140,10 +4790,55 @@
   }
 
   function drawCatcherAndUmpire(ctx, s, targetScreenX, targetScreenY, hasPitch) {
+    const isStrikeout = s.msgT > 0 && /STRIKEOUT|STRIKE THREE/i.test(s.msg || "");
+    const umpSp = getSprite("umpire");
+    const catSp = getSprite("catcher");
+
+    if (umpSp || catSp) {
+      // Smoothly shift catcher laterally toward incoming pitch target + subtle glove-pop framing bounce!
+      const desiredCx = PLATE.x + 12 + (hasPitch ? FX.clamp((targetScreenX - PLATE.x) * 0.20, -16, 16) : 0);
+      const desiredCyOff = hasPitch ? FX.clamp((targetScreenY - SZ.cy) * 0.07, -4, 4) : 0;
+      const k = FX.ease(14);
+      look.catcherGx = FX.lerp(look.catcherGx, desiredCx, k);
+      look.catcherGy = FX.lerp(look.catcherGy, desiredCyOff, k);
+
+      const catchPop = (!FX.view.calm && s.phase === "result" && (s.msgT || 0) > 0.75)
+        ? Math.sin(FX.clamp((1.2 - (s.msgT || 0)) / 0.45, 0, 1) * Math.PI) * -4.0
+        : 0;
+
+      // 1. Crouched Catcher framing pitches right behind home plate (further from camera than umpire)
+      if (catSp) {
+        const cx = look.catcherGx;
+        const cy = PLATE.y + 58 + look.catcherGy + catchPop;
+        ctx.save();
+        drawPlayerShadow(ctx, cx, PLATE.y + 61, 30, 7.5, 0.38);
+        if (hasPitch) ctx.globalAlpha = 0.90;
+        ctx.translate(cx, cy);
+        drawSpriteAnchored(ctx, catSp, 96, 0.5, 0.985);
+        ctx.restore();
+      }
+
+      // 2. Home-plate Umpire crouched in the outside slot behind catcher (closer to camera, zero overlap with mitt!)
+      if (umpSp) {
+        const ux = PLATE.x + 58, uy = PLATE.y + 84;
+        ctx.save();
+        drawPlayerShadow(ctx, ux, uy + 2, 24, 6.2, 0.28);
+        ctx.globalAlpha = 0.86;
+        ctx.translate(ux, uy + (isStrikeout && !FX.view.calm ? -4 : 0));
+        if (isStrikeout && !FX.view.calm) {
+          ctx.rotate(0.06);
+          FX.glow(ctx, 18, -72, 24, "#ff5252", 0.35);
+        }
+        drawSpriteAnchored(ctx, umpSp, 102, 0.5, 0.985);
+        ctx.restore();
+      }
+      return;
+    }
+
     const cx = PLATE.x + 4, cy = PLATE.y + 62;
     const shX = cx + 14, shY = cy - 10;
 
-    // Smoothly track incoming pitch target within a natural human reach radius around catcher's chest
+    // Smoothly track incoming pitch target within a natural human reach radius around catcher's chest (vector fallback)
     let desiredGx = PLATE.x + 22;
     let desiredGy = cy - 16;
     if (hasPitch) {
@@ -4158,8 +4853,6 @@
     const k = FX.ease(14);
     look.catcherGx = FX.lerp(look.catcherGx, desiredGx, k);
     look.catcherGy = FX.lerp(look.catcherGy, desiredGy, k);
-
-    const isStrikeout = s.msgT > 0 && /STRIKEOUT|STRIKE THREE/i.test(s.msg || "");
 
     // Masked Umpire behind catcher (comic cel-shaded dark navy uniform + directional shadow)
     ctx.save();
@@ -4986,6 +5679,7 @@
   // =========================================================================
 
   function drawBattedBall(ctx, s, t) {
+    if (s.defPlay && s.defPlay.kind !== "hr_watch" && s.defPlay.t >= s.defPlay.catchT) return;
     const hb = s.hitBall;
     if (hb) {
       const cur = evalHitBall3D(hb);
@@ -6053,6 +6747,61 @@
   }
 
   /** Statcast Result Callout Banner & Live MLB Telemetry Pill (NEVER shows BARRELED after a fielding attempt!). */
+  /** Compact retro-modern broadcast pill announcing defensive out plays (e.g. 6-3 GROUNDOUT, 6-4-3 DOUBLE PLAY!, DIVING CATCH!). */
+  function drawDefPlayPill(ctx, s, t) {
+    const dp = s.defPlay;
+    if (!dp) return;
+    const outKinds = { groundout: true, double_play: true, diving_out: true, flyout: true, sac_fly: true };
+    if (!outKinds[dp.kind]) return;
+    // Show cleanly as soon as the fielder makes the play / catch
+    const showAt = Math.max(0.25, (dp.catchT || 0.65) - 0.05);
+    if ((dp.t || 0) < showAt) return;
+
+    const code = dp.playCode ? String(dp.playCode).toUpperCase() : "";
+    let label = "";
+    let accent = "#38bdf8";
+    if (dp.kind === "double_play") {
+      label = `${code || "6-4-3"} DOUBLE PLAY!`;
+      accent = "#00e5ff";
+    } else if (dp.kind === "diving_out") {
+      const role = dp.primary && dp.primary.role ? dp.primary.role : "";
+      label = role ? `DIVING CATCH! (${role})` : "DIVING CATCH!";
+      accent = "#fde047";
+    } else if (dp.kind === "groundout") {
+      label = `${code || "6-3"} GROUNDOUT`;
+      accent = "#38bdf8";
+    } else if (dp.kind === "sac_fly") {
+      label = `${code || "SF"} SAC FLY`;
+      accent = "#fb923c";
+    } else {
+      const role = dp.primary && dp.primary.role ? dp.primary.role : "";
+      label = role ? `FLYOUT TO ${role}` : `${code || "F8"} FLYOUT`;
+      accent = "#93c5fd";
+    }
+
+    const introU = FX.clamp(((dp.t || 0) - showAt) / 0.18, 0, 1);
+    const slideX = FX.view.calm ? 0 : (1 - (1 - introU) * (1 - introU)) * 0 - (1 - introU) * 34;
+    const px = 18 + slideX;
+    const py = 524;
+    const pw = 216;
+    const ph = 34;
+
+    ctx.save();
+    ctx.globalAlpha = FX.clamp(introU * 1.4, 0, 1);
+    chamferBox(ctx, px, py, pw, ph, 7);
+    FX.ink(ctx, "rgba(8, 14, 30, 0.92)", 2.0, accent);
+    // Glowing left accent bar
+    ctx.fillStyle = accent;
+    ctx.fillRect(px + 4, py + 5, 4, ph - 10);
+    // Small baseball diamond indicator
+    FX.poly(ctx, [px + 20, py + 11, px + 26, py + 17, px + 20, py + 23, px + 14, py + 17]);
+    FX.ink(ctx, accent, 1.1, INK);
+    FX.text(ctx, label, px + 34, py + ph * 0.5 + 1, {
+      size: 12.5, weight: 900, font: FONT, align: "left", color: "#fffbeb", line: INK, width: 2.2, fit: pw - 44
+    });
+    ctx.restore();
+  }
+
   function drawResultBanner(ctx, s, ui) {
     if (s.phase === "halfEnd") {
       drawSimpleBanner(ctx, s.half === "top" ? "TOP HALF COMPLETE" : "BOTTOM HALF COMPLETE", 290, "#ffe082", false);
@@ -7036,6 +7785,8 @@
     ctx.scale(1.16, 1.16);
     drawBatter(ctx, 0, 0, {
       colors: youColors,
+      side: "you",
+      spriteH: 98,
       flip: false,
       swing: pSwing,
       load: pLoad,
@@ -8269,7 +9020,7 @@
     ctx.fillRect(v.x - 360, v.y - 260, v.w + 720, v.h + 520);
     ctx.fillStyle = skyBleed;
     ctx.fillRect(v.x - 360, v.y - 320, v.w + 720, 240 - (v.y - 320));
-    ctx.drawImage(FX.layer("park_3d_v6_" + parkId, 1600, 900, (g) => paintPark(g, park)), -320, -150, 1600, 900);
+    ctx.drawImage(FX.layer("park_mlb_v7_" + parkId, 1600, 900, (g) => paintPark(g, park)), -320, -150, 1600, 900);
   }
 
   function render(ctx, view, s, ui) {
@@ -8283,50 +9034,93 @@
     const isIntro = !isTitle && !isCustomizer && !isSetup && !isLeague && s.status !== "gameOver" && s.phase === "intro";
     const isPaused = Boolean(ui.paused) && !isTitle && !isCustomizer && !isSetup && !isLeague && s.status !== "gameOver";
 
-    // Dynamic 3D Broadcast Camera Pipeline:
-    // 1. Opening Broadcast Intro Camera Sweep (1.20 -> 1.0)
-    // 2. 0.3s Snap-Zoom Outfield Camera during interactive fieldPlay (0.84)
-    // 3. MLB The Show 3D Ball-Tracking Hit Camera on BARRELED! hits (Beat 1 impact punch-zoom -> Beat 2 ball follow 1.16..1.32 -> Beat 3 ease back to 1.0)
+    // Dynamic MLB The Show Broadcast Camera Pipeline:
+    // 1. Menus / GameOver / Brawl / Dugout / Handoff -> Wide 1.0x stage framing
+    // 2. Opening Broadcast Intro -> Smooth sweep from wide stadium aerial (1.00, 480, 265) INTO batter's box (1.42, 480, 412)
+    // 3. Interactive fieldPlay -> Wide 0.88x outfield framing
+    // 4. Ball in Play (BARRELED! rocket or s.defPlay / s.hitBall) -> Dynamic zoom-out on contact -> smooth pan & zoom-in to live play!
+    // 5. Active Pitching & Batting -> MLB The Show Zoomed-In Broadcast Focus (1.42x at 480, 412; 1.34x at 480, 405 during pitchSelect)
     const activeGameplay = !isTitle && !isCustomizer && !isSetup && !isLeague && s.status !== "gameOver";
-    if (isIntro) {
+    const isOverlayPhase = s.phase === "brawl" || s.phase === "dugoutGame" || s.phase === "handoff";
+    if (!activeGameplay || isOverlayPhase) {
+      FX.setCamera(1.0, 480, 300, 10);
+    } else if (isIntro) {
       if (FX.view.calm) {
-        FX.setCamera(1.0, 480, 300, 18);
+        FX.setCamera(1.42, 480, 412, 18);
       } else {
         const iDur = Math.max(0.2, s.introDur || 2.4);
         const iFrac = FX.clamp((s.introT || 0) / iDur, 0, 1);
-        const easeOut = 1 - Math.pow(1 - iFrac, 2.4);
-        FX.setCamera(FX.lerp(1.20, 1.0, easeOut), 480, FX.lerp(178, 300, easeOut), 24);
+        const easeOut = 1 - Math.pow(1 - iFrac, 2.2);
+        FX.setCamera(FX.lerp(1.00, 1.42, easeOut), 480, FX.lerp(265, 412, easeOut), 22);
       }
-    } else if (activeGameplay && s.phase === "fieldPlay" && s.fieldPlay) {
+    } else if (s.phase === "fieldPlay" && s.fieldPlay) {
       const fp = s.fieldPlay;
-      const focusX = FX.lerp(480, fp.landX !== undefined ? fp.landX : 480, 0.32);
-      const focusY = FX.lerp(300, fp.landY !== undefined ? fp.landY : 280, 0.25);
-      FX.setCamera(0.84, focusX, focusY, 11);
-    } else if (activeGameplay && s.hitBall && s.hitBall.barreled && !s.hitBall.landed && !FX.view.calm) {
+      const focusX = FX.lerp(480, fp.landX !== undefined ? fp.landX : 480, 0.30);
+      const focusY = FX.lerp(300, fp.landY !== undefined ? fp.landY : 285, 0.25);
+      FX.setCamera(0.88, focusX, focusY, 10);
+    } else if (s.hitBall && s.hitBall.barreled && !s.hitBall.landed && !FX.view.calm) {
       const b3d = evalHitBall3D(s.hitBall);
       const u = b3d ? b3d.u : 0;
       const bx = b3d ? b3d.gx : 480;
       const by = b3d ? b3d.gy : 460;
       const bz = b3d ? b3d.z : 0;
-      const trackX = FX.clamp(FX.lerp(480, bx, 0.72), 145, 815);
-      const trackY = FX.clamp(FX.lerp(360, by - bz * 0.45, 0.78), 115, 470);
-      if (u < 0.14) {
-        // Beat 1: Explosive impact punch-zoom around home plate!
-        const u1 = u / 0.14;
+      const trackX = FX.clamp(FX.lerp(480, bx, 0.72), 180, 780);
+      const trackY = FX.clamp(FX.lerp(345, by - bz * 0.42, 0.75), 145, 440);
+      if (u < 0.16) {
+        // Beat 1: Pull out smoothly from 1.42x plate zoom to 1.04x to show the rocket exploding off the bat!
+        const u1 = u / 0.16;
         const e1 = 1 - (1 - u1) * (1 - u1);
-        FX.setCamera(FX.lerp(1.06, 1.16, e1), FX.lerp(480, trackX, 0.22 * e1), FX.lerp(448, 460, e1), 22);
-      } else if (u <= 0.92) {
-        // Beat 2: Smoothly pan & zoom (1.16 -> 1.32) tracking the screaming baseball through the infield, gap, or dusk sky!
-        const u2 = (u - 0.14) / 0.78;
+        FX.setCamera(FX.lerp(1.42, 1.04, e1), FX.lerp(480, trackX, 0.32 * e1), FX.lerp(412, 330, e1), 16);
+      } else if (u <= 0.90) {
+        // Beat 2: Smoothly pan & zoom (1.04 -> 1.24) tracking the BARRELED! rocket across the MLB ballpark!
+        const u2 = (u - 0.16) / 0.74;
         const e2 = u2 < 0.5 ? 2 * u2 * u2 : 1 - Math.pow(-2 * u2 + 2, 2) / 2;
-        FX.setCamera(FX.lerp(1.16, 1.32, e2), trackX, trackY, 14);
+        FX.setCamera(FX.lerp(1.04, 1.24, e2), trackX, trackY, 11);
       } else {
-        // Beat 3: Smoothly ease broadcast camera back to 1.0!
-        const u3 = FX.clamp((u - 0.92) / 0.08, 0, 1);
-        FX.setCamera(FX.lerp(1.32, 1.0, u3), FX.lerp(trackX, 480, u3), FX.lerp(trackY, 300, u3), 11);
+        // Beat 3: Ease smoothly back toward wide field (1.02) as runners round the bases!
+        const u3 = FX.clamp((u - 0.90) / 0.10, 0, 1);
+        FX.setCamera(FX.lerp(1.24, 1.02, u3), FX.lerp(trackX, 480, u3), FX.lerp(trackY, 310, u3), 9);
       }
+    } else if ((s.defPlay || (s.hitBall && !s.hitBall.isFoul)) && s.phase === "result") {
+      const dp = s.defPlay;
+      const playT = dp && dp.t !== undefined ? dp.t : (s.hitBall && s.hitBall.t !== undefined ? s.hitBall.t : 0);
+      if (playT < 0.48) {
+        // Phase A: Smoothly ZOOM OUT right after contact to reveal full MLB diamond & outfield trajectory!
+        FX.setCamera(0.96, 480, 315, 7.0);
+      } else {
+        // Phase B: Smoothly PAN & ZOOM IN on fielder scoop/dive/throw or outfield retrieval!
+        let actX = 480, actY = 300;
+        let isInfieldAction = false;
+        if (dp) {
+          let activeTh = null;
+          if (Array.isArray(dp.throws)) {
+            for (let i = 0; i < dp.throws.length; i++) {
+              if (dp.throws[i] && dp.throws[i].active && !dp.throws[i].done) { activeTh = dp.throws[i]; break; }
+            }
+          }
+          if (activeTh) {
+            actX = FX.lerp(activeTh.x !== undefined ? activeTh.x : activeTh.fromX, activeTh.toX, 0.35);
+            actY = FX.lerp(activeTh.y !== undefined ? activeTh.y : activeTh.fromY, activeTh.toY, 0.35);
+            isInfieldAction = true;
+          } else if (dp.primary) {
+            actX = dp.ballX !== undefined && dp.t >= (dp.catchT || 0.65) ? FX.lerp(dp.primary.x, dp.ballX, 0.5) : dp.primary.x;
+            actY = dp.ballY !== undefined && dp.t >= (dp.catchT || 0.65) ? FX.lerp(dp.primary.y, dp.ballY, 0.5) : dp.primary.y;
+            isInfieldAction = dp.kind === "groundout" || dp.kind === "double_play" || dp.kind === "diving_out" || actY > 275;
+          }
+        } else if (s.hitBall) {
+          const b3d = evalHitBall3D(s.hitBall);
+          if (b3d) { actX = b3d.gx; actY = b3d.gy; isInfieldAction = actY > 280; }
+        }
+        const focusX = FX.clamp(FX.lerp(480, actX, 0.66), 210, 750);
+        const focusY = FX.clamp(FX.lerp(300, actY, 0.66), 215, 430);
+        const zTarget = isInfieldAction ? 1.16 : 1.08;
+        FX.setCamera(zTarget, focusX, focusY, 6.5);
+      }
+    } else if (s.phase === "pitchSelect") {
+      FX.setCamera(1.34, 480, 405, 7.5);
     } else {
-      FX.setCamera(1.0, 480, 300, 9);
+      // Active Pitching & Batting MLB Broadcast Focus (batter's box, strike zone, catcher & pitcher fill the frame!)
+      FX.setCamera(1.42, 480, 412, 7.5);
     }
 
     const v = FX.begin(ctx, SW, SH);
@@ -8413,12 +9207,14 @@
     const batTeamIdx = (s.half === "bottom" && !isBP && !isDerby) ? 1 : 0;
     const p = s.pitch;
     const frac = p && p.dur ? (p.t / p.dur) : 0;
-    const wf = (p && p.windupFrac) || 0.26;
+    const wf = (p && p.windupFrac) || 0.40;
     const swingMode = ui.swingMode || s.swingType || s.swingMode || "contact";
     const youColors = getTeamColors(s, ui);
     const oppColors = getOpponentColors(s, ui);
     const batterColors = batTeamIdx === 0 ? youColors : oppColors;
     const pitcherColors = batTeamIdx === 0 ? oppColors : youColors;
+    const batterSide = batTeamIdx === 0 ? "you" : "cpu";
+    const pitcherSide = batTeamIdx === 0 ? "cpu" : "you";
     const batColors = getBatColors(s, ui);
     const roster = getRoster(s, ui);
     const curBatter = s.currentBatter || (roster && Array.isArray(roster.lineup) && roster.lineup[(s.lineupIdx || 0) % roster.lineup.length]) || null;
@@ -8434,9 +9230,9 @@
     let pitchTargetScreen = null;
 
     if (batting || isIntro) {
-      drawPitcher(ctx, s.phase === "pitch" ? frac : 0, wf, pitcherColors, s.phase === "pitch");
+      drawPitcher(ctx, s.phase === "pitch" ? frac : 0, wf, pitcherColors, s.phase === "pitch", { side: pitcherSide });
 
-      const showZone = !isIntro && (s.phase === "pitch" || s.phase === "idle" || (s.phase === "result" && (s.msgT || 0) > 0.35));
+      const showZone = !isIntro && (s.phase === "pitch" || s.phase === "idle" || (s.phase === "result" && !s.defPlay && !s.hitBall && (s.msgT || 0) > 0.35));
       if (showZone) {
         drawStrikeZoneAndPCI(ctx, s, ui, t);
       }
@@ -8473,7 +9269,7 @@
       }
 
       drawBatter(ctx, PLATE.x - 54, PLATE.y + 10, {
-        colors: batterColors, flip: false, swing: swingProg, load: loadProg,
+        colors: batterColors, side: batterSide, flip: false, swing: swingProg, load: loadProg,
         swingMode, batFlip: isBatFlip, t, settleFrac,
         num: (curBatter && curBatter.num !== undefined) ? curBatter.num : "7",
         appearance: batTeamIdx === 0 ? getAppearance(curBatter) : null,
@@ -8490,7 +9286,9 @@
       const pf = s.pitchFight;
       const cp = s.cpuPitch || s.pitch;
       const fp = s.fieldPlay;
-      const pitcherOpts = curPitcher ? { appearance: batTeamIdx === 1 ? getAppearance(curPitcher) : null, num: curPitcher.num !== undefined ? curPitcher.num : 34 } : { num: 34 };
+      const pitcherOpts = curPitcher
+        ? { side: pitcherSide, appearance: batTeamIdx === 1 ? getAppearance(curPitcher) : null, num: curPitcher.num !== undefined ? curPitcher.num : 34 }
+        : { side: pitcherSide, num: 34 };
 
       const pitcherFielding = s.phase === "fieldPlay" && fp && fp.role === "P";
       if (!pitcherFielding) {
@@ -8499,11 +9297,11 @@
           drawPitcher(ctx, pfProg * 0.96, 0.98, pitcherColors, true, pitcherOpts);
         } else if (s.phase === "pitchFlightCpu" && cp) {
           const cpProg = FX.clamp((cp.t || 0) / Math.max(0.15, cp.dur || 0.62), 0, 1);
-          drawPitcher(ctx, 0.28 + cpProg * 0.44, 0.26, pitcherColors, true, pitcherOpts);
+          drawPitcher(ctx, 0.36 + cpProg * 0.44, 0.40, pitcherColors, true, pitcherOpts);
         } else if (s.phase === "fieldWait") {
-          drawPitcher(ctx, FX.clamp((t * 0.9) % 1, 0, 1), 0.28, pitcherColors, true, pitcherOpts);
+          drawPitcher(ctx, FX.clamp((t * 0.9) % 1, 0, 1), 0.40, pitcherColors, true, pitcherOpts);
         } else {
-          drawPitcher(ctx, 0, 0.28, pitcherColors, false, pitcherOpts);
+          drawPitcher(ctx, 0, 0.40, pitcherColors, false, pitcherOpts);
         }
       }
 
@@ -8542,7 +9340,7 @@
       const batterLeftBox = s.phase === "fieldPlay" && fp && (fp.runnerProgress || 0) > 0.08;
       if (!batterLeftBox) {
         drawBatter(ctx, PLATE.x + 54, PLATE.y + 10, {
-          colors: batterColors, flip: true, swing: cpuSwing, load: cpuLoad,
+          colors: batterColors, side: batterSide, flip: true, swing: cpuSwing, load: cpuLoad,
           swingMode: "contact", batFlip: false, t, settleFrac, num: "24"
         });
       }
@@ -8652,6 +9450,7 @@
     drawScorebug(ctx, s, ui);
     drawTopRightControls(ctx, s, ui);
     drawHeckles(ctx, ui);
+    drawDefPlayPill(ctx, s, t);
     drawResultBanner(ctx, s, ui);
     drawInputToast(ctx, s, ui);
 

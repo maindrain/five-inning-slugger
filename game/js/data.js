@@ -13,8 +13,8 @@
       { id: "cpu",  name: "CPU",  isAI: true,  skill: 0.55 }
     ],
     pitch: {
-      windupFrac: 0.26,                // fraction of dur spent in windup/leg-kick before release
-      speedMin: 0.88, speedMax: 1.15,  // total dur incl. windup (~0.58s-0.85s flight time)
+      windupFrac: 0.40,                // fraction of dur spent in windup/leg-kick before release
+      speedMin: 1.24, speedMax: 1.52,  // total dur incl. windup (~0.52s-0.60s windup + ~0.74s-0.92s flight)
       strikeRate: 0.72,                // standard game strike probability
       bpStrikeRate: 0.92,              // batting practice strike probability
       types: [
